@@ -12,6 +12,8 @@ All notable changes to this project will be documented in this file.
 
 - Video stabilization is now Off, Standard or Strong (Settings > Video > Stabilization, or the quick settings). Standard, the new default, follows your movements more naturally and the viewfinder shows the same steadied picture you record; phones without it use Strong, the previous behavior. Time lapse now follows the setting too.
 - Video recording works on Android 17 phones whose camera reports the new HDR video formats: the camera library update fixes a start-up failure there (seen on the Android 17 emulator, where video could not be recorded at all).
+- Video: with Frame rate on Auto the viewfinder and recording now run at a steady 30 fps instead of dropping toward 15-24 fps indoors.
+- Video: photos taken while recording are saved at the video's size, which keeps the camera lighter while it records; 60 fps is only used when the camera can really record at 60 at the chosen resolution (otherwise 30).
 
 ## [1.2.10] - 2026-12-09
 
