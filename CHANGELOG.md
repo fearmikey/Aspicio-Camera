@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 
 - Video stabilization is now Off, Standard or Strong (Settings > Video > Stabilization, or the quick settings). Standard, the new default, follows your movements more naturally and the viewfinder shows the same steadied picture you record; phones without it use Strong, the previous behavior. Time lapse now follows the setting too.
 - Video recording works on Android 17 phones whose camera reports the new HDR video formats: the camera library update fixes a start-up failure there (seen on the Android 17 emulator, where video could not be recorded at all).
+### Fixed
+- Video on an extra rear lens (phones where the ultra wide or telephoto is its own camera) now records at 60 fps when Frame rate is set to 60 fps and the lens can do it at the chosen resolution; otherwise it keeps the resolution and records a steady 30 fps.
 
 ## [1.2.10] - 2026-12-09
 
