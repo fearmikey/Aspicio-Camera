@@ -1,0 +1,4 @@
+• New app icon in eight colors (Settings > Appearance > App icon)
+• Video stabilization: Off, Standard (new default) or Strong
+• Video: steady 30 fps on Auto; 60 fps on extra lenses when they can run it
+• Fixed: video recording on Android 17 cameras (CameraX 1.5.3)
