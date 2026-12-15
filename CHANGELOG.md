@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Video on an extra rear lens (phones where the ultra wide or telephoto is its own camera) now records at 60 fps when Frame rate is set to 60 fps and the lens can do it at the chosen resolution; otherwise it keeps the resolution and records a steady 30 fps.
+
 ### Improved
 
 - Video stabilization is now Off, Standard or Strong (Settings > Video > Stabilization, or the quick settings). Standard, the new default, follows your movements more naturally and the viewfinder shows the same steadied picture you record; phones without it use Strong, the previous behavior. Time lapse now follows the setting too.

@@ -48,6 +48,8 @@ import com.fearmikey.camera.domain.model.HdrBracket
 import com.fearmikey.camera.domain.model.HighSpeedConfig
 import com.fearmikey.camera.domain.model.SlowMotion
 import com.fearmikey.camera.domain.model.ImageSaveMode
+import com.fearmikey.camera.domain.model.LensVideo
+import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
@@ -1856,28 +1858,41 @@ class Camera2Provider(
 
     /**
      * Ordinary video from a lens CameraX has no recorder profiles for (issue #19; adapted from
-     * @theogatsios's fork, commit 71d78c2b): 30 fps H.264 with sound when allowed, at the chosen
-     * resolution (4K or 1080p, 16:9, or the largest 16:9 size below it the lens offers),
+     * @theogatsios's fork, commit 71d78c2b): H.264 with sound when allowed, at the chosen
+     * resolution (4K or 1080p, 16:9, or the largest 16:9 size below it the lens offers), 60 fps
+     * when set and the lens can run it at that size, else a steady 30 fps (LensVideo.choose),
      * stabilization as set. The zoom is fixed for the recording.
      */
     private fun setupLensVideoRecording(camera: CameraDevice, token: Int, onSuccess: () -> Unit, onError: (Exception) -> Unit) {
         try {
             val chars = characteristics(camera)
-            val maxWidth = if (currentPrefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) 3840 else 1920
-            val size = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
-                ?.getOutputSizes(MediaRecorder::class.java)
-                ?.filter { it.width <= maxWidth && it.width * 9 == it.height * 16 }
-                ?.maxByOrNull { it.width * it.height }
-                ?: Size(1920, 1080)
-            val fpsRange = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]
-                ?.filter { it.upper == 30 }?.maxByOrNull { it.lower } ?: Range(30, 30)
+            val maxWidth = if (currentPrefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_4K) {
+                LensVideo.UHD_WIDTH
+            } else {
+                LensVideo.FHD_WIDTH
+            }
+            val configMap = chars[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            val streams = configMap?.getOutputSizes(MediaRecorder::class.java).orEmpty().map {
+                LensVideoStream(it.width, it.height, configMap?.getOutputMinFrameDuration(MediaRecorder::class.java, it) ?: 0L)
+            }
+            val aeRanges = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
+                .map { it.lower..it.upper }
+            val video = LensVideo.choose(currentPrefs.videoFrameRate, maxWidth, streams, aeRanges)
+            val size = Size(video.width, video.height)
+            val fpsRange = Range(video.fpsRange.first, video.fpsRange.last)
             val withAudio = currentPrefs.recordAudio &&
                 ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
-            Log.i(TAG, "Lens video on ${camera.id}: ${size.width}x${size.height} at $fpsRange, audio $withAudio")
+            Log.i(
+                TAG,
+                "Lens video on ${camera.id}: ${size.width}x${size.height} at $fpsRange, encoder ${video.encoderFps} fps, " +
+                    "${video.bitRate / 1_000_000} Mbps (wanted ${currentPrefs.videoFrameRate.label}), audio $withAudio",
+            )
+            video.note?.let { Log.i(TAG, "Lens video: $it") }
 
             val recorder = prepareRecorder("VID", chars, withAudio) {
-                setVideoEncodingBitRate(if (size.width >= 3840) 40_000_000 else 16_000_000)
+                setVideoEncodingBitRate(video.bitRate)
+                setVideoFrameRate(video.encoderFps) // overrides prepareRecorder's 30 fps default
                 setVideoSize(size.width, size.height)
             }
             val preview = attachRecordingPreview(size, chars)
