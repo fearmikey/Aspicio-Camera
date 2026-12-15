@@ -941,7 +941,7 @@ fun CameraScreen(
                     onResolutionChange = { viewModel.updateResolution(it) },
                     onSaveModeChange = { viewModel.updateSaveMode(it) },
                     onVideoResolutionChange = { viewModel.updateVideoResolution(it) },
-                    onVideoStabilizationToggle = { viewModel.toggleVideoStabilization() },
+                    onVideoStabilizationChange = { viewModel.updateVideoStabilization(it) },
                     onVideoFrameRateChange = { viewModel.updateVideoFrameRate(it) },
                     onHdrToggle = { viewModel.updateHdrPhoto(it) },
                     onRecordAudioToggle = { viewModel.updateRecordAudio(it) },

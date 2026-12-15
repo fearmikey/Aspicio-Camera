@@ -34,7 +34,9 @@ class UserPreferencesRepository(private val context: Context) {
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val MIRROR_SELFIES = booleanPreferencesKey("mirror_selfies")
         val TIMER_LIGHT = booleanPreferencesKey("timer_light")
+        /** Legacy boolean (up to 1.2.10), only read to migrate to [VIDEO_STABILIZATION_MODE]. */
         val VIDEO_STABILIZATION = booleanPreferencesKey("video_stabilization")
+        val VIDEO_STABILIZATION_MODE = stringPreferencesKey("video_stabilization_mode")
         val HDR_PHOTO = booleanPreferencesKey("hdr_photo")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
         val RECORD_AUDIO = booleanPreferencesKey("record_audio")
@@ -107,7 +109,11 @@ class UserPreferencesRepository(private val context: Context) {
                 gridMode = enumOr(preferences[PreferencesKeys.GRID_MODE], GridMode.OFF),
                 mirrorSelfies = preferences[PreferencesKeys.MIRROR_SELFIES] ?: false,
                 timerLight = preferences[PreferencesKeys.TIMER_LIGHT] ?: false,
-                videoStabilization = preferences[PreferencesKeys.VIDEO_STABILIZATION] ?: true,
+                // Migrates the old boolean: on (or never set) -> STANDARD, off -> OFF.
+                videoStabilization = VideoStabilization.fromStored(
+                    preferences[PreferencesKeys.VIDEO_STABILIZATION_MODE],
+                    preferences[PreferencesKeys.VIDEO_STABILIZATION],
+                ),
                 hdrPhoto = preferences[PreferencesKeys.HDR_PHOTO] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
                 recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
@@ -281,9 +287,5 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateVideoStabilization(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.VIDEO_STABILIZATION] = enabled
-        }
-    }
+    suspend fun updateVideoStabilization(mode: VideoStabilization) = put(PreferencesKeys.VIDEO_STABILIZATION_MODE, mode.name)
 }

@@ -537,6 +537,7 @@ class CameraXProvider(
         // exposure must not be re-applied to a session that hasn't metered yet).
         val hadFocusHold = focusHeld
         resetFocusHold()
+        loggedStabilization = null
         camera?.let { cam ->
             if (hadFocusHold) cam.cameraControl.cancelFocusAndMetering()
             applyProConfigLive()
@@ -602,6 +603,31 @@ class CameraXProvider(
         }
     }
 
+    /** Last stabilization choice logged (setting, Camera2 mode); cleared on every bind. */
+    private var loggedStabilization: Pair<com.fearmikey.camera.domain.model.VideoStabilization, Int>? = null
+
+    /**
+     * Camera2 stabilization mode for the bound camera (see [com.fearmikey.camera.domain.model.VideoStabilizationPolicy]): a live
+     * request option rather than CameraX's Preview/VideoCapture stabilization setters (1.4+), so
+     * Photo <-> Video keeps the bound Preview. Logged once per bind and on every change.
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun videoStabilizationMode(cam: Camera): Int {
+        val available = try {
+            androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+                .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        } catch (e: Exception) {
+            null
+        }
+        val setting = currentPrefs.videoStabilization
+        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
+        if (loggedStabilization != setting to mode) {
+            loggedStabilization = setting to mode
+            Log.i(TAG, com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
+        }
+        return mode
+    }
+
     /**
      * Applies live request options without rebinding: manual controls (so sliders update the
      * preview smoothly), the panorama AE/AWB lock, the long-press lock's frozen exposure
@@ -616,11 +642,7 @@ class CameraXProvider(
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
             builder.setCaptureRequestOption(
                 android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                if (currentPrefs.videoStabilization) {
-                    android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                } else {
-                    android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-                }
+                videoStabilizationMode(cam),
             )
             val fps = currentPrefs.videoFrameRate.fps
             val selector = lastCameraSelector

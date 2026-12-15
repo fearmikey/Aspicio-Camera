@@ -392,10 +392,8 @@ class CameraViewModel(
         viewModelScope.launch { userPreferencesRepository.updateVideoResolution(resolution) }
     }
 
-    fun toggleVideoStabilization() {
-        viewModelScope.launch {
-            userPreferencesRepository.updateVideoStabilization(!_uiState.value.userPreferences.videoStabilization)
-        }
+    fun updateVideoStabilization(mode: VideoStabilization) {
+        viewModelScope.launch { userPreferencesRepository.updateVideoStabilization(mode) }
     }
 
     /** Returns all manual controls to automatic. */
