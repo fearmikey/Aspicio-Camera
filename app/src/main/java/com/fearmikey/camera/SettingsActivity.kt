@@ -51,6 +51,7 @@ import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoFrameRate
+import com.fearmikey.camera.domain.model.VideoStabilization
 import com.fearmikey.camera.domain.model.VideoResolution
 import com.fearmikey.camera.domain.model.VolumeKeyAction
 import com.fearmikey.camera.domain.model.ZoomEnhance
@@ -75,12 +76,12 @@ object AppLinks {
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, PALM_TIMER, SCAN_CODES,
-    DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, STABILIZATION, AUDIO, ZOOM_ENHANCE,
+    DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, AUDIO, ZOOM_ENHANCE,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
 private enum class SettingsDialog {
-    GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, ZOOM_DETAIL, ZOOM_DENOISE,
+    GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
 }
 
@@ -100,6 +101,7 @@ data class SettingsActions(
     val onSaveMode: (ImageSaveMode) -> Unit = {},
     val onVideoResolution: (VideoResolution) -> Unit = {},
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
+    val onVideoStabilization: (VideoStabilization) -> Unit = {},
     val onZoomEnhanceDetail: (ZoomEnhanceDetail) -> Unit = {},
     val onZoomEnhanceDenoise: (ZoomEnhanceDenoise) -> Unit = {},
     /** Picks the launcher icon; applied when the app is left (LauncherIconSwitcher). */
@@ -139,7 +141,6 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.LOW_LIGHT -> repository.updateLowLightSuggestion(value)
                                 SettingToggle.HDR -> repository.updateHdrPhoto(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
-                                SettingToggle.STABILIZATION -> repository.updateVideoStabilization(value)
                                 SettingToggle.AUDIO -> repository.updateRecordAudio(value)
                                 SettingToggle.ZOOM_ENHANCE -> repository.updateZoomEnhance(value)
                             }
@@ -151,6 +152,7 @@ class SettingsActivity : ComponentActivity() {
                     onSaveMode = { scope.launch { repository.updateSaveMode(it) } },
                     onVideoResolution = { scope.launch { repository.updateVideoResolution(it) } },
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
+                    onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
                     onAppIcon = { icon ->
@@ -237,6 +239,7 @@ fun SettingsList(
         SettingsDialog.FILE_FORMAT -> ChoiceDialog("File format", ImageSaveMode.entries, prefs.saveMode, { it.label }, { actions.onSaveMode(it); close() }, close)
         SettingsDialog.VIDEO_RESOLUTION -> ChoiceDialog("Video resolution", VideoResolution.entries, prefs.videoResolution, { it.value }, { actions.onVideoResolution(it); close() }, close)
         SettingsDialog.FRAME_RATE -> ChoiceDialog("Frame rate", VideoFrameRate.entries, prefs.videoFrameRate, { it.label }, { actions.onVideoFrameRate(it); close() }, close)
+        SettingsDialog.STABILIZATION -> ChoiceDialog("Stabilization", VideoStabilization.entries, prefs.videoStabilization, { it.label }, { actions.onVideoStabilization(it); close() }, close, description = { it.description })
         SettingsDialog.ZOOM_DETAIL -> ChoiceDialog("Zoom Enhance detail", ZoomEnhanceDetail.entries, prefs.zoomEnhanceDetail, { zoomDetailDescription(it, autoDetail) }, { actions.onZoomEnhanceDetail(it); close() }, close)
         SettingsDialog.ZOOM_DENOISE -> ChoiceDialog("Zoom Enhance noise reduction", ZoomEnhanceDenoise.entries, prefs.zoomEnhanceDenoise, ::zoomDenoiseDescription, { actions.onZoomEnhanceDenoise(it); close() }, close)
         SettingsDialog.APP_ICON -> AppIconDialog(current = appIcon, onSelect = actions.onAppIcon, onDismiss = close)
@@ -298,7 +301,7 @@ fun SettingsList(
             SettingsGroup("Video") {
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
-                SettingsItem(Icons.Outlined.Vibration, "Stabilization", "Reduce camera shake for smoother videos", prefs.videoStabilization, onCheckedChange = { toggle(SettingToggle.STABILIZATION, it) })
+                SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
             }
         }
@@ -564,6 +567,8 @@ fun <T> ChoiceDialog(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
+    /** Optional second line under each option's label. */
+    description: ((T) -> String)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -581,7 +586,16 @@ fun <T> ChoiceDialog(
                     ) {
                         RadioButton(selected = option == selected, onClick = null)
                         Spacer(modifier = Modifier.width(16.dp))
-                        Text(label(option), style = MaterialTheme.typography.bodyLarge)
+                        Column {
+                            Text(label(option), style = MaterialTheme.typography.bodyLarge)
+                            description?.let {
+                                Text(
+                                    it(option),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -1804,6 +1804,15 @@ class Camera2Provider(
         }
     }
 
+    /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
+    private fun videoStabilizationMode(chars: CameraCharacteristics, what: String): Int {
+        val available = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+        val setting = currentPrefs.videoStabilization
+        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
+        Log.i(TAG, "$what: " + com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
+        return mode
+    }
+
     /**
      * Time lapse: a regular repeating session feeds MediaRecorder, which keeps one
      * frame every 1/[TIME_LAPSE_CAPTURE_FPS] s and encodes at 30 fps (15x speed-up).
@@ -1835,7 +1844,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Time-lapse"))
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }
@@ -1881,11 +1890,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                        if (currentPrefs.videoStabilization) CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                        else CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
-                    )
+                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Lens video"))
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }

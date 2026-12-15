@@ -20,7 +20,8 @@ data class UserPreferences(
     val resolution: ResolutionMode = ResolutionMode.MP_12,
     val saveMode: ImageSaveMode = ImageSaveMode.JPEG,
     val gestureTrigger: Boolean = false,
-    val videoStabilization: Boolean = true,
+    /** Video stabilization strength (see [VideoStabilization], mapped by [VideoStabilizationPolicy]). */
+    val videoStabilization: VideoStabilization = VideoStabilization.STANDARD,
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
     val hdrPhoto: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
@@ -94,6 +95,28 @@ enum class TimerMode(val seconds: Int) {
 
 enum class VideoFrameRate(val label: String, val fps: Int?) {
     AUTO("Auto", null), FPS_30("30 fps", 30), FPS_60("60 fps", 60)
+}
+
+/**
+ * Video stabilization (Settings > Video > Stabilization). Persisted by name in the string key
+ * video_stabilization_mode; builds up to 1.2.10 stored an on/off boolean (video_stabilization),
+ * which [fromStored] still reads: on (or never set) -> STANDARD, off -> OFF.
+ * [VideoStabilizationPolicy] turns it into the Camera2 mode each camera supports.
+ */
+enum class VideoStabilization(val label: String, val description: String) {
+    OFF("Off", "No stabilization: the widest view, every movement shows"),
+    STANDARD(
+        "Standard",
+        "Natural and quick to follow your movements; the viewfinder shows it too. Falls back to Strong on phones without it",
+    ),
+    STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
+
+    companion object {
+        /** The stored value, or the migrated legacy boolean when only that exists. */
+        fun fromStored(stored: String?, legacyEnabled: Boolean?): VideoStabilization =
+            stored?.let { s -> entries.firstOrNull { it.name == s } }
+                ?: if (legacyEnabled == false) OFF else STANDARD
+    }
 }
 
 enum class VolumeKeyAction(val label: String) {

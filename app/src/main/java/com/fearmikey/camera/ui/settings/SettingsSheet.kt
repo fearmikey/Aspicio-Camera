@@ -52,7 +52,7 @@ fun SettingsSheet(
     onResolutionChange: (ResolutionMode) -> Unit,
     onSaveModeChange: (ImageSaveMode) -> Unit,
     onVideoResolutionChange: (VideoResolution) -> Unit,
-    onVideoStabilizationToggle: () -> Unit,
+    onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
     onRecordAudioToggle: (Boolean) -> Unit,
@@ -77,7 +77,7 @@ fun SettingsSheet(
         SettingsSheetContent(
             userPreferences, modeCaps,
             onAspectRatioChange, onTimerChange, onLightModeChange, onMacroFocusChange, onZoomEnhanceToggle,
-            onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationToggle,
+            onResolutionChange, onSaveModeChange, onVideoResolutionChange, onVideoStabilizationChange,
             onVideoFrameRateChange, onHdrToggle, onRecordAudioToggle,
             onGridModeChange, onLevelerToggle, onLocationTaggingToggle,
             onFullSettingsClick
@@ -98,7 +98,7 @@ fun SettingsSheetContent(
     onResolutionChange: (ResolutionMode) -> Unit,
     onSaveModeChange: (ImageSaveMode) -> Unit,
     onVideoResolutionChange: (VideoResolution) -> Unit,
-    onVideoStabilizationToggle: () -> Unit,
+    onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
     onHdrToggle: (Boolean) -> Unit,
     onRecordAudioToggle: (Boolean) -> Unit,
@@ -150,7 +150,7 @@ fun SettingsSheetContent(
                     modeCaps = modeCaps,
                     onLightModeChange = onLightModeChange,
                     onVideoResolutionChange = onVideoResolutionChange,
-                    onVideoStabilizationToggle = onVideoStabilizationToggle,
+                    onVideoStabilizationChange = onVideoStabilizationChange,
                     onVideoFrameRateChange = onVideoFrameRateChange,
                 )
                 MoreSettings(
@@ -192,7 +192,7 @@ fun SettingsSheetContent(
                 modeCaps = modeCaps,
                 onLightModeChange = onLightModeChange,
                 onVideoResolutionChange = onVideoResolutionChange,
-                onVideoStabilizationToggle = onVideoStabilizationToggle,
+                onVideoStabilizationChange = onVideoStabilizationChange,
                 onVideoFrameRateChange = onVideoFrameRateChange,
             )
             else -> PhotoSettings(
@@ -351,7 +351,7 @@ fun VideoSettings(
     modeCaps: ModeCapabilities,
     onLightModeChange: (LightMode) -> Unit,
     onVideoResolutionChange: (VideoResolution) -> Unit,
-    onVideoStabilizationToggle: () -> Unit,
+    onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
@@ -393,12 +393,20 @@ fun VideoSettings(
                     }
                 }
             )
-            ToggleIconRow(
+            SettingRowWithIcons(
                 label = "Stabilization",
-                checked = userPreferences.videoStabilization,
-                offIcon = Icons.Default.Block,
-                onIcon = Icons.Default.VideoStable,
-                onCheckedChange = { onVideoStabilizationToggle() },
+                value = userPreferences.videoStabilization.label,
+                currentValue = userPreferences.videoStabilization,
+                options = VideoStabilization.entries,
+                onOptionSelected = onVideoStabilizationChange,
+                optionDescription = { it.label },
+                iconProvider = { mode, tint, _ ->
+                    when (mode) {
+                        VideoStabilization.OFF -> OptionIcon(Icons.Default.Block, tint)
+                        VideoStabilization.STANDARD -> OptionIcon(Icons.Default.VideoStable, tint)
+                        VideoStabilization.STRONG -> Text("Max", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    }
+                }
             )
         }
     }
