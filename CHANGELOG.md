@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-15
+
+### Added
+
+- A new app icon (an aperture whose blades leave an A-shaped opening) in eight colors to choose from in Settings > Appearance > App icon. The new icon is applied once you leave the app.
 
 ### Fixed
 

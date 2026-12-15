@@ -36,7 +36,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
-- **Video options**: 1080p or 4K, stabilization, torch.
+- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch.
 - **Macro focus** mode.
 - **RAW + JPEG** (DNG) capture.
 - **Palm timer**: hold up an open hand next to your face to start a 3-second countdown (no ML models).
@@ -46,7 +46,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - Controls rotate with the device in landscape.
 - **Code scanner** (on-device): QR codes and EAN/UPC barcodes, several at once, outlined live in the viewfinder. Smart actions join Wi-Fi, add contacts or calendar events, write email/SMS, dial or open maps. Can also scan a code from an image.
 - Low-light prompt to switch to Night (unless Auto Night is on, which handles it automatically).
-- Volume keys as shutter, zoom or volume; video frame rate (30/60 fps) and audio toggle.
+- Volume keys as shutter, zoom or volume; video frame rate (Auto / 30 / 60 fps) and audio toggle; app icon in eight colors.
 - Optional geotagging through the framework `LocationManager`.
 - Works as the lock-screen camera.
 - **First-launch setup**: asks for the permissions (only the camera is required; microphone and location are optional), shows which camera the power button's double press opens, unlocked and from the lock screen, and brings up Android's own "Open with" dialog to make it this one, then tests the phone: Zoom Enhance is only offered where its AI upscaler runs and is fast enough. Can be run again from Settings.
