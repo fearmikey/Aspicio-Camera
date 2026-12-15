@@ -51,6 +51,7 @@ import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.ZoomBurst
 import com.fearmikey.camera.domain.model.ZoomEnhance
@@ -325,7 +326,21 @@ class CameraXProvider(
         // Aim for the sensor's full resolution (binning reduces it to ~12MP later). MAX also
         // allows the high-resolution sizes, which are only listed outside the standard stream
         // configurations on many sensors (otherwise MAX would save the same ~12MP).
-        val captureResolutionSelector = ResolutionSelector.Builder()
+        // Video modes only take snapshots while recording: the video's own 16:9 size keeps the
+        // Preview + VideoCapture + ImageCapture session light (a ~50 MP third stream can make
+        // the camera drop frames or ignore 60 fps).
+        val captureResolutionSelector = if (spec.video) {
+            val (w, h) = VideoStreamPolicy.snapshotTarget(spec.videoResolution)
+            ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        android.util.Size(w, h),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    )
+                )
+                .build()
+        } else ResolutionSelector.Builder()
             .setAspectRatioStrategy(aspectStrategy)
             .setResolutionStrategy(
                 ResolutionStrategy(
@@ -533,6 +548,17 @@ class CameraXProvider(
         boundUseCases = useCases.toList()
         // Runs on the main thread: a slow bind is UI jank (e.g. restoring after a Camera2 recording).
         Log.i(TAG, "bindUseCases: ${android.os.SystemClock.elapsedRealtime() - bindStartMs} ms on the main thread")
+        streamMinFrameDurationNs = if (bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }) {
+            videoStreamMinFrameDurationNs(bound, preview, spec.videoResolution)
+        } else null
+        lastFpsChoice = null
+        if (bound != null && spec.video) {
+            Log.i(
+                TAG,
+                "Video bind: ImageCapture ${imageCapture?.resolutionInfo?.resolution}, " +
+                    "preview ${preview.resolutionInfo?.resolution}, stream min frame ${streamMinFrameDurationNs} ns"
+            )
+        }
         // The session restarted: what a tap or long-press held does not carry over (and a frozen
         // exposure must not be re-applied to a session that hasn't metered yet).
         val hadFocusHold = focusHeld
@@ -644,13 +670,19 @@ class CameraXProvider(
                 android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                 videoStabilizationMode(cam),
             )
-            val fps = currentPrefs.videoFrameRate.fps
-            val selector = lastCameraSelector
-            if (currentMode == CameraMode.VIDEO && fps != null && selector != null && supportsFps(selector, fps)) {
+            val choice = if (currentMode == CameraMode.VIDEO) {
+                VideoStreamPolicy.choose(aeFpsRanges(cam), currentPrefs.videoFrameRate.fps, streamMinFrameDurationNs)
+            } else null
+            choice?.range?.let {
                 builder.setCaptureRequestOption(
                     android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    android.util.Range(fps, fps)
+                    android.util.Range(it.lower, it.upper)
                 )
+            }
+            // Once per bind and per change (this runs for every slider move and focus lock).
+            if (choice != null && choice != lastFpsChoice) {
+                lastFpsChoice = choice
+                Log.i(TAG, "Video AE fps range: ${choice.reason}")
             }
         }
         if (isPanoramaActive) {
@@ -1319,29 +1351,72 @@ class CameraXProvider(
         })
     }
 
+    /** The Video fps decision last logged (reset on every bind, so each bind logs it once). */
+    private var lastFpsChoice: VideoStreamPolicy.Choice? = null
+
     /**
-     * Whether the selected camera can pin [fps] (cached: it runs on the main thread for every
-     * live Video option update, and each lookup reads all cameras' characteristics over binder).
+     * Slowest minimum frame duration of the bound Video streams (preview + recorder), from the
+     * stream configuration map; null when unknown or no CameraX recorder is bound. Set per bind.
      */
-    private fun supportsFps(selector: CameraSelector, fps: Int): Boolean =
-        fpsSupportCache.getOrPut(selector to fps) { querySupportsFps(selector, fps) }
+    private var streamMinFrameDurationNs: Long? = null
 
-    private val fpsSupportCache = HashMap<Pair<CameraSelector, Int>, Boolean>()
+    /** AE target fps ranges per camera id (characteristics never change). */
+    private val aeFpsRangeCache = HashMap<String, List<VideoStreamPolicy.FpsRange>>()
 
-    private fun querySupportsFps(selector: CameraSelector, fps: Int): Boolean = try {
-        val manager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-        val facing = if (selector == CameraSelector.DEFAULT_FRONT_CAMERA) {
-            android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
-        } else {
-            android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun aeFpsRanges(cam: Camera): List<VideoStreamPolicy.FpsRange> = try {
+        val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+        aeFpsRangeCache.getOrPut(info.cameraId) {
+            info.getCameraCharacteristic(
+                android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES
+            )?.map { VideoStreamPolicy.FpsRange(it.lower, it.upper) }.orEmpty()
+                .also { Log.i(TAG, "Camera ${info.cameraId} AE fps ranges: $it") }
         }
-        (LensSelectors.idOf(selector)?.let { manager.getCameraCharacteristics(it) }
-            ?: manager.cameraIdList.map { manager.getCameraCharacteristics(it) }
-                .firstOrNull { it[android.hardware.camera2.CameraCharacteristics.LENS_FACING] == facing })
-            ?.get(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            ?.any { it.lower == fps && it.upper == fps } == true
     } catch (e: Exception) {
-        false
+        Log.w(TAG, "Couldn't read AE fps ranges: ${e.message}")
+        emptyList()
+    }
+
+    /**
+     * The longest of the bound preview's and recorder's minimum frame durations: the session can
+     * run no faster than its slowest repeating stream (ImageCapture only shoots single requests).
+     * The recorder size is what the QualitySelector resolves to on this camera (CameraX 1.3 has no
+     * public resolved size for VideoCapture).
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun videoStreamMinFrameDurationNs(
+        cam: Camera,
+        preview: Preview,
+        resolution: com.fearmikey.camera.domain.model.VideoResolution,
+    ): Long? = try {
+        val map = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+            .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val caps = Recorder.getVideoCapabilities(cam.cameraInfo)
+        val qualities = caps.getSupportedQualities(androidx.camera.core.DynamicRange.SDR)
+        val byPolicy = mapOf(
+            VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
+            VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
+            VideoStreamPolicy.RecorderQuality.HD to Quality.HD,
+            VideoStreamPolicy.RecorderQuality.SD to Quality.SD,
+        )
+        val supported = byPolicy.filterValues { it in qualities }.keys
+        val recorderSize = VideoStreamPolicy.recorderQuality(resolution, supported)
+            ?.let { QualitySelector.getResolution(cam.cameraInfo, byPolicy.getValue(it)) }
+        fun minFrame(klass: Class<*>, size: android.util.Size?): Long? {
+            if (map == null || size == null) return null
+            val listed = map.getOutputSizes(klass)?.toList().orEmpty()
+            val match = listOf(size, android.util.Size(size.height, size.width)).firstOrNull { it in listed }
+                ?: return null
+            return map.getOutputMinFrameDuration(klass, match).takeIf { it > 0 }
+        }
+        val recorderNs = minFrame(android.media.MediaRecorder::class.java, recorderSize)
+        val previewSize = preview.resolutionInfo?.resolution
+        val previewNs = minFrame(android.graphics.SurfaceTexture::class.java, previewSize)
+        Log.i(TAG, "Video streams: recorder $recorderSize ($recorderNs ns), preview $previewSize ($previewNs ns)")
+        listOfNotNull(recorderNs, previewNs).maxOrNull()
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the video stream frame durations: ${e.message}")
+        null
     }
 
     override fun setExposureCompensation(index: Int) {
