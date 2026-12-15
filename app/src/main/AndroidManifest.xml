@@ -55,14 +55,14 @@
 
         <!--
             Launcher entries, one per app icon (AppIcon.kt; Settings > App icon). Exactly one is
-            enabled: LauncherIconSwitcher enables the chosen one and disables the rest. Coated is
+            enabled: LauncherIconSwitcher enables the chosen one and disables the rest. Original is
             the default. MainActivity itself keeps the camera intents, so the power-button
             shortcut and "default camera" choices don't depend on the icon.
         -->
         <activity-alias
             android:name=".IconOriginal"
             android:targetActivity=".MainActivity"
-            android:enabled="false"
+            android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_original"
             android:roundIcon="@mipmap/ic_launcher_original"
@@ -140,7 +140,7 @@
         <activity-alias
             android:name=".IconCoated"
             android:targetActivity=".MainActivity"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_coated"
             android:roundIcon="@mipmap/ic_launcher_coated"
@@ -201,5 +201,13 @@
             android:name=".BackgroundSaveService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+        <!-- After an update: drops a second launcher icon left by a changed default (AppIcon.cleanupPlan). -->
+        <receiver
+            android:name=".PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

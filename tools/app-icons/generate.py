@@ -20,7 +20,7 @@ import os
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RES = os.path.join(ROOT, "app", "src", "main", "res")
 C = 54.0  # center of the 108 x 108 adaptive-icon canvas (visible part: the central 72, safe zone r = 33)
-DEFAULT = "coated"  # keep in step with AppIcon.DEFAULT and the enabled alias in AndroidManifest.xml
+DEFAULT = "original"  # keep in step with AppIcon.DEFAULT and the enabled alias in AndroidManifest.xml
 
 
 def f(v):

@@ -28,15 +28,27 @@ enum class AppIcon(
 
     companion object {
         /** Enabled in the manifest; also the app's own icon (`@mipmap/ic_launcher`). */
-        val DEFAULT = COATED
+        val DEFAULT = ORIGINAL
 
         /**
          * The icon the launcher shows, from each alias's component state ([ComponentState]).
+         * An alias the user picked (ENABLED) wins over one enabled only by the manifest: after an
+         * update that changed the default, both can be on until [cleanupPlan] runs.
          * Falls back to [DEFAULT] when no alias is enabled (should not happen; the launcher
          * would then show no icon at all, and picking one in Settings fixes it).
          */
         fun current(state: (AppIcon) -> ComponentState): AppIcon =
-            entries.firstOrNull { isEnabled(it, state(it)) } ?: DEFAULT
+            entries.firstOrNull { state(it) == ComponentState.ENABLED }
+                ?: entries.firstOrNull { isEnabled(it, state(it)) } ?: DEFAULT
+
+        /**
+         * Changes that leave only [current] enabled (empty when it already is the only one).
+         * Needed after an update that changed [DEFAULT]: someone who had picked another icon
+         * keeps it ENABLED, while the new default's alias, never touched, is now enabled by the
+         * manifest too, so the launcher would show two icons.
+         */
+        fun cleanupPlan(state: (AppIcon) -> ComponentState): List<Pair<AppIcon, Boolean>> =
+            switchPlan(current(state), state)
 
         fun isEnabled(icon: AppIcon, state: ComponentState): Boolean = when (state) {
             ComponentState.DEFAULT -> icon.enabledByDefault
