@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- New app icon: an aperture with an A-shaped opening, in eight colors. Pick one in Settings > Appearance > App icon (it changes once you leave the app).
+
 ### Fixed
 
 - Video on an extra rear lens (phones where the ultra wide or telephoto is its own camera) now records at 60 fps when Frame rate is set to 60 fps and the lens can do it at the chosen resolution; otherwise it keeps the resolution and records a steady 30 fps.
