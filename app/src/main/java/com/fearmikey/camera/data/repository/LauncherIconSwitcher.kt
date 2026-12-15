@@ -43,11 +43,16 @@ class LauncherIconSwitcher(private val context: Context) {
         pending = AppIcon.pendingAfterRequest(icon, current())
     }
 
-    /** Applies a [request]ed icon; call only when none of the app's activities is started. */
+    /**
+     * Applies a [request]ed icon, or else removes a second launcher entry left by an update that
+     * changed the default ([AppIcon.cleanupPlan]); call only when none of the app's activities is
+     * started (CameraApp, PackageReplacedReceiver).
+     */
     fun applyPending() {
-        val icon = pending ?: return
+        val icon = pending
         pending = null
-        for ((alias, enable) in AppIcon.switchPlan(icon, ::state)) {
+        val plan = if (icon != null) AppIcon.switchPlan(icon, ::state) else AppIcon.cleanupPlan(::state)
+        for ((alias, enable) in plan) {
             packageManager.setComponentEnabledSetting(
                 component(alias),
                 // DEFAULT rather than ENABLED for the manifest's own choice keeps a fresh state.
