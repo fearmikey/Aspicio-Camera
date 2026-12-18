@@ -39,7 +39,13 @@ class UserPreferencesRepository(private val context: Context) {
         val VIDEO_STABILIZATION = booleanPreferencesKey("video_stabilization")
         val VIDEO_STABILIZATION_MODE = stringPreferencesKey("video_stabilization_mode")
         val HDR_PHOTO = booleanPreferencesKey("hdr_photo")
+        val ULTRA_HDR = booleanPreferencesKey("ultra_hdr")
+        val RICH_COLOR = booleanPreferencesKey("rich_color")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
+        val VIDEO_CODEC = stringPreferencesKey("video_codec")
+        val HDR_VIDEO = booleanPreferencesKey("hdr_video")
+        val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
+        val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
         val RECORD_AUDIO = booleanPreferencesKey("record_audio")
         val VOLUME_KEY_ACTION = stringPreferencesKey("volume_key_action")
         val SCAN_QR_CODES = booleanPreferencesKey("scan_qr_codes")
@@ -47,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LOW_LIGHT_SUGGESTION = booleanPreferencesKey("low_light_suggestion")
         val PORTRAIT_APERTURE = floatPreferencesKey("portrait_aperture")
         val PORTRAIT_KEEP_ORIGINAL = booleanPreferencesKey("portrait_keep_original")
+        val PORTRAIT_SAVE_DEPTH = booleanPreferencesKey("portrait_save_depth")
         val SLOW_MOTION_FPS = intPreferencesKey("slow_motion_fps")
         val SCAN_FILTER = stringPreferencesKey("scan_filter")
         val ZOOM_ENHANCE = booleanPreferencesKey("zoom_enhance")
@@ -117,7 +124,13 @@ class UserPreferencesRepository(private val context: Context) {
                     preferences[PreferencesKeys.VIDEO_STABILIZATION],
                 ),
                 hdrPhoto = preferences[PreferencesKeys.HDR_PHOTO] ?: false,
+                ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
+                richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
+                videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.H264),
+                hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
+                optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
+                audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
                 recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
                 // Migrates the old boolean: an explicit "off" maps to normal volume behavior.
                 volumeKeyAction = enumOr(
@@ -131,6 +144,7 @@ class UserPreferencesRepository(private val context: Context) {
                     preferences[PreferencesKeys.PORTRAIT_APERTURE] ?: PortraitAperture.DEFAULT
                 ),
                 portraitKeepOriginal = preferences[PreferencesKeys.PORTRAIT_KEEP_ORIGINAL] ?: true,
+                portraitSaveDepth = preferences[PreferencesKeys.PORTRAIT_SAVE_DEPTH] ?: false,
                 slowMotionFps = preferences[PreferencesKeys.SLOW_MOTION_FPS] ?: SlowMotion.DEFAULT_FPS,
                 scanFilter = enumOr(preferences[PreferencesKeys.SCAN_FILTER], ScanFilter.AUTO),
                 zoomEnhance = preferences[PreferencesKeys.ZOOM_ENHANCE] ?: false,
@@ -252,7 +266,13 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
+    suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
+    suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
+    suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
+    suspend fun updateHdrVideo(enabled: Boolean) = put(PreferencesKeys.HDR_VIDEO, enabled)
+    suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
+    suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)
     suspend fun updateRecordAudio(enabled: Boolean) = put(PreferencesKeys.RECORD_AUDIO, enabled)
     suspend fun updateVolumeKeyAction(action: VolumeKeyAction) = put(PreferencesKeys.VOLUME_KEY_ACTION, action.name)
     suspend fun updateScanQrCodes(enabled: Boolean) = put(PreferencesKeys.SCAN_QR_CODES, enabled)
@@ -261,6 +281,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updatePortraitAperture(fNumber: Float) =
         put(PreferencesKeys.PORTRAIT_APERTURE, PortraitAperture.nearest(fNumber))
     suspend fun updatePortraitKeepOriginal(enabled: Boolean) = put(PreferencesKeys.PORTRAIT_KEEP_ORIGINAL, enabled)
+    suspend fun updatePortraitSaveDepth(enabled: Boolean) = put(PreferencesKeys.PORTRAIT_SAVE_DEPTH, enabled)
     suspend fun updateSlowMotionFps(fps: Int) = put(PreferencesKeys.SLOW_MOTION_FPS, fps)
     suspend fun updateScanFilter(filter: ScanFilter) = put(PreferencesKeys.SCAN_FILTER, filter.name)
     suspend fun updateZoomEnhance(enabled: Boolean) = put(PreferencesKeys.ZOOM_ENHANCE, enabled)

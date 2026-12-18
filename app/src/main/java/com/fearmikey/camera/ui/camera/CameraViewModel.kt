@@ -285,8 +285,14 @@ class CameraViewModel(
     }
 
     fun updateHdrPhoto(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrPhoto(enabled) }
+    fun updateUltraHdr(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateUltraHdr(enabled) }
+    fun updateRichColor(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRichColor(enabled) }
     fun updateZoomEnhance(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateZoomEnhance(enabled) }
     fun updateVideoFrameRate(rate: VideoFrameRate) = viewModelScope.launch { userPreferencesRepository.updateVideoFrameRate(rate) }
+    fun updateVideoCodec(codec: com.fearmikey.camera.domain.model.VideoCodec) = viewModelScope.launch { userPreferencesRepository.updateVideoCodec(codec) }
+    fun updateHdrVideo(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrVideo(enabled) }
+    fun updateOptimizeFps(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateOptimizeFps(enabled) }
+    fun updateAudioZoom(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateAudioZoom(enabled) }
     fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }
     fun updatePortraitAperture(fNumber: Float) = viewModelScope.launch { userPreferencesRepository.updatePortraitAperture(fNumber) }
     fun updateSlowMotionFps(fps: Int) = viewModelScope.launch { userPreferencesRepository.updateSlowMotionFps(fps) }
