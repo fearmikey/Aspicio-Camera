@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
+import com.fearmikey.camera.domain.model.DynamicDepth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,6 +26,9 @@ class MediaSaver(private val context: Context) {
      * [takenAt]: when the photo was taken (epoch ms), used for the file name, MediaStore's
      * DATE_TAKEN and the EXIF dates. Photos finished in the background should pass their shutter
      * time, or galleries order them by when they were saved.
+     * [depth]: Portrait's "Save depth for other apps" (depth map + unblurred photo), written as
+     * Dynamic Depth after the EXIF ([DynamicDepth.embed]); the photo is saved without it if
+     * that fails.
      */
     fun saveJpeg(
         bitmap: Bitmap,
@@ -33,6 +37,7 @@ class MediaSaver(private val context: Context) {
         quality: Int = 95,
         userComment: String? = null,
         takenAt: Long = System.currentTimeMillis(),
+        depth: DepthAttachment? = null,
     ): Uri? {
         val now = takenAt
         val name = "${prefix}_" + FILE_DATE.format(Date(now))
@@ -52,12 +57,46 @@ class MediaSaver(private val context: Context) {
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
             writeExif(uri, now, location, userComment)
+            if (depth != null) embedDepth(uri, depth)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
         } catch (e: Exception) {
             Log.e(TAG, "Failed to save $name", e)
             resolver.delete(uri, null, null)
             null
+        }
+    }
+
+    /** The extra images of a depth photo: the depth map and (optionally) the unblurred original, both JPEG. */
+    class DepthAttachment(val depthJpeg: ByteArray, val originalJpeg: ByteArray?)
+
+    /**
+     * Rewrites the saved JPEG at [uri] as a Dynamic Depth photo (still pending, so no gallery
+     * reads it half-written). Leaves the plain photo in place when the file can't be extended.
+     */
+    private fun embedDepth(uri: Uri, depth: DepthAttachment) {
+        try {
+            val resolver = context.contentResolver
+            val primary = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val out = DynamicDepth.embed(primary, depth.depthJpeg, depth.originalJpeg)
+            if (out == null) {
+                Log.w(TAG, "Depth not saved: the photo can't carry Dynamic Depth metadata")
+                return
+            }
+            try {
+                resolver.openOutputStream(uri, "wt")?.use { it.write(out) }
+            } catch (e: Exception) {
+                // Put the plain photo back rather than leave a cut-off file.
+                resolver.openOutputStream(uri, "wt")?.use { it.write(primary) }
+                throw e
+            }
+            Log.i(
+                TAG,
+                "Dynamic Depth saved: photo ${primary.size} B + original ${depth.originalJpeg?.size ?: 0} B " +
+                    "+ depth ${depth.depthJpeg.size} B = ${out.size} B"
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Depth not saved: ${e.message}")
         }
     }
 

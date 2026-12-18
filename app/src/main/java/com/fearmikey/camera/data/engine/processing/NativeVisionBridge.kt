@@ -141,9 +141,13 @@ object NativeVisionBridge {
     // without a face the subject is what is at that spot's distance.
     // Returns 0 on failure, else bit flags: 1 = done, 2 = the network made the mask,
     // 4 = the blur is graded by depth, 8 = no face, the subject was found by distance
-    // (2 | 8 = the network's mask merged with it).
+    // (2 | 8 = the network's mask merged with it), 16 = [depthOut] holds the depth.
+    // [depthOut] (may be null): receives the depth network's relative disparity (larger =
+    // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
+    // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
     external fun nativePortraitBokeh(
-        bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float
+        bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,
+        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int,
     ): Int
 
     // QR codes + EAN/UPC barcodes in [bitmap]. Returns interleaved raw bytes

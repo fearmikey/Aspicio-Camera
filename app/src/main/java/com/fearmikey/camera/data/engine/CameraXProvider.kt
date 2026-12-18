@@ -34,6 +34,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureAnalyzer
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.DocumentScanner
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
+import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.PanoramaFrameAnalyzer
 import com.fearmikey.camera.data.engine.processing.PanoramaSession
 import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
@@ -44,15 +45,20 @@ import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
+import com.fearmikey.camera.data.repository.UnderwaterPhoto
+import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.PanoramaProgress
+import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoStreamPolicy
+import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.LowLightFps
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.ZoomBurst
 import com.fearmikey.camera.domain.model.ZoomEnhance
@@ -255,6 +261,8 @@ class CameraXProvider(
         val preview: PreviewSpec,
         val video: Boolean,
         val videoResolution: com.fearmikey.camera.domain.model.VideoResolution,
+        /** HDR video asked for (Video modes); whether the camera can is resolved at bind time. */
+        val hdrVideo: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         val gesture: Boolean,
@@ -269,6 +277,8 @@ class CameraXProvider(
          * configurations leave out on many phones (they top out around 12MP).
          */
         val fullResolution: Boolean,
+        /** Photo mode with Ultra HDR on: the ImageCapture writes JPEG_R where the camera lists it ([PhotoColor]). */
+        val ultraHdr: Boolean = false,
     )
 
     private fun specFor(
@@ -294,6 +304,7 @@ class CameraXProvider(
             // Camera2, but share the preview), so switching between them never rebinds.
             video = video,
             videoResolution = currentPrefs.videoResolution,
+            hdrVideo = video && currentPrefs.hdrVideo,
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
             codes = currentPrefs.scanQrCodes && currentMode == CameraMode.PHOTO,
@@ -303,7 +314,23 @@ class CameraXProvider(
             fullResolution = currentMode == CameraMode.PHOTO &&
                 currentPrefs.resolution == ResolutionMode.MP_50 &&
                 selector != CameraSelector.DEFAULT_FRONT_CAMERA,
+            ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
+    }
+
+    /** The bound ImageCapture writes Ultra HDR (JPEG_R); in-memory captures then get JPEG_R images. */
+    @Volatile private var ultraHdrBound = false
+
+    /** A session the camera refused with the JPEG_R stream: the same spec binds plain JPEG directly. */
+    private var ultraHdrRejectedFor: BindingSpec? = null
+
+    /** The camera behind [selector] lists CameraX's Ultra HDR output format (Android 14+). */
+    private fun supportsUltraHdr(provider: ProcessCameraProvider, selector: CameraSelector): Boolean = try {
+        val formats = ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(selector)).supportedOutputFormats
+        PhotoColor.bindUltraHdr(true, android.os.Build.VERSION.SDK_INT, formats, ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the ImageCapture output formats", e)
+        false
     }
 
     private fun bindUseCases(
@@ -373,14 +400,30 @@ class CameraXProvider(
             previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         }
 
-        val captureBuilder = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setResolutionSelector(captureResolutionSelector)
-            .setTargetRotation(targetRotation)
-        applyFocusOptions(captureBuilder)
-        imageCapture = captureBuilder.build().also {
-            it.flashMode = currentPrefs.effectiveFlashMode.toCameraX()
+        fun buildImageCapture(ultraHdr: Boolean): ImageCapture {
+            val captureBuilder = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setResolutionSelector(captureResolutionSelector)
+                .setTargetRotation(targetRotation)
+            // Ultra HDR: CameraX writes the JPEG_R itself (plain photos); in-memory captures get
+            // JPEG_R images that the 12 MP and extended-zoom paths decode with their gain map.
+            if (ultraHdr) captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+            applyFocusOptions(captureBuilder)
+            ultraHdrBound = ultraHdr
+            return captureBuilder.build().also {
+                it.flashMode = currentPrefs.effectiveFlashMode.toCameraX()
+            }
         }
+        val rejectedBefore = spec == ultraHdrRejectedFor
+        val wantUltraHdr = spec.ultraHdr && !rejectedBefore && supportsUltraHdr(provider, cameraSelector)
+        if (spec.ultraHdr) {
+            Log.i(
+                TAG,
+                if (rejectedBefore) "Photo bind: Ultra HDR rejected earlier for this session -> JPEG"
+                else "Photo bind: ${PhotoColor.describeUltraHdr(true, wantUltraHdr)}"
+            )
+        }
+        imageCapture = buildImageCapture(wantUltraHdr)
         applyCropAspect()
 
         imageAnalysis = null
@@ -486,21 +529,29 @@ class CameraXProvider(
         // Then the preview binds without it and HybridCaptureEngine records through Camera2.
         lensVideoViaCamera2 = spec.video && LensSelectors.idOf(cameraSelector) != null &&
             !lensHasRecorderQualities(provider, cameraSelector)
-        videoCapture = if (spec.video && !lensVideoViaCamera2) {
+        fun buildVideoCapture(dynamicRange: androidx.camera.core.DynamicRange): VideoCapture<Recorder> {
             val qualitySelector = when (spec.videoResolution) {
                 com.fearmikey.camera.domain.model.VideoResolution.RES_4K ->
                     QualitySelector.from(Quality.UHD, FallbackStrategy.lowerQualityThan(Quality.UHD))
                 com.fearmikey.camera.domain.model.VideoResolution.RES_1080P ->
                     QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD))
             }
+            // CameraX 1.5 has no public codec choice: SDR uses the camera's default recorder
+            // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
                 .build()
-            VideoCapture.Builder(recorder)
+            return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
                 .setTargetRotation(targetRotation)
+                .setDynamicRange(dynamicRange)
                 .build()
-        } else null
+        }
+        val wantVideo = spec.video && !lensVideoViaCamera2
+        var videoRange = if (wantVideo && spec.hdrVideo && hlgSupported(provider, cameraSelector)) {
+            androidx.camera.core.DynamicRange.HLG_10_BIT
+        } else androidx.camera.core.DynamicRange.SDR
+        videoCapture = if (wantVideo) buildVideoCapture(videoRange) else null
 
         // Only bind what's necessary for the current mode.
         val useCases = mutableListOf<UseCase>(preview, imageCapture!!)
@@ -528,6 +579,38 @@ class CameraXProvider(
                 Log.i(TAG, "Binding SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.e(TAG, "Binding FAILED: ${e.message}", e)
+                // HDR video first falls back to SDR with every use case (the camera may not
+                // combine HLG with the snapshot ImageCapture or the analyzers).
+                if (videoRange == androidx.camera.core.DynamicRange.HLG_10_BIT) {
+                    Log.w(TAG, "HDR video: bind with HLG 10-bit failed, falling back to SDR")
+                    videoCapture?.let { useCases.remove(it) }
+                    videoRange = androidx.camera.core.DynamicRange.SDR
+                    videoCapture = buildVideoCapture(videoRange).also { useCases.add(it) }
+                    try {
+                        provider.unbindAll()
+                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        Log.i(TAG, "Binding SUCCESS (SDR video fallback): ${useCases.size} use cases")
+                    } catch (e3: Exception) {
+                        Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
+                    }
+                }
+                // An Ultra HDR stream the camera can't combine with the others: plain JPEG first.
+                if (bound == null && ultraHdrBound) {
+                    try {
+                        provider.unbindAll()
+                        val plain = buildImageCapture(false)
+                        useCases[useCases.indexOf(imageCapture!!)] = plain
+                        imageCapture = plain
+                        applyCropAspect()
+                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        ultraHdrRejectedFor = spec
+                        Log.w(TAG, "Photo bind: Ultra HDR rejected in this session -> JPEG")
+                    } catch (e2: Exception) {
+                        Log.e(TAG, "Binding without Ultra HDR FAILED: ${e2.message}", e2)
+                    }
+                }
+            }
+            if (bound == null) {
                 // Fallback: bind the essentials for the current mode.
                 try {
                     provider.unbindAll()
@@ -552,10 +635,16 @@ class CameraXProvider(
         boundUseCases = useCases.toList()
         // Runs on the main thread: a slow bind is UI jank (e.g. restoring after a Camera2 recording).
         Log.i(TAG, "bindUseCases: ${android.os.SystemClock.elapsedRealtime() - bindStartMs} ms on the main thread")
-        streamMinFrameDurationNs = if (bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }) {
-            videoStreamMinFrameDurationNs(bound, preview, spec.videoResolution)
+        val videoBound = bound != null && videoCapture != null && boundUseCases.any { it === videoCapture }
+        boundVideoHlg = videoBound && videoRange == androidx.camera.core.DynamicRange.HLG_10_BIT
+        streamMinFrameDurationNs = if (videoBound) {
+            videoStreamMinFrameDurationNs(bound!!, preview, spec.videoResolution, videoRange)
         } else null
         lastFpsChoice = null
+        synchronized(lowLightFps) { lowLightFps.reset() }
+        if (videoBound && spec.hdrVideo) {
+            Log.i(TAG, "HDR video: recording ${if (boundVideoHlg) "HLG 10-bit (HEVC)" else "SDR"}")
+        }
         if (bound != null && spec.video) {
             Log.i(
                 TAG,
@@ -568,6 +657,7 @@ class CameraXProvider(
         val hadFocusHold = focusHeld
         resetFocusHold()
         loggedStabilization = null
+        loggedUnderwater = null
         camera?.let { cam ->
             if (hadFocusHold) cam.cameraControl.cancelFocusAndMetering()
             applyProConfigLive()
@@ -580,6 +670,27 @@ class CameraXProvider(
         }
         if (hadFocusHold) focusReleasedListener?.invoke()
     }
+
+    /** The bound VideoCapture records 10-bit HLG (HDR video on and supported). Main thread. */
+    private var boundVideoHlg = false
+
+    /** Whether the camera's CameraX recorder can record HLG 10-bit, per lens selector (logged once each). */
+    private val hlgSupportCache = HashMap<CameraSelector, Boolean>()
+
+    private fun hlgSupported(provider: ProcessCameraProvider, selector: CameraSelector): Boolean =
+        hlgSupportCache.getOrPut(selector) {
+            val ranges = try {
+                selector.filter(provider.availableCameraInfos).firstOrNull()
+                    ?.let { Recorder.getVideoCapabilities(it).supportedDynamicRanges }
+                    .orEmpty()
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't query video dynamic ranges", e)
+                emptySet()
+            }
+            val supported = androidx.camera.core.DynamicRange.HLG_10_BIT in ranges
+            Log.i(TAG, VideoEncodingPolicy.hdrFor(requested = true, hlgSupported = supported, supportedRanges = ranges.toString()).reason)
+            supported
+        }
 
     /** Video on the bound lens goes through Camera2 (no CameraX recorder qualities). Main thread. */
     @Volatile private var lensVideoViaCamera2 = false
@@ -675,7 +786,12 @@ class CameraXProvider(
                 videoStabilizationMode(cam),
             )
             val choice = if (currentMode == CameraMode.VIDEO) {
-                VideoStreamPolicy.choose(aeFpsRanges(cam), currentPrefs.videoFrameRate.fps, streamMinFrameDurationNs)
+                // Optimize FPS: a 60 fps setting runs at 30 while the scene is dark (LowLightFps).
+                val requested = currentPrefs.videoFrameRate.fps
+                val fps = LowLightFps.effectiveFps(requested, currentPrefs.optimizeFps, lowLightFps.throttled)
+                VideoStreamPolicy.choose(aeFpsRanges(cam), fps, streamMinFrameDurationNs).let {
+                    if (fps != requested) it.copy(reason = "Optimize FPS, low light: ${it.reason}") else it
+                }
             } else null
             choice?.range?.let {
                 builder.setCaptureRequestOption(
@@ -748,6 +864,7 @@ class CameraXProvider(
                 )
             }
         }
+        applyUnderwaterOptions(builder, cam)
         return try {
             androidx.camera.camera2.interop.Camera2CameraControl.from(cam.cameraControl)
                 .setCaptureRequestOptions(builder.build())
@@ -798,6 +915,74 @@ class CameraXProvider(
         applyProConfigLive()
     }
 
+    /** Last Underwater state logged (camera id, setting on, in camera); cleared on every bind. */
+    private var loggedUnderwater: Triple<String, Boolean, Boolean>? = null
+
+    /** Underwater mode for the bound camera ([UnderwaterOptions]); null when it can't be asked. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun underwaterChoice(cam: Camera): UnderwaterOptions.Choice? = try {
+        val c2 = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        UnderwaterOptions.forCamera(c2.cameraId, manager.getCameraCharacteristics(c2.cameraId))
+    } catch (e: Exception) {
+        Log.w(TAG, "Underwater: can't read the camera's characteristics: ${e.message}")
+        null
+    }
+
+    /**
+     * Underwater mode as live request options (so the viewfinder, photos and video all get it):
+     * the underwater white balance in the camera's own color pipeline when the camera allows it.
+     * Not with Pro mode's own white balance or during a panorama sweep (which locks AWB).
+     * Logs which path is used once per bind and per change.
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun applyUnderwaterOptions(builder: androidx.camera.camera2.interop.CaptureRequestOptions.Builder, cam: Camera) {
+        val on = currentPrefs.underwater
+        val choice = if (on) underwaterChoice(cam) else null
+        val proWhiteBalance = isProMode && currentProConfig.whiteBalanceKelvin != null
+        val wb = choice?.whiteBalance?.takeIf { !proWhiteBalance && !isPanoramaActive }
+        val id = try {
+            androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo).cameraId
+        } catch (e: Exception) {
+            ""
+        }
+        val state = Triple(id, on, wb != null)
+        if (loggedUnderwater != state && (on || loggedUnderwater?.second == true)) {
+            Log.i(
+                TAG,
+                when {
+                    !on -> "Underwater: off"
+                    wb != null -> "Underwater: in camera (camera $id, ${choice?.reason})"
+                    choice?.inCamera == true -> "Underwater: paused for Pro white balance / panorama"
+                    else -> "Underwater: camera $id can't (${choice?.reason ?: "unknown"}) -> photos corrected after saving, " +
+                        "viewfinder tinted, video as shot"
+                }
+            )
+        }
+        loggedUnderwater = state
+        if (wb == null) return
+        for ((key, value) in UnderwaterOptions.options(wb)) builder.setCaptureRequestOption(key, value)
+    }
+
+    override fun underwaterInCamera(): Boolean {
+        val cam = camera ?: return false
+        return underwaterChoice(cam)?.inCamera == true
+    }
+
+    /**
+     * Underwater mode's photo fallback for cameras that can't do it ([underwaterInCamera]
+     * false): corrects the saved photo at [uri] in the background ([UnderwaterPhoto]), then
+     * reports [uri] on the main thread (also when it was left as shot).
+     */
+    fun restoreUnderwaterPhoto(uri: String, onDone: (String) -> Unit) {
+        scope.launch {
+            withContext(Dispatchers.Default) {
+                UnderwaterPhoto(context).restore(android.net.Uri.parse(uri))
+            }
+            onDone(uri)
+        }
+    }
+
     /** Maps a color temperature to the closest standard AWB preset (supported on all devices). */
     private fun awbPresetFor(kelvin: Int): Int = when {
         kelvin < 3300 -> android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
@@ -810,6 +995,7 @@ class CameraXProvider(
         if (mode == currentMode) return
         if (currentMode == CameraMode.PANORAMA) cancelPanorama()
         currentMode = mode
+        synchronized(lowLightFps) { lowLightFps.reset() } // Optimize FPS starts over in Video
         // The low-light chip only exists in Photo; re-arm it for the next visit.
         if (mode != CameraMode.PHOTO && isLowLight) {
             isLowLight = false
@@ -828,12 +1014,18 @@ class CameraXProvider(
             (prefs.videoResolution != currentPrefs.videoResolution) ||
             (prefs.macroFocus != currentPrefs.macroFocus) ||
             (prefs.scanQrCodes != currentPrefs.scanQrCodes) ||
-            (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) // video mirror mode (build time)
+            (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) || // video mirror mode (build time)
+            (prefs.hdrVideo != currentPrefs.hdrVideo) || // VideoCapture dynamic range (build time)
+            (prefs.ultraHdr != currentPrefs.ultraHdr) // ImageCapture output format (build time)
         // Stabilization and frame rate are live request options (no rebind needed).
-        val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) ||
-            (prefs.videoFrameRate != currentPrefs.videoFrameRate)
+        val fpsChanged = (prefs.videoFrameRate != currentPrefs.videoFrameRate) ||
+            (prefs.optimizeFps != currentPrefs.optimizeFps)
+        val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) || fpsChanged
+        if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
+        val underwaterChanged = prefs.underwater != currentPrefs.underwater
         currentPrefs = prefs
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
+        if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
     }
 
     /** Re-binds the last configuration, e.g. after Camera2 borrowed the device. */
@@ -856,7 +1048,7 @@ class CameraXProvider(
     }
 
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
-        Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}")
+        Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}, output=${if (ultraHdrBound) "JPEG_R" else "JPEG"}")
         when {
             currentMode == CameraMode.PANORAMA -> {
                 if (!isPanoramaActive) startPanorama({}, onError) else stopPanorama(onSuccess, onError)
@@ -993,6 +1185,7 @@ class CameraXProvider(
         val pending = videoCapture.output.prepareRecording(context, outputOptions)
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) pending.withAudioEnabled()
+        Log.i(TAG, "Recording: " + videoFormatNote())
 
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
@@ -1023,6 +1216,24 @@ class CameraXProvider(
         }
         activeRecording = recording
         if (withAudio) muteDuringStartChime(recording)
+    }
+
+    /**
+     * What the CameraX recording is encoded with, for the log: CameraX 1.5 picks the codec itself
+     * (HEVC Main10 for HLG, the camera's default recorder profile for SDR, usually H.264), and its
+     * Recorder gives no access to the microphone, so Audio zoom can't apply here.
+     */
+    private fun videoFormatNote(): String {
+        val codec = when {
+            boundVideoHlg -> "HLG 10-bit, HEVC"
+            currentPrefs.videoCodec == com.fearmikey.camera.domain.model.VideoCodec.HEVC ->
+                "SDR, camera's default codec (HEVC set, but CameraX 1.5 has no codec choice outside HDR)"
+            else -> "SDR, camera's default codec (H.264 set)"
+        }
+        val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
+            ", audio zoom unavailable (CameraX Recorder has no microphone access)"
+        } else ""
+        return codec + zoom
     }
 
     /**
@@ -1335,6 +1546,7 @@ class CameraXProvider(
                     val gain = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
                     previewIso = iso * gain.coerceAtLeast(100) / 100
                 }
+                trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return
                 val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
@@ -1353,6 +1565,33 @@ class CameraXProvider(
                 }
             }
         })
+    }
+
+    /** Optimize FPS state for Video (camera thread updates, main thread reads and resets). */
+    private val lowLightFps = LowLightFps()
+    private var videoLowLightFrameCounter = 0
+
+    /**
+     * Optimize FPS: every 15th viewfinder result in Video (while 60 fps and the setting are on)
+     * feeds [lowLightFps]; a change re-applies the live request options, i.e. the AE fps range,
+     * which also works during a recording (the file gets a variable frame rate, like Pixel's).
+     * Runs on the camera's callback thread.
+     */
+    private fun trackVideoLowLight(result: android.hardware.camera2.TotalCaptureResult) {
+        if (currentMode != CameraMode.VIDEO ||
+            !LowLightFps.applies(currentPrefs.videoFrameRate.fps, currentPrefs.optimizeFps)
+        ) return
+        if (++videoLowLightFrameCounter % 15 != 0) return
+        val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
+        val iso = result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY] ?: return
+        val boost = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
+        val changed = synchronized(lowLightFps) { lowLightFps.update(exposure, iso, boost) }
+        if (changed) {
+            val dark = lowLightFps.throttled
+            Log.i(TAG, "Optimize FPS: ${if (dark) "low light, 60 -> 30 fps" else "light again, back to 60 fps"} " +
+                "(exposure $exposure ns, ISO $iso, boost $boost)")
+            mainExecutor.execute { applyProConfigLive() }
+        }
     }
 
     /** The Video fps decision last logged (reset on every bind, so each bind logs it once). */
@@ -1392,11 +1631,12 @@ class CameraXProvider(
         cam: Camera,
         preview: Preview,
         resolution: com.fearmikey.camera.domain.model.VideoResolution,
+        dynamicRange: androidx.camera.core.DynamicRange = androidx.camera.core.DynamicRange.SDR,
     ): Long? = try {
         val map = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
             .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val caps = Recorder.getVideoCapabilities(cam.cameraInfo)
-        val qualities = caps.getSupportedQualities(androidx.camera.core.DynamicRange.SDR)
+        val qualities = caps.getSupportedQualities(dynamicRange)
         val byPolicy = mapOf(
             VideoStreamPolicy.RecorderQuality.UHD to Quality.UHD,
             VideoStreamPolicy.RecorderQuality.FHD to Quality.FHD,
@@ -1648,7 +1888,8 @@ class CameraXProvider(
         val matrix = if (box.width != view.width) {
             Matrix().apply { setScale(view.width.toFloat() / box.width, view.height.toFloat() / box.height) }
         } else null
-        return Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height, matrix, matrix != null).also {
+        // Ultra HDR: the 12 MP photo carries its gain map through the crop.
+        return ImageTags.transformed(bitmap, box.left, box.top, box.width, box.height, matrix, matrix != null).also {
             if (it !== bitmap) bitmap.recycle()
         }
     }
@@ -1747,12 +1988,16 @@ class CameraXProvider(
         val view = photoCropAspect()?.let { FrameGeometry.centerCrop(image.width, image.height, it) }
             ?: FrameGeometry.Box(0, 0, image.width, image.height)
         val box = ExtendedZoom.cropBox(view, extra)
-        val crop = if (image.format == android.graphics.ImageFormat.JPEG) {
+        // JPEG or Ultra HDR's JPEG_R (the region decoder keeps its gain map on Android 14+, and
+        // the scale/rotate below carries it).
+        val crop = if (PhotoColor.isJpegFormat(image.format)) {
             val buffer = image.planes[0].buffer.duplicate().apply { rewind() }
             val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
             val region = android.graphics.Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             android.graphics.BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
                 .run { try { decodeRegion(region, null) } finally { recycle() } }
+                ?.let { ImageTags.normalizeDecoded(it) }
+                ?.also { Log.i(TAG, "Extended zoom crop: ${ImageTags.describe(it)}") }
                 ?: throw Exception("Could not decode the photo")
         } else {
             val raw = image.toBitmap()
@@ -1768,7 +2013,7 @@ class CameraXProvider(
             postScale(scale, scale)
             postRotate(rotation.toFloat())
         }
-        return Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, matrix, true)
+        return ImageTags.transformed(crop, 0, 0, crop.width, crop.height, matrix, true)
             .also { if (it !== crop) crop.recycle() }
     }
 
@@ -1827,6 +2072,7 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
+        val saveDepth = currentPrefs.portraitSaveDepth
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
         // A held tap picks the subject when there is no face (a pet beside the middle of the frame).
@@ -1859,10 +2105,18 @@ class CameraXProvider(
                             takenAt = shutterAt,
                         )
                     }
+                    // "Save depth for other apps": the unblurred photo goes into the depth photo,
+                    // so it is encoded before the blur (which works on the bitmap in place).
+                    val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
+                    val depthBuffer = if (saveDepth) {
+                        val (w, h) = DynamicDepth.depthSize(bitmap.width, bitmap.height)
+                        PortraitSegmenter.DepthBuffer(w, h)
+                    } else null
                     val started = SystemClock.elapsedRealtime()
-                    val result = processor.processPortrait(bitmap, faces, strength, tapped)
+                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
+                    val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
                     Log.i(
                         TAG,
                         "Portrait: ${faces.size} face(s), ${result.segmentation.tag} mask, " +
@@ -1875,6 +2129,7 @@ class CameraXProvider(
                             faces, strength, elapsed, result, liveBlurTiming, focus = tapped
                         ),
                         takenAt = shutterAt + 1,
+                        depth = depth,
                     )
                     if (portrait !== bitmap) bitmap.recycle()
                     portrait.recycle()
@@ -1888,6 +2143,39 @@ class CameraXProvider(
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
         }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS)
+    }
+
+    /** [bitmap] as JPEG bytes in memory. */
+    private fun jpegBytes(bitmap: Bitmap, quality: Int): ByteArray =
+        java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+
+    /**
+     * The depth photo's extra images from the depth Portrait blurred with ([depth]) and the
+     * unblurred photo, or null (logged) when there is no usable depth: the photo is then saved
+     * as a plain JPEG.
+     */
+    private fun depthAttachment(depth: PortraitSegmenter.DepthBuffer, originalJpeg: ByteArray?): MediaSaver.DepthAttachment? {
+        if (!depth.filled) {
+            Log.w(TAG, "Portrait depth: no depth from the network; saving without depth")
+            return null
+        }
+        val levels = DynamicDepth.quantize(depth.values)
+        if (levels == null) {
+            Log.w(TAG, "Portrait depth: depth map is flat; saving without depth")
+            return null
+        }
+        val pixels = IntArray(levels.size) { i ->
+            val v = levels[i].toInt() and 0xFF
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val gray = Bitmap.createBitmap(pixels, depth.width, depth.height, Bitmap.Config.ARGB_8888)
+        val depthJpeg = try {
+            jpegBytes(gray, DEPTH_MAP_QUALITY)
+        } finally {
+            gray.recycle()
+        }
+        Log.i(TAG, "Portrait depth: ${depth.width}x${depth.height} map, ${depthJpeg.size} B, original ${originalJpeg?.size ?: 0} B")
+        return MediaSaver.DepthAttachment(depthJpeg, originalJpeg)
     }
 
     /**
@@ -1995,6 +2283,8 @@ class CameraXProvider(
                     Log.w(TAG, "Zoom Enhance failed; keeping the original only")
                     null
                 } else {
+                    // Same framing as the photo: it keeps the photo's color space and gain map.
+                    ImageTags.carry(photo, result.bitmap)
                     Log.i(
                         TAG,
                         "Zoom Enhance: ${zoom}x (${plan.digitalZoom}x digital), ${photo.width}x${photo.height} " +
@@ -2130,6 +2420,10 @@ class CameraXProvider(
         const val EXTENDED_ZOOM_MAX_PIXELS = 12_600_000.0
         // Portraits that may be waiting or in work behind the shutter (see capturePortrait).
         const val PORTRAIT_MAX_PENDING = 2
+
+        /** JPEG quality of a depth photo's unblurred original and of its depth map (AOSP: the main JPEG's). */
+        const val DEPTH_ORIGINAL_QUALITY = 95
+        const val DEPTH_MAP_QUALITY = 95
         // Zoom Enhance copies that may be waiting or in work behind the shutter (see enhanceAndSave).
         const val ENHANCE_MAX_PENDING = 2
         // Crop ratios are passed to CameraX as integer Rationals: long side x 1000 / 1000.

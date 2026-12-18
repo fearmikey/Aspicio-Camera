@@ -39,6 +39,8 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch.
 - **Macro focus** mode.
 - **RAW + JPEG** (DNG) capture.
+- **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
+- **Palm timer**: hold up an open hand next to your face to start a 3-second countdown (no ML models).
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (an on-device palm detection network, MediaPipe's palm detector run with ONNX Runtime; no network access).
 - Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.

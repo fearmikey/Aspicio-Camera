@@ -90,6 +90,8 @@ class ImageProcessor(
             if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false)
         }
         val out = Bitmap.createBitmap(inputs[0].width, inputs[0].height, Bitmap.Config.ARGB_8888)
+        // Fusion weighs the stored values: the result is in the brackets' color space (Rich color: P3).
+        ImageTags.tag(out, inputs[0].colorSpace)
         val ok = NativeVisionBridge.nativeFuseExposures(inputs.toTypedArray(), out)
         inputs.forEachIndexed { i, b -> if (b !== frames[i]) b.recycle() }
         if (!ok) {
@@ -113,14 +115,15 @@ class ImageProcessor(
      * Applies portrait background blur around [faces] (from [findPortraitFaces]) at [strength]
      * (1.0 ~ f/2.8, see PortraitAperture); [focus] is a held tap (normalized in [baseBitmap]),
      * which picks the subject when there is no face. The result's bitmap may be [baseBitmap]
-     * itself (modified in place).
+     * itself (modified in place). [depthOut] receives the depth used ("Save depth for other apps").
      */
     fun processPortrait(
         baseBitmap: Bitmap,
         faces: List<RectF>,
         strength: Float = 1f,
         focus: PointF? = null,
-    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus)
+        depthOut: PortraitSegmenter.DepthBuffer? = null,
+    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut)
 
     /**
      * Zoom Enhance: an upscaled copy of [photo] ([outWidth] x [outHeight], by default the same
