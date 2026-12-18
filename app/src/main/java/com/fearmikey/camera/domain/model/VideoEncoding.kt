@@ -12,8 +12,8 @@ enum class VideoCodec(val label: String, val description: String) {
     HEVC(
         "H.265 (HEVC)",
         "About 40% smaller files at the same quality; some older players and editors can't open them. " +
-            "Video mode uses it with HDR video on (CameraX can't pick the codec otherwise yet); " +
-            "slow motion, time lapse and lenses recorded through Camera2 always use it",
+            "Slow motion, time lapse and extra lenses that are separate cameras use it when the phone can encode it; " +
+            "Video mode uses it only with HDR video on for now",
     ),
 }
 

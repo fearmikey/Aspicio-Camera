@@ -315,7 +315,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
-                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on lenses that record through Camera2: regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
+                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
                 SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
             }
         }
