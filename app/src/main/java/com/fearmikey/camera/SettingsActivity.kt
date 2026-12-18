@@ -76,7 +76,7 @@ object AppLinks {
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, PALM_TIMER, SCAN_CODES,
-    DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, AUDIO, ZOOM_ENHANCE,
+    DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, PORTRAIT_DEPTH, AUDIO, ZOOM_ENHANCE,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
@@ -141,6 +141,7 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.LOW_LIGHT -> repository.updateLowLightSuggestion(value)
                                 SettingToggle.HDR -> repository.updateHdrPhoto(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
+                                SettingToggle.PORTRAIT_DEPTH -> repository.updatePortraitSaveDepth(value)
                                 SettingToggle.AUDIO -> repository.updateRecordAudio(value)
                                 SettingToggle.ZOOM_ENHANCE -> repository.updateZoomEnhance(value)
                             }
@@ -292,6 +293,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.Photo, "File format", "${prefs.saveMode.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.FILE_FORMAT })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
+                SettingsItem(Icons.Outlined.Layers, "Save depth for other apps", "Portrait photos also carry a depth map and the photo without blur, so gallery apps that read depth photos can change the blur later. Portrait files get about twice as big.", prefs.portraitSaveDepth, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
                 SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
                 SettingsItem(Icons.Outlined.Tune, "Zoom Enhance detail", zoomDetailDescription(prefs.zoomEnhanceDetail, autoDetail), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DETAIL })
                 SettingsItem(Icons.Outlined.Grain, "Zoom Enhance noise reduction", zoomDenoiseDescription(prefs.zoomEnhanceDenoise), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DENOISE })

@@ -112,14 +112,15 @@ class ImageProcessor(
      * Applies portrait background blur around [faces] (from [findPortraitFaces]) at [strength]
      * (1.0 ~ f/2.8, see PortraitAperture); [focus] is a held tap (normalized in [baseBitmap]),
      * which picks the subject when there is no face. The result's bitmap may be [baseBitmap]
-     * itself (modified in place).
+     * itself (modified in place). [depthOut] receives the depth used ("Save depth for other apps").
      */
     fun processPortrait(
         baseBitmap: Bitmap,
         faces: List<RectF>,
         strength: Float = 1f,
         focus: PointF? = null,
-    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus)
+        depthOut: PortraitSegmenter.DepthBuffer? = null,
+    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut)
 
     /**
      * Zoom Enhance: an upscaled copy of [photo] ([outWidth] x [outHeight], by default the same

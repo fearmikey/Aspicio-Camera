@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Save depth for other apps (Settings > Photo, off by default): Portrait photos also carry their depth map and the photo without blur, in Android's Dynamic Depth format, so gallery apps that read depth photos can change the blur afterwards. Portrait files get about twice as big; other apps still show the blurred photo as before.
+
 ### Changed
 
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.

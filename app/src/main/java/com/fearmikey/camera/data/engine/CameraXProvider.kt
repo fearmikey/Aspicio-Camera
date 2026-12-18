@@ -43,6 +43,7 @@ import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
+import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
@@ -1823,6 +1824,7 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
+        val saveDepth = currentPrefs.portraitSaveDepth
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
         // A held tap picks the subject when there is no face (a pet beside the middle of the frame).
@@ -1855,10 +1857,18 @@ class CameraXProvider(
                             takenAt = shutterAt,
                         )
                     }
+                    // "Save depth for other apps": the unblurred photo goes into the depth photo,
+                    // so it is encoded before the blur (which works on the bitmap in place).
+                    val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
+                    val depthBuffer = if (saveDepth) {
+                        val (w, h) = DynamicDepth.depthSize(bitmap.width, bitmap.height)
+                        PortraitSegmenter.DepthBuffer(w, h)
+                    } else null
                     val started = SystemClock.elapsedRealtime()
-                    val result = processor.processPortrait(bitmap, faces, strength, tapped)
+                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
+                    val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
                     Log.i(
                         TAG,
                         "Portrait: ${faces.size} face(s), ${result.segmentation.tag} mask, " +
@@ -1871,6 +1881,7 @@ class CameraXProvider(
                             faces, strength, elapsed, result, liveBlurTiming, focus = tapped
                         ),
                         takenAt = shutterAt + 1,
+                        depth = depth,
                     )
                     if (portrait !== bitmap) bitmap.recycle()
                     portrait.recycle()
@@ -1884,6 +1895,39 @@ class CameraXProvider(
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
         }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS)
+    }
+
+    /** [bitmap] as JPEG bytes in memory. */
+    private fun jpegBytes(bitmap: Bitmap, quality: Int): ByteArray =
+        java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+
+    /**
+     * The depth photo's extra images from the depth Portrait blurred with ([depth]) and the
+     * unblurred photo, or null (logged) when there is no usable depth: the photo is then saved
+     * as a plain JPEG.
+     */
+    private fun depthAttachment(depth: PortraitSegmenter.DepthBuffer, originalJpeg: ByteArray?): MediaSaver.DepthAttachment? {
+        if (!depth.filled) {
+            Log.w(TAG, "Portrait depth: no depth from the network; saving without depth")
+            return null
+        }
+        val levels = DynamicDepth.quantize(depth.values)
+        if (levels == null) {
+            Log.w(TAG, "Portrait depth: depth map is flat; saving without depth")
+            return null
+        }
+        val pixels = IntArray(levels.size) { i ->
+            val v = levels[i].toInt() and 0xFF
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val gray = Bitmap.createBitmap(pixels, depth.width, depth.height, Bitmap.Config.ARGB_8888)
+        val depthJpeg = try {
+            jpegBytes(gray, DEPTH_MAP_QUALITY)
+        } finally {
+            gray.recycle()
+        }
+        Log.i(TAG, "Portrait depth: ${depth.width}x${depth.height} map, ${depthJpeg.size} B, original ${originalJpeg?.size ?: 0} B")
+        return MediaSaver.DepthAttachment(depthJpeg, originalJpeg)
     }
 
     /**
@@ -2126,6 +2170,10 @@ class CameraXProvider(
         const val EXTENDED_ZOOM_MAX_PIXELS = 12_600_000.0
         // Portraits that may be waiting or in work behind the shutter (see capturePortrait).
         const val PORTRAIT_MAX_PENDING = 2
+
+        /** JPEG quality of a depth photo's unblurred original and of its depth map (AOSP: the main JPEG's). */
+        const val DEPTH_ORIGINAL_QUALITY = 95
+        const val DEPTH_MAP_QUALITY = 95
         // Zoom Enhance copies that may be waiting or in work behind the shutter (see enhanceAndSave).
         const val ENHANCE_MAX_PENDING = 2
         // Crop ratios are passed to CameraX as integer Rationals: long side x 1000 / 1000.

@@ -1326,7 +1326,8 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomEn
 
 JNIEXPORT jint JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortraitBokeh(
-        JNIEnv* env, jobject, jobject bitmap, jfloatArray faceBoxes, jfloat strength, jfloat focusX, jfloat focusY) {
+        JNIEnv* env, jobject, jobject bitmap, jfloatArray faceBoxes, jfloat strength, jfloat focusX, jfloat focusY,
+        jfloatArray depthOut, jint depthWidth, jint depthHeight) {
     // A held tap (normalized); NaN = none.
     const bool tapped = std::isfinite(focusX) && std::isfinite(focusY);
     const cv::Point2f focusPoint(tapped ? focusX : 0.f, tapped ? focusY : 0.f);
@@ -1342,6 +1343,17 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
         const auto t1 = std::chrono::steady_clock::now();
         const cv::Mat disparity = portrait::relativeDisparity(bmp.mat());
         const double depthMs = millisSince(t1);
+        // "Save depth for other apps": the same depth, stretched back to the photo's shape
+        // (depthWidth x depthHeight, row-major), before renderBokeh blurs the frame it came from.
+        bool depthExported = false;
+        if (depthOut != nullptr && !disparity.empty() && depthWidth > 0 && depthHeight > 0 &&
+            env->GetArrayLength(depthOut) >= static_cast<jsize>(depthWidth) * depthHeight) {
+            cv::Mat sized;
+            cv::resize(disparity, sized, cv::Size(depthWidth, depthHeight), 0, 0, cv::INTER_LINEAR);
+            if (!sized.isContinuous()) sized = sized.clone();
+            env->SetFloatArrayRegion(depthOut, 0, depthWidth * depthHeight, sized.ptr<float>());
+            depthExported = true;
+        }
         const auto t2 = std::chrono::steady_clock::now();
         portrait::Stats stats;
         portrait::renderBokeh(bmp.mat(), faces, strength, &stats, nullptr, &subjectProb, &disparity,
@@ -1352,7 +1364,8 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
              tapped ? "yes" : "no", stats.trimmed ? 1 : 0,
              stats.network ? (stats.byDepth ? "network+depth" : "network") : stats.byDepth ? "depth" : "grabcut",
              stats.graded ? "graded" : "uniform", stats.noiseSigma, stats.subjectArea, stats.networkDepthAgreement);
-        return 1 | (stats.network ? 2 : 0) | (stats.graded ? 4 : 0) | (stats.byDepth ? 8 : 0);
+        return 1 | (stats.network ? 2 : 0) | (stats.graded ? 4 : 0) | (stats.byDepth ? 8 : 0) |
+               (depthExported ? 16 : 0);
     } catch (const std::exception& e) {  // cv::Exception, std::bad_alloc
         LOGE("Portrait failed: %s", e.what());
         return 0;
