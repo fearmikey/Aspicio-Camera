@@ -38,6 +38,8 @@ class UserPreferencesRepository(private val context: Context) {
         val VIDEO_STABILIZATION = booleanPreferencesKey("video_stabilization")
         val VIDEO_STABILIZATION_MODE = stringPreferencesKey("video_stabilization_mode")
         val HDR_PHOTO = booleanPreferencesKey("hdr_photo")
+        val ULTRA_HDR = booleanPreferencesKey("ultra_hdr")
+        val RICH_COLOR = booleanPreferencesKey("rich_color")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
         val VIDEO_CODEC = stringPreferencesKey("video_codec")
         val HDR_VIDEO = booleanPreferencesKey("hdr_video")
@@ -119,6 +121,8 @@ class UserPreferencesRepository(private val context: Context) {
                     preferences[PreferencesKeys.VIDEO_STABILIZATION],
                 ),
                 hdrPhoto = preferences[PreferencesKeys.HDR_PHOTO] ?: false,
+                ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
+                richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
                 videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.H264),
                 hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
@@ -252,6 +256,8 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
+    suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
+    suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
     suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
     suspend fun updateHdrVideo(enabled: Boolean) = put(PreferencesKeys.HDR_VIDEO, enabled)

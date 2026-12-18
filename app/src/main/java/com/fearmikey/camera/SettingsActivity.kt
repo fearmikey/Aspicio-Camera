@@ -42,6 +42,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.domain.model.AppIcon
@@ -77,9 +78,8 @@ object AppLinks {
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, PALM_TIMER, SCAN_CODES,
-    DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, AUDIO,
-    HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM,
-    ZOOM_ENHANCE,
+    DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL, AUDIO, HDR_VIDEO,
+    OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
@@ -145,6 +145,8 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.DOUBLE_TAP -> repository.updateDoubleTapSwitch(value)
                                 SettingToggle.LOW_LIGHT -> repository.updateLowLightSuggestion(value)
                                 SettingToggle.HDR -> repository.updateHdrPhoto(value)
+                                SettingToggle.ULTRA_HDR -> repository.updateUltraHdr(value)
+                                SettingToggle.RICH_COLOR -> repository.updateRichColor(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
                                 SettingToggle.AUDIO -> repository.updateRecordAudio(value)
                                 SettingToggle.HDR_VIDEO -> repository.updateHdrVideo(value)
@@ -239,6 +241,8 @@ fun SettingsList(
     val autoDetail = remember { ZoomEnhance.autoDetail(ZoomEnhancer.deviceSpecs(context)) }
     // Off where the setup's device check found that the phone cannot run it (DeviceCheck).
     val zoomEnhanceOffered = prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE
+    // Ultra HDR / Rich color: what the back camera offers (Camera2 characteristics).
+    val photoColor = remember { PhotoColorSupport.query(context) }
 
     val close = { dialog = null }
     when (dialog) {
@@ -300,6 +304,8 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrOn, "HDR", "Capture an exposure bracket and merge it for more detail in highlights and shadows (slower). Rear camera, not with the flash or RAW + JPEG.", prefs.hdrPhoto, onCheckedChange = { toggle(SettingToggle.HDR, it) })
                 SettingsItem(Icons.Outlined.PhotoSizeSelectLarge, "Resolution", "${prefs.resolution.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.PHOTO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Photo, "File format", "${prefs.saveMode.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.FILE_FORMAT })
+                SettingsItem(Icons.Outlined.HdrAuto, "Ultra HDR", if (photoColor.ultraHdr) "Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard." else "Not available: this camera doesn't offer Ultra HDR photos (needs Android 14 or newer).", prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
+                SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
                 SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
