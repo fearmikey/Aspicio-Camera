@@ -11,8 +11,8 @@ the palm timer (`app/src/main/cpp/PalmDetector.cpp`), from MediaPipe's official 
 | `palm_detection_full.onnx` (output, in the app) | `a88a05b5d2dcfab787baeb760fd6334f1e17b72ab533e87a91552165f292f634` |
 
 The owner approved this fourth model on 2026-12-17 (in chat), to replace the palm timer's
-skin-color heuristic that often missed a raised hand. A hand *landmark* model (finger joints)
-would be a fifth model and is not approved.
+skin-color heuristic that often missed a raised hand. MediaPipe's hand *landmark* model (finger joints)
+followed as the fifth model on 2026-12-18, also owner-approved: see `tools/hand-landmark`.
 
 ```sh
 python3 -m venv venv

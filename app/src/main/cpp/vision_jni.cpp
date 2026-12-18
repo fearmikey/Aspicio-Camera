@@ -14,6 +14,7 @@
 #include <opencv2/photo.hpp>
 #include <opencv2/objdetect.hpp>
 
+#include "HandLandmarks.hpp"
 #include "HdrFusion.hpp"
 #include "NightMerge.hpp"
 #include "PalmDetector.hpp"
@@ -1363,8 +1364,10 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
 }
 
 // ===========================================================================
-// Palm timer (PalmDetector.cpp: MediaPipe's palm detection network + an open-hand check; the
-// older face-calibrated skin heuristic in PalmHeuristic.cpp is the fallback without the model).
+// Palm timer (PalmDetector.cpp: MediaPipe's palm detection network + an open-hand check;
+// HandLandmarks.cpp: MediaPipe's hand landmark network on the palms found, whose landmarks
+// HandPose.kt judges; the older face-calibrated skin heuristic in PalmHeuristic.cpp is the
+// fallback without the palm model).
 // ===========================================================================
 
 // The palm detection model ([model] = the ONNX file's content in a direct buffer; ONNX Runtime
@@ -1440,6 +1443,72 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetect
         out.push_back(p.upright);
         out.push_back(p.open ? 1.f : 0.f);
     }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
+    return result;
+}
+
+// The hand landmark model (HandLandmarks.cpp; [model] = hand_landmark_full.onnx's content in a
+// direct buffer). The palm timer's second stage: finger joints of the palms the detector found.
+JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadHandLandmarkModel(
+        JNIEnv* env, jobject, jobject model) {
+    const void* bytes = model ? env->GetDirectBufferAddress(model) : nullptr;
+    const jlong size = bytes ? env->GetDirectBufferCapacity(model) : 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = size > 0 && hand::loadModel(static_cast<const char*>(bytes), static_cast<size_t>(size));
+    if (ok) {
+        LOGI("Palm timer: hand landmark model loaded in %.0f ms (%lld bytes)", millisSince(t0),
+             static_cast<long long>(size));
+    } else {
+        LOGE("Palm timer: hand landmark model failed to load (%lld bytes)", static_cast<long long>(size));
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// Hand landmarks for palms found in [bitmap] (the same upright frame nativeDetectPalms ran on).
+// [palms]: per palm the palm box l t r b, wrist x y and middle finger base x y, normalized.
+// Returns {networkMs, count, then per palm: ok (0/1), presence, handedness, 21 landmarks x y z in
+// bitmap pixels} (HandLandmarks.parse), or null without the model.
+JNIEXPORT jfloatArray JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeHandLandmarks(
+        JNIEnv* env, jobject, jobject bitmap, jfloatArray palms) {
+    if (!hand::modelLoaded() || !palms) return nullptr;
+    constexpr int kIn = 8;
+    const jsize n = env->GetArrayLength(palms) / kIn;
+    std::vector<jfloat> in(static_cast<size_t>(n) * kIn);
+    if (n > 0) env->GetFloatArrayRegion(palms, 0, n * kIn, in.data());
+    LockedBitmap bmp(env, bitmap);
+    if (!bmp.ok()) return nullptr;
+    const cv::Mat& frame = bmp.mat();
+    const float W = static_cast<float>(frame.cols), H = static_cast<float>(frame.rows);
+    constexpr int kFields = 3 + 3 * hand::kLandmarks;
+    std::vector<jfloat> out(2 + static_cast<size_t>(n) * kFields, 0.f);
+    out[1] = static_cast<jfloat>(n);
+    hand::takeNetworkMs();
+    for (jsize i = 0; i < n; ++i) {
+        const jfloat* v = in.data() + static_cast<size_t>(i) * kIn;
+        const cv::Rect2f box(v[0] * W, v[1] * H, (v[2] - v[0]) * W, (v[3] - v[1]) * H);
+        const hand::Roi roi = hand::roiFromPalm(box, cv::Point2f(v[4] * W, v[5] * H), cv::Point2f(v[6] * W, v[7] * H));
+        hand::Hand h;
+        bool ok = false;
+        try {
+            ok = hand::run(frame, roi, h);
+        } catch (const cv::Exception& e) {
+            LOGE("Hand landmarks failed: %s", e.what());
+        }
+        if (!ok) continue;
+        jfloat* o = out.data() + 2 + static_cast<size_t>(i) * kFields;
+        o[0] = 1.f;
+        o[1] = h.presence;
+        o[2] = h.handedness;
+        for (int k = 0; k < hand::kLandmarks; ++k) {
+            o[3 + 3 * k] = h.landmarks[k].x;
+            o[4 + 3 * k] = h.landmarks[k].y;
+            o[5 + 3 * k] = h.landmarks[k].z;
+        }
+    }
+    out[0] = static_cast<jfloat>(hand::takeNetworkMs());
     jfloatArray result = env->NewFloatArray(static_cast<jsize>(out.size()));
     if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
     return result;

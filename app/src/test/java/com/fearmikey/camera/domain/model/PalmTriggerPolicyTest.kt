@@ -199,7 +199,36 @@ class PalmTriggerPolicyTest {
         assertEquals(120f, c.palmPx, 1e-6f)
         assertEquals(0.8f, c.upright, 1e-6f)
         assertTrue(c.open)
+        // Wrist and middle finger base, for the hand landmark crop.
+        assertEquals(0.1f, c.wristX, 1e-6f)
+        assertEquals(0.6f, c.wristY, 1e-6f)
+        assertEquals(0.3f, c.middleBaseX, 1e-6f)
+        assertEquals(0.4f, c.middleBaseY, 1e-6f)
         assertFalse(PalmCandidates.parse(floatArrayOf(14f, 1f) + palm.copyOf().also { it[30] = 0f }).single().open)
+    }
+
+    @Test
+    fun qualifiesIfOpen_ignoresOnlyTheOpenVerdict() {
+        val policy = PalmTriggerPolicy()
+        assertTrue(policy.qualifiesIfOpen(palm(open = false), listOf(face), w, h))
+        assertFalse(policy.qualifies(palm(open = false), listOf(face), w, h))
+        assertFalse("unsure network", policy.qualifiesIfOpen(palm(open = false, score = 0.5f), listOf(face), w, h))
+        assertFalse("sideways", policy.qualifiesIfOpen(palm(open = false, upright = 0.2f), listOf(face), w, h))
+    }
+
+    @Test
+    fun toVerify_bestQualifyingPalmsFirst_atMostTwo() {
+        val policy = PalmTriggerPolicy()
+        val palms = listOf(
+            palm(score = 0.7f, open = false),
+            palm(score = 0.55f, open = false),               // too unsure: never checked
+            palm(x = 0.3f, score = 0.95f, open = false),
+            palm(x = 0.62f, score = 0.8f, open = false),
+            palm(score = 0.99f, upright = -0.9f, open = false), // fingers down: never checked
+        )
+        assertEquals(listOf(2, 3), policy.toVerify(palms, listOf(face), w, h))
+        assertEquals(listOf(2, 3, 0), PalmTriggerPolicy(PalmTriggerPolicy.Config(maxVerified = 3)).toVerify(palms, listOf(face), w, h))
+        assertTrue(policy.toVerify(emptyList(), listOf(face), w, h).isEmpty())
     }
 
     @Test

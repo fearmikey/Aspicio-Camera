@@ -31,8 +31,16 @@ data class PalmCandidate(
     val palmPx: Float,
     /** Cosine between wrist -> fingers and straight up: 1 = fingers up. */
     val upright: Float,
-    /** The native open-hand check: extended fingers (spread or together), seen from the front. */
+    /**
+     * An open hand: from the hand landmarks ([HandPose]) when that network is loaded, else the
+     * palm detector's own color/edge check (extended fingers, seen from the front).
+     */
     val open: Boolean,
+    /** Wrist and middle finger base keypoints (normalized): where the hand landmark crop is cut. */
+    val wristX: Float = 0f,
+    val wristY: Float = 0f,
+    val middleBaseX: Float = 0f,
+    val middleBaseY: Float = 0f,
 )
 
 /** Reads NativeVisionBridge.nativeDetectPalms' packed result. */
@@ -64,6 +72,10 @@ object PalmCandidates {
                 palmPx = at(23),
                 upright = at(29),
                 open = at(30) > 0.5f,
+                wristX = at(9),
+                wristY = at(10),
+                middleBaseX = at(13),
+                middleBaseY = at(14),
             )
         }
     }
@@ -78,8 +90,8 @@ object PalmCandidates {
  * hold time does not depend on how often frames get analyzed. After firing it waits
  * [Config.cooldownMs].
  *
- * A palm qualifies when it is open (native check), the network is sure enough, it is big enough
- * to judge and the fingers point roughly up (a held-up hand, not one resting on a table). When a
+ * A palm qualifies when it is open (by its hand landmarks, [HandPose]), the network is sure
+ * enough, it is big enough to judge and the fingers point roughly up (a held-up hand, not one resting on a table). When a
  * face is visible the hand must be within reach of one and of a plausible size for it (someone
  * else's hand far behind, or a huge hand right at the lens, does not count); a hand fitting no
  * face (or with no face found at all: turned away, too far for the face detector, in the dark)
@@ -111,6 +123,8 @@ class PalmTriggerPolicy(private val config: Config = Config()) {
         /** How far the hand may move between hits, in hand sizes, and still be the same hold. */
         val maxJump: Float = 1f,
         val cooldownMs: Long = 8000L,
+        /** Palms per frame the hand landmark network checks ([toVerify]). */
+        val maxVerified: Int = 2,
     )
 
     data class Decision(
@@ -126,8 +140,15 @@ class PalmTriggerPolicy(private val config: Config = Config()) {
     private var lastY = 0f
     private var cooldownUntilMs = Long.MIN_VALUE
 
-    fun qualifies(c: PalmCandidate, faces: List<NormRect>, frameWidth: Int, frameHeight: Int): Boolean {
-        if (!c.open || c.score < config.minScore) return false
+    fun qualifies(c: PalmCandidate, faces: List<NormRect>, frameWidth: Int, frameHeight: Int): Boolean =
+        c.open && qualifiesIfOpen(c, faces, frameWidth, frameHeight)
+
+    /**
+     * Every rule of [qualifies] except the open-hand verdict: the palms worth asking the hand
+     * landmark network about ([toVerify]).
+     */
+    fun qualifiesIfOpen(c: PalmCandidate, faces: List<NormRect>, frameWidth: Int, frameHeight: Int): Boolean {
+        if (c.score < config.minScore) return false
         if (c.palmPx < config.minPalmPx || c.upright < config.minUpright) return false
         val nearFace = faces.any { f ->
             val palmToFace = c.palmPx / (f.height * frameHeight)
@@ -140,6 +161,17 @@ class PalmTriggerPolicy(private val config: Config = Config()) {
         return c.score >= config.noFaceMinScore &&
             c.palmPx >= config.noFaceMinPalmShare * min(frameWidth, frameHeight)
     }
+
+    /**
+     * Indices into [candidates] of the palms the hand landmark network should check this frame:
+     * those that would qualify if open, best score first, at most [Config.maxVerified] (the
+     * network's cost per frame stays bounded with several people in view).
+     */
+    fun toVerify(candidates: List<PalmCandidate>, faces: List<NormRect>, frameWidth: Int, frameHeight: Int): List<Int> =
+        candidates.indices
+            .filter { qualifiesIfOpen(candidates[it], faces, frameWidth, frameHeight) }
+            .sortedByDescending { candidates[it].score }
+            .take(config.maxVerified)
 
     /** One analyzed frame at [nowMs] with its palms and faces (both normalized, upright). */
     fun update(

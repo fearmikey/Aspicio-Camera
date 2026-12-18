@@ -1,5 +1,5 @@
 # Desktop harness for the palm timer (see README.md). Not part of the Android build: it compiles
-# app/src/main/cpp/PalmDetector.cpp (ONNX Runtime) and PalmHeuristic.cpp (OpenCV core + imgproc)
+# app/src/main/cpp/PalmDetector.cpp + HandLandmarks.cpp (ONNX Runtime) and PalmHeuristic.cpp (OpenCV core + imgproc)
 # against a desktop OpenCV and ONNX Runtime and runs the app's own model.
 cmake_minimum_required(VERSION 3.16)
 
@@ -35,7 +35,7 @@ file(CREATE_LINK "${ORT_LIBRARY}" "${ORT_LINK}" SYMBOLIC)
 
 set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/main/cpp")
 
-add_executable(palm_bench main.cpp "${ENGINE_DIR}/PalmDetector.cpp" "${ENGINE_DIR}/PalmHeuristic.cpp")
+add_executable(palm_bench main.cpp "${ENGINE_DIR}/HandLandmarks.cpp" "${ENGINE_DIR}/PalmDetector.cpp" "${ENGINE_DIR}/PalmHeuristic.cpp")
 target_include_directories(palm_bench PRIVATE "${ENGINE_DIR}" ${OpenCV_INCLUDE_DIRS} "${ORT_INCLUDE_DIR}")
 target_link_libraries(palm_bench PRIVATE ${OpenCV_LIBS} "${ORT_LINK}")
 target_compile_options(palm_bench PRIVATE -Wall -Wextra)

@@ -4,6 +4,7 @@
   palm.py prepare <photos dir> <frames dir>     frames (PPM, analysis size) + faces.json
   palm.py run <bench> <model> <frames dir> <out.jsonl>
   palm.py report <out.jsonl> <labels file>
+  palm.py selftest <hand landmark cases>        checks the HandPose mirror below against HandPoseTest's file
 
 prepare: every JPEG/PNG in <photos dir> becomes up to three frames: "near" (the photo shrunk to
 1280 px on its long side, the app's analysis size) and, with --far, "mid" / "far" (the photo
@@ -15,9 +16,12 @@ widened to FaceLocator's head box proportions.
 
 report: single-frame decisions per label (labels file: "<photo file name> <label>" per line,
 label one of open / closed / back / none; '#' comments). "old" = the skin heuristic found a
-palm. "new" = a palm the network found qualifies under PalmTriggerPolicy.qualifies (mirrored
-below: keep MIRRORED_* in step with PalmTriggerPolicy.kt). A trigger in the app also needs the
-hand held for HOLD_MS over several analyzed frames, which single photos cannot show.
+palm. "net" = a palm the network found qualifies under PalmTriggerPolicy.qualifies with the
+palm detector's own open-hand check (the app without the hand landmark model). "lm" = the
+app's path: the palms PalmTriggerPolicy.toVerify picks (at most two) are judged open by their
+hand landmarks (HandPose.kt). Mirrored below: keep MIRRORED_* in step with PalmTriggerPolicy.kt
+and MIRRORED_HAND_* with HandPose.kt. A trigger in the app also needs the hand held for HOLD_MS
+over several analyzed frames, which single photos cannot show.
 """
 import json
 import os
@@ -36,10 +40,15 @@ MIRRORED_FACE_ABOVE = 3.0             # face heights above the face top
 MIRRORED_FACE_BELOW = 2.0             # face heights below the face bottom
 MIRRORED_PALM_TO_FACE_MIN = 0.25      # palm length vs face height
 MIRRORED_PALM_TO_FACE_MAX = 3.0
+MIRRORED_MAX_VERIFIED = 2             # palms per frame the hand landmark network checks
 
 
 def qualifies(p, faces, w, h):
-    if not p["open"] or p["score"] < MIRRORED_MIN_SCORE:
+    return p["open"] and qualifies_if_open(p, faces, w, h)
+
+
+def qualifies_if_open(p, faces, w, h):
+    if p["score"] < MIRRORED_MIN_SCORE:
         return False
     if p["palm_px"] < MIRRORED_MIN_PALM_PX or p["upright"] < MIRRORED_MIN_UPRIGHT:
         return False
@@ -56,6 +65,81 @@ def qualifies(p, faces, w, h):
             return True
     return (p["score"] >= MIRRORED_NO_FACE_MIN_SCORE
             and p["palm_px"] >= MIRRORED_NO_FACE_MIN_PALM_SHARE * min(w, h))
+
+
+def to_verify(palms, faces, w, h):
+    """PalmTriggerPolicy.toVerify: indices of the palms the hand landmark network checks."""
+    picked = [i for i, p in enumerate(palms) if qualifies_if_open(p, faces, w, h)]
+    picked.sort(key=lambda i: -palms[i]["score"])
+    return picked[:MIRRORED_MAX_VERIFIED]
+
+
+# ---- Mirror of HandPose.kt ---------------------------------------------------------------------
+MIRRORED_HAND_MIN_PRESENCE = 0.5
+MIRRORED_HAND_MIN_PIP_COS = 0.8
+MIRRORED_HAND_MIN_DIP_COS = 0.6
+MIRRORED_HAND_MIN_REACH = 1.15
+MIRRORED_HAND_MIN_THUMB_OUT = 0.3
+MIRRORED_HAND_MIN_THUMB_REACH = 1.05
+FINGER_MCPS = (5, 9, 13, 17)
+
+
+def _dist(a, b):
+    return sum((a[i] - b[i]) ** 2 for i in range(3)) ** 0.5
+
+
+def _bend_cos(a, b, c):
+    u = [b[i] - a[i] for i in range(3)]
+    v = [c[i] - b[i] for i in range(3)]
+    n = _dist(a, b) * _dist(b, c)
+    return sum(u[i] * v[i] for i in range(3)) / n if n > 0 else 0.0
+
+
+def palm_facing(handedness, pts):
+    """HandPose.palmFacing: winding wrist -> index base -> pinky base vs the handedness score."""
+    ax, ay = pts[5][0] - pts[0][0], pts[5][1] - pts[0][1]
+    bx, by = pts[17][0] - pts[0][0], pts[17][1] - pts[0][1]
+    return (handedness > 0.5) != (ax * by - ay * bx > 0)
+
+
+def hand_pose(presence, handedness, flat):
+    """HandPose.judge -> (fingers, thumb out, palm facing, open). flat: 63 values x, y, z."""
+    pts = [flat[3 * i:3 * i + 3] for i in range(21)]
+    if presence < MIRRORED_HAND_MIN_PRESENCE:
+        return 0, False, False, False
+    palm = _dist(pts[0], pts[9])
+    if palm <= 0:
+        return 0, False, False, False
+    fingers = sum(
+        1 for m in FINGER_MCPS
+        if _bend_cos(pts[m], pts[m + 1], pts[m + 2]) >= MIRRORED_HAND_MIN_PIP_COS
+        and _bend_cos(pts[m + 1], pts[m + 2], pts[m + 3]) >= MIRRORED_HAND_MIN_DIP_COS
+        and _dist(pts[0], pts[m + 3]) >= MIRRORED_HAND_MIN_REACH * _dist(pts[0], pts[m + 1]))
+    thumb = (_dist(pts[5], pts[4]) >= MIRRORED_HAND_MIN_THUMB_OUT * palm
+             and _dist(pts[0], pts[4]) >= MIRRORED_HAND_MIN_THUMB_REACH * _dist(pts[0], pts[3]))
+    facing = palm_facing(handedness, pts)
+    return fingers, thumb, facing, fingers == 4 and thumb and facing
+
+
+def landmark_open(p):
+    lm = p.get("lm")
+    return bool(lm) and hand_pose(lm["presence"], lm["handedness"], lm["pts"])[3]
+
+
+def selftest(cases):
+    n = bad = 0
+    for line in open(cases):
+        t = line.split()
+        if not t or t[0].startswith("#"):
+            continue
+        n += 1
+        got = hand_pose(float(t[2]), float(t[3]), [float(v) for v in t[4:67]])[3]
+        if got != (t[1] == "1"):
+            bad += 1
+            print(f"  mismatch: {t[0]} expected {t[1]}, mirror says {int(got)}")
+    print(f"HandPose mirror: {n - bad}/{n} cases as in HandPoseTest")
+    if bad or not n:
+        sys.exit(1)
 
 
 # ---- prepare ---------------------------------------------------------------------------------
@@ -137,45 +221,71 @@ def report(out, labels_file):
         if len(line) >= 2:
             labels[line[0]] = line[1]
     recs = [json.loads(l) for l in open(out)]
-    table = defaultdict(lambda: defaultdict(lambda: [0, 0, 0, 0]))  # tag -> label -> [n, old, new, face]
+    with_lm = any("lm" in p for r in recs for p in r["palms"])
+    table = defaultdict(lambda: defaultdict(lambda: [0, 0, 0, 0, 0]))  # tag -> label -> [n, old, net, lm, face]
     times = defaultdict(list)
+    facing = defaultdict(lambda: [0, 0])  # label -> [palm facing, checked]
     misses = []
     for r in recs:
         tag, name = r["key"].split("/", 1)
         label = labels.get(name)
         if label is None:
             continue
-        new = any(qualifies(p, r["faces"], r["w"], r["h"]) for p in r["palms"])
+        net = any(qualifies(p, r["faces"], r["w"], r["h"]) for p in r["palms"])
+        picked = to_verify(r["palms"], r["faces"], r["w"], r["h"])
+        lm = any(landmark_open(r["palms"][i]) for i in picked)
         row = table[tag][label]
         row[0] += 1
         row[1] += bool(r["old"])
-        row[2] += new
-        row[3] += bool(r["faces"])
+        row[2] += net
+        row[3] += lm
+        row[4] += bool(r["faces"])
         times["old"].append(r["old_ms"])
-        times["new"].append(r["new_ms"])
-        times["net"].append(r["net_ms"])
-        times[f"regions{r['regions']}"].append(r["new_ms"])
-        if (label == "open") != new:
-            misses.append((tag, label, name, new, [
-                {k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items() if k not in ("kp", "box", "hand")}
+        times["net"].append(r["new_ms"])
+        times["palm network"].append(r["net_ms"])
+        times[f"net, regions{r['regions']}"].append(r["new_ms"])
+        if with_lm:
+            hand_ms = [r["palms"][i]["lm"]["ms"] for i in picked if "lm" in r["palms"][i]]
+            times["lm"].append(r["new_ms"] + sum(hand_ms))
+            times["lm, hands checked"].append(len(hand_ms))
+            times["landmarks per hand"].extend(hand_ms)
+            for i in picked:
+                h = r["palms"][i].get("lm")
+                if h and label in ("open", "back"):
+                    pts = [h["pts"][3 * k:3 * k + 3] for k in range(21)]
+                    facing[label][0] += palm_facing(h["handedness"], pts)
+                    facing[label][1] += 1
+        decided = lm if with_lm else net
+        if (label == "open") != decided:
+            misses.append((tag, label, name, decided, [
+                {k: (round(v, 2) if isinstance(v, float) else v) for k, v in p.items() if k not in ("kp", "box", "hand", "lm")}
+                | ({"pose": hand_pose(p["lm"]["presence"], p["lm"]["handedness"], p["lm"]["pts"])} if "lm" in p else {})
                 for p in r["palms"]]))
+    cols = ["old", "net"] + (["lm"] if with_lm else [])
     for tag in ("near", "mid", "far"):
         if tag not in table:
             continue
         print(f"== {tag}")
-        print(f"  {'label':7} {'photos':>6} {'face':>5} {'old':>9} {'new':>9}")
+        print(f"  {'label':7} {'photos':>6} {'face':>5} " + " ".join(f"{c:>9}" for c in cols))
         for label in ("open", "closed", "back", "none"):
-            n, old, new, face = table[tag][label]
+            n, old, net, lmv, face = table[tag][label]
             if n:
-                print(f"  {label:7} {n:6d} {face:5d} {old:4d} {100 * old / n:3.0f}% {new:4d} {100 * new / n:3.0f}%")
+                vals = [old, net, lmv][:len(cols)]
+                print(f"  {label:7} {n:6d} {face:5d} " + " ".join(f"{v:4d} {100 * v / n:3.0f}%" for v in vals))
+
     def stats(v):
         v = sorted(v)
-        return f"median {v[len(v) // 2]:.1f} ms, p90 {v[int(len(v) * 0.9)]:.1f} ms" if v else "-"
-    print("\ntimes per frame (best of PALM_REPS):")
+        return f"median {v[len(v) // 2]:.1f}, mean {sum(v) / len(v):.2f}, p90 {v[int(len(v) * 0.9)]:.1f}" if v else "-"
+    print("\ntimes per frame in ms (best of PALM_REPS; lm = net + the landmark runs on the checked palms):")
     for k in sorted(times):
-        print(f"  {k:9} {stats(times[k])} (n={len(times[k])})")
+        print(f"  {k:20} {stats(times[k])} (n={len(times[k])})")
+    if with_lm:
+        print("\npalm facing (handedness vs winding) on the checked palms:")
+        for label in ("open", "back"):
+            f, n = facing[label]
+            print(f"  {label:5} {f}/{n} say palm toward the camera")
     if os.environ.get("PALM_SHOW_MISSES"):
-        print("\nnew detector mistakes (open photos without a trigger, others with one):")
+        print(f"\n{'landmark' if with_lm else 'network'} path mistakes (open photos without a trigger, others with one):")
         for m in misses:
             print("  ", m)
 
@@ -188,6 +298,8 @@ def main():
         run(*sys.argv[2:6])
     elif cmd == "report":
         report(sys.argv[2], sys.argv[3])
+    elif cmd == "selftest":
+        selftest(sys.argv[2])
     else:
         sys.exit(__doc__)
 
