@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ColorSpace
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -19,6 +20,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
@@ -33,6 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
+import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.NightStacker
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.domain.model.CapturePhase
@@ -53,8 +56,11 @@ import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.VideoCodec
+import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -154,6 +160,8 @@ class Camera2Provider(
         type: Int = SessionConfiguration.SESSION_REGULAR,
         onConfigured: (CameraCaptureSession) -> Unit,
         onFailed: () -> Unit,
+        /** Rich color: Display P3 for every stream (only when [displayP3For] said yes). */
+        displayP3: Boolean = false,
     ) {
         val config = SessionConfiguration(
             type,
@@ -168,7 +176,21 @@ class Camera2Provider(
                 override fun onConfigureFailed(session: CameraCaptureSession) = onFailed()
             }
         )
+        if (displayP3 && Build.VERSION.SDK_INT >= PhotoColor.MIN_SDK) config.setColorSpace(ColorSpace.Named.DISPLAY_P3)
         camera.createCaptureSession(config)
+    }
+
+    /**
+     * Rich color for this capture: Display P3 when the setting is on and the camera lists it for
+     * every stream format of the session ([PhotoColor.useDisplayP3]). Logged once per capture.
+     */
+    private fun displayP3For(chars: CameraCharacteristics, pipeline: CapturePipeline, formats: List<Int>): Boolean {
+        if (!currentPrefs.richColor) return false
+        val p3 = PhotoColor.useDisplayP3(
+            true, Build.VERSION.SDK_INT, pipeline, PhotoColorSupport.displayP3Formats(chars), formats,
+        )
+        Log.i(TAG, if (p3) "Rich color: Display P3 for $pipeline" else "Rich color unsupported for $pipeline -> sRGB")
+        return p3
     }
 
     @SuppressLint("MissingPermission")
@@ -792,6 +814,12 @@ class Camera2Provider(
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
         val (texture, warmup) = createWarmupSurface(chars)
+        // The merge converts the YUV frames with the same matrix in either color space; P3 frames
+        // just need the result tagged P3.
+        val p3 = displayP3For(
+            chars, if (kind == StackKind.NIGHT) CapturePipeline.NIGHT else CapturePipeline.LONG_EXPOSURE,
+            listOf(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_YUV_420_888),
+        )
         // Live view: when the UI offers a preview target (Night), metering and every burst frame
         // also go to it, so the viewfinder keeps moving while CameraX is away.
         val live = attachRecordingPreview(liveViewSize(chars, size), chars)
@@ -825,6 +853,7 @@ class Camera2Provider(
                         "burst span ${(lastTimestamp - firstTimestamp) / 1_000_000} ms"
                 )
                 val result = stacker.finish(rotation, digitalGain, maxMergeGain)
+                    ?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
                     ?.let { finishBitmap(it, chars) }
                     ?: throw Exception("Merge produced no frames")
                 reportProgress(PROGRESS_MERGED)
@@ -1059,6 +1088,7 @@ class Camera2Provider(
                     camera, listOf(preview, reader.surface),
                     onConfigured = { session -> meterAndCapture(session, preview) },
                     onFailed = { sessionFailed(null) },
+                    displayP3 = p3,
                 )
             } catch (e: Exception) {
                 sessionFailed(e)
@@ -1261,6 +1291,8 @@ class Camera2Provider(
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, HDR_EV_STOPS.size)
         val (texture, warmup) = createWarmupSurface(chars)
+        // Fusion, rotation and cropping keep the frames' color space, so P3 stays tagged P3.
+        val p3 = displayP3For(chars, CapturePipeline.HDR, listOf(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_JPEG))
         val cleanup = {
             reader.close()
             warmup.release()
@@ -1304,7 +1336,7 @@ class Camera2Provider(
 
         reader.setOnImageAvailableListener({ r ->
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
-            val bitmap = image.use { decodeJpeg(it) }
+            val bitmap = image.use { decodeJpeg(it) }?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
             if (finished.get()) {
                 bitmap?.recycle()
                 return@setOnImageAvailableListener
@@ -1318,7 +1350,7 @@ class Camera2Provider(
             if (HdrBracket.allAccountedFor(received, HDR_EV_STOPS.size)) mergeAndSave("all frames")
         }, backgroundHandler)
 
-        createSession(camera, listOf(warmup, reader.surface), onConfigured = { session ->
+        createSession(camera, listOf(warmup, reader.surface), displayP3 = p3, onConfigured = { session ->
             warmUp(camera, session, warmup) { meter ->
                 reportProgress(PROGRESS_METERED)
                 try {
@@ -1440,6 +1472,10 @@ class Camera2Provider(
         val jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 1)
         val rawReader = rawSize?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, 1) }
         val (texture, warmup) = createWarmupSurface(chars)
+        val p3 = displayP3For(
+            chars, CapturePipeline.RAW_STILL,
+            listOfNotNull(PhotoColor.FORMAT_PRIVATE, PhotoColor.FORMAT_JPEG, rawSize?.let { PhotoColor.FORMAT_RAW_SENSOR }),
+        )
 
         var jpegUri: String? = null
         var rawImage: Image? = null
@@ -1468,7 +1504,9 @@ class Camera2Provider(
 
         jpegReader.setOnImageAvailableListener({ r ->
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
-            val bytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            val camBytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            // A P3 JPEG without a profile would be read as sRGB: saved as is or decoded, it gets one.
+            val bytes = if (p3) ImageTags.ensureDisplayP3Profile(camBytes) else camBytes
             val uri = try {
                 finishJpeg(bytes, jpegSize, chars, location)
             } catch (e: Exception) {
@@ -1490,7 +1528,7 @@ class Camera2Provider(
         }, backgroundHandler)
 
         val surfaces = listOfNotNull(warmup, jpegReader.surface, rawReader?.surface)
-        createSession(camera, surfaces, onConfigured = { session ->
+        createSession(camera, surfaces, displayP3 = p3, onConfigured = { session ->
             warmUp(camera, session, warmup) { _ ->
                 try {
                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
@@ -1554,6 +1592,7 @@ class Camera2Provider(
         // A centered crop of the stored image is the same centered crop after rotating it.
         val decoded = BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
             .run { try { decodeRegion(region, null) } finally { recycle() } }
+            ?.let { ImageTags.normalizeDecoded(it) }
             ?: return null
         val full = if (box != null && extra > 1f) {
             val target = view ?: FrameGeometry.Box(0, 0, size.width, size.height)
@@ -1618,7 +1657,7 @@ class Camera2Provider(
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inMutable = false
-        })
+        })?.let { ImageTags.normalizeDecoded(it) }
     }
 
     private fun rotate(bitmap: Bitmap, degrees: Int): Bitmap {
@@ -1701,13 +1740,27 @@ class Camera2Provider(
         }
     }
 
-    /** MediaRecorder writing H.264 at 30 fps (silent unless [withAudio]) into a new pending MediaStore video. */
+    /**
+     * MediaRecorder writing [size] video at 30 fps (silent unless [withAudio]) into a new pending
+     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and an encoder
+     * handles [size] at [operatingFps] (frames the encoder takes per second), as HEVC at a lower
+     * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
+     */
     private fun prepareRecorder(
         prefix: String,
         chars: CameraCharacteristics,
+        size: Size,
+        h264BitRate: Int,
+        operatingFps: Int,
         withAudio: Boolean = false,
-        configure: MediaRecorder.() -> Unit,
+        configure: MediaRecorder.() -> Unit = {},
     ): MediaRecorder {
+        val codec = VideoEncodingPolicy.codecFor(
+            currentPrefs.videoCodec,
+            currentPrefs.videoCodec == VideoCodec.HEVC && hevcEncoderSupports(size, operatingFps),
+        )
+        Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
+            if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
         val resolver = context.contentResolver
         val values = mediaSaver.newVideoValues(prefix).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -1721,7 +1774,9 @@ class Camera2Provider(
             if (withAudio) setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            setVideoEncoder(
+                if (codec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
+            )
             if (withAudio) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioEncodingBitRate(LENS_VIDEO_AUDIO_BIT_RATE)
@@ -1729,12 +1784,57 @@ class Camera2Provider(
                 setAudioChannels(2)
             }
             setVideoFrameRate(SlowMotion.PLAYBACK_FPS)
+            setVideoSize(size.width, size.height)
+            setVideoEncodingBitRate(VideoEncodingPolicy.bitRate(h264BitRate, codec.codec))
             setOrientationHint(outputRotation(chars))
             locationProvider()?.let { setLocation(it.latitude.toFloat(), it.longitude.toFloat()) }
             configure()
             setOutputFile(pfd.fileDescriptor)
             prepare()
+            if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
         }
+    }
+
+    /** (width, height, fps) -> whether some HEVC encoder claims it (MediaCodecList never changes). */
+    private val hevcSupportCache = HashMap<Triple<Int, Int, Int>, Boolean>()
+
+    private fun hevcEncoderSupports(size: Size, fps: Int): Boolean = synchronized(hevcSupportCache) {
+        hevcSupportCache.getOrPut(Triple(size.width, size.height, fps)) {
+            try {
+                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                    info.isEncoder && info.supportedTypes.any { it.equals(HEVC_MIME, ignoreCase = true) } &&
+                        runCatching {
+                            info.getCapabilitiesForType(HEVC_MIME).videoCapabilities
+                                .areSizeAndRateSupported(size.width, size.height, fps.toDouble())
+                        }.getOrDefault(false)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't list the HEVC encoders", e)
+                false
+            }
+        }
+    }
+
+    /**
+     * Audio zoom on a MediaRecorder recording: narrows (or, on the ultrawide, widens) the
+     * microphones' pickup to the recording's zoom relative to the main camera
+     * (VideoEncodingPolicy.microphoneFieldDimension). The zoom is fixed for Camera2 recordings,
+     * so this is set once. Whether the phone's microphones honor it is up to the audio HAL.
+     */
+    private fun applyAudioZoom(recorder: MediaRecorder, chars: CameraCharacteristics) {
+        val front = chars[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT
+        // A lens outside the default camera (e.g. a 5x telephoto) counts from the main camera's 1x.
+        val lensScale = LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f
+        val zoom = currentZoomRatio * lensScale
+        val dimension = VideoEncodingPolicy.microphoneFieldDimension(zoom, front)
+        val accepted = try {
+            recorder.setPreferredMicrophoneFieldDimension(dimension)
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio zoom rejected", e)
+            false
+        }
+        Log.i(TAG, "Audio zoom: ${zoom}x -> microphone field dimension $dimension, " +
+            if (accepted) "accepted" else "not supported here")
     }
 
     /**
@@ -1830,10 +1930,9 @@ class Camera2Provider(
             val fpsRange = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]
                 ?.filter { it.upper == 30 }?.minByOrNull { it.lower } ?: Range(15, 30)
 
-            val recorder = prepareRecorder("TIMELAPSE", chars) {
-                setVideoEncodingBitRate(12_000_000)
+            // The encoder gets 30 frames per second of output.
+            val recorder = prepareRecorder("TIMELAPSE", chars, size, 12_000_000, SlowMotion.PLAYBACK_FPS) {
                 setCaptureRate(TIME_LAPSE_CAPTURE_FPS)
-                setVideoSize(size.width, size.height)
             }
             val preview = attachRecordingPreview(size, chars)
             startRecordingSession(
@@ -1890,10 +1989,8 @@ class Camera2Provider(
             )
             video.note?.let { Log.i(TAG, "Lens video: $it") }
 
-            val recorder = prepareRecorder("VID", chars, withAudio) {
-                setVideoEncodingBitRate(video.bitRate)
+            val recorder = prepareRecorder("VID", chars, size, video.bitRate, video.encoderFps, withAudio) {
                 setVideoFrameRate(video.encoderFps) // overrides prepareRecorder's 30 fps default
-                setVideoSize(size.width, size.height)
             }
             val preview = attachRecordingPreview(size, chars)
             startRecordingSession(
@@ -1931,10 +2028,8 @@ class Camera2Provider(
             val size = Size(config.width, config.height)
             Log.i(TAG, "Slow motion: ${size.width}x${size.height} at ${config.fps} fps")
 
-            val recorder = prepareRecorder("SLOMO", chars) {
-                setVideoEncodingBitRate(SlowMotion.bitRate(config))
+            val recorder = prepareRecorder("SLOMO", chars, size, SlowMotion.bitRate(config), config.fps) {
                 setCaptureRate(config.fps.toDouble())
-                setVideoSize(size.width, size.height)
             }
             // Every output of a high-speed session must have the recording's size.
             val preview = attachRecordingPreview(size, chars)
@@ -2338,6 +2433,7 @@ class Camera2Provider(
         const val MAX_PLAN_GAIN = 4.0 // Long exposure: brightness the sensor couldn't reach, applied in the merge
         const val HDR_MAX_EXPOSURE_NS = 250_000_000L
         const val LENS_VIDEO_AUDIO_BIT_RATE = 192_000
+        private const val HEVC_MIME = "video/hevc"
         const val LENS_VIDEO_AUDIO_SAMPLE_RATE = 48_000
         /** Warm-up ends this long after its limit even if no frame result ever arrives (CamX). */
         const val WARMUP_GRACE_MS = 300L
