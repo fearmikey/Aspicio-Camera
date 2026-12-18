@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.opengl.*
 import androidx.camera.core.ImageProxy
+import com.fearmikey.camera.domain.model.PhotoColor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -111,9 +112,14 @@ class GpuImageProcessor {
 
         val inputBitmap = imageProxyToBitmap(imageProxy)
         if (inputBitmap == null) {
-            android.util.Log.e("GpuImageProcessor", "Failed to convert imageProxy to Bitmap")
+            android.util.Log.e("GpuImageProcessor", "Failed to convert imageProxy to Bitmap (format ${imageProxy.format})")
             return null
         }
+        // The GPU only averages the stored values: the result keeps the frame's color space and
+        // (Ultra HDR, same framing) its gain map. Held on a 1x1 stand-in, so the big frame can go.
+        ImageTags.normalizeDecoded(inputBitmap)
+        android.util.Log.i("GpuImageProcessor", "Input: ${ImageTags.describe(inputBitmap)}")
+        val tags = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).also { ImageTags.carry(inputBitmap, it) }
 
         makeCurrent()
 
@@ -170,6 +176,9 @@ class GpuImageProcessor {
         GLES30.glDisableVertexAttribArray(texCoordLoc)
 
         val resultBitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        // Before the rotation below, which turns the gain map with the photo.
+        ImageTags.carry(tags, resultBitmap)
+        tags.recycle()
         val buffer = ByteBuffer.allocateDirect(outputWidth * outputHeight * 4)
         buffer.order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, outputWidth, outputHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
@@ -182,7 +191,7 @@ class GpuImageProcessor {
         val finalMatrix = Matrix()
         finalMatrix.postRotate(rotationDegrees.toFloat())
         
-        val finalBitmap = Bitmap.createBitmap(
+        val finalBitmap = ImageTags.transformed(
             resultBitmap, 0, 0, outputWidth, outputHeight, finalMatrix, true
         )
         
@@ -198,11 +207,12 @@ class GpuImageProcessor {
 
     private fun imageProxyToBitmap(image: ImageProxy): Bitmap? {
         return try {
-            if (image.format == android.graphics.ImageFormat.JPEG) {
+            if (PhotoColor.isJpegFormat(image.format)) {
+                // JPEG, or Ultra HDR's JPEG_R: on Android 14+ the decoder attaches the gain map.
                 val buffer = image.planes[0].buffer
                 val bytes = ByteArray(buffer.remaining())
                 buffer.get(bytes)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, ImageTags.decodeOptions())
             } else if (image.format == android.graphics.ImageFormat.YUV_420_888) {
                 // CameraX's converter honors row/pixel strides (the previous manual
                 // NV21 packing corrupted images on devices with padded rows).

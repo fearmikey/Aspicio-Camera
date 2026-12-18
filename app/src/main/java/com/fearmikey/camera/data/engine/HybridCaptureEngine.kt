@@ -77,6 +77,7 @@ class HybridCaptureEngine(
     }
 
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+        val saved = withUnderwaterFallback(onSuccess)
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
             onError(Exception("Use the record button in video modes."))
             return
@@ -92,7 +93,7 @@ class HybridCaptureEngine(
             } else {
                 null
             }
-            if (shot != null) captureZoomBurst(shot, onSuccess, onError) else cameraXProvider.capturePhoto(onSuccess, onError)
+            if (shot != null) captureZoomBurst(shot, saved, onError) else cameraXProvider.capturePhoto(saved, onError)
             return
         }
         // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
@@ -103,7 +104,7 @@ class HybridCaptureEngine(
         val done: (String) -> Unit = { uri ->
             onMain {
                 cameraXProvider.restore()
-                onSuccess(uri)
+                saved(uri)
             }
         }
         val failed: (Exception) -> Unit = { error ->
@@ -113,6 +114,17 @@ class HybridCaptureEngine(
             }
         }
         camera2Provider.capture(pipeline, done, failed)
+    }
+
+    /**
+     * Underwater mode on a camera that can't do it itself (CaptureEngine.underwaterInCamera):
+     * the saved photo is corrected in the app before [onSuccess] gets it, so the thumbnail
+     * already shows the result. Decided when the shutter is pressed, before Camera2 routes
+     * unbind CameraX.
+     */
+    private fun withUnderwaterFallback(onSuccess: (String) -> Unit): (String) -> Unit {
+        if (!currentPrefs.underwater || cameraXProvider.underwaterInCamera()) return onSuccess
+        return { uri -> cameraXProvider.restoreUnderwaterPhoto(uri, onSuccess) }
     }
 
     /** Zoom Enhance bursts that failed in a row; from [zoomBurstMaxFailures] on, single shots. */
@@ -280,6 +292,8 @@ class HybridCaptureEngine(
         cameraXProvider.updateManualConfig(config)
         camera2Provider.updateManualConfig(config)
     }
+
+    override fun underwaterInCamera(): Boolean = cameraXProvider.underwaterInCamera()
 
     override fun getCapabilities(): CameraHardwareCapabilities? {
         // CameraX provides live zoom state; Camera2 is a static fallback.
