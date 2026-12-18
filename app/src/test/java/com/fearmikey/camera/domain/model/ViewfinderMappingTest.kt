@@ -132,3 +132,33 @@ class ViewfinderMappingTest {
         }
     }
 }
+
+class FaceBoxShapeTest {
+    private fun close(e: Float, a: Float) = org.junit.Assert.assertEquals(e, a, 1e-4f)
+
+    @Test
+    fun uprightFaceGrowsToTheWholeFaceAndMovesUp() {
+        // Eyes-to-mouth rect 0.4..0.6 x 0.4..0.5 in a 1000 x 2000 view (200 x 200 px).
+        val d = FaceBoxShape.drawnFace(NormRect(0.4f, 0.4f, 0.6f, 0.5f), 1000f, 2000f, 0)
+        close(0.5f - 0.145f, d.left); close(0.5f + 0.145f, d.right) // 1.45 x 200 px wide
+        val h = 1.6f * 200f
+        val cy = 900f - 0.1f * h
+        close((cy - h / 2) / 2000f, d.top); close((cy + h / 2) / 2000f, d.bottom)
+        // It reaches above the rect (forehead) and a little below it (chin).
+        assertTrue(d.top < 0.4f - 0.04f && d.bottom > 0.5f)
+    }
+
+    @Test
+    fun sidewaysPhoneGrowsAlongTheHeadsAxis() {
+        // Same face with the phone turned: head toward the view's right (90).
+        val r = NormRect(0.45f, 0.45f, 0.55f, 0.55f)
+        val right = FaceBoxShape.drawnFace(r, 1000f, 1000f, 90)
+        close(1.6f * 100f / 1000f, right.right - right.left) // face height along x
+        close(1.45f * 100f / 1000f, right.bottom - right.top)
+        assertTrue("shifted right", (right.left + right.right) / 2 > 0.5f)
+        val left = FaceBoxShape.drawnFace(r, 1000f, 1000f, 270)
+        assertTrue("shifted left", (left.left + left.right) / 2 < 0.5f)
+        val down = FaceBoxShape.drawnFace(r, 1000f, 1000f, 180)
+        assertTrue("upside down: shifted down", (down.top + down.bottom) / 2 > 0.5f)
+    }
+}

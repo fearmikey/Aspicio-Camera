@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame
 import com.fearmikey.camera.data.engine.analysis.SensorFaces
+import com.fearmikey.camera.domain.model.FaceBoxShape
 import com.fearmikey.camera.domain.model.FaceSourcePicker
 import com.fearmikey.camera.domain.model.TrackedBox
 import com.fearmikey.camera.domain.model.ViewfinderMapping
@@ -92,6 +93,8 @@ fun PortraitFaceOverlay(
     modifier: Modifier = Modifier,
     /** The camera's own face detection: when the camera has it, its faces (every preview frame) are drawn. */
     sensorFacesFlow: StateFlow<SensorFaces>? = null,
+    /** Which way is up for people on screen (CameraViewModel.orientationState), for camera face boxes. */
+    faceUp: () -> Int = { 0 },
 ) {
     val frame by frameFlow.collectAsState()
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -113,7 +116,8 @@ fun PortraitFaceOverlay(
             val h = viewSize.height.toFloat()
             tracker.submit(
                 sf.faces.map { f ->
-                    val m = ViewfinderMapping.cropToView(f, g, w, h)
+                    // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
+                    val m = FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(f, g, w, h), w, h, faceUp())
                     floatArrayOf(m.left, m.top, m.right, m.bottom)
                 },
                 sf.timeNs,

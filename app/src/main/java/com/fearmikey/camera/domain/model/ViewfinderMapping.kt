@@ -147,3 +147,40 @@ object ViewfinderMapping {
         minOf(r.left, r.right), minOf(r.top, r.bottom), maxOf(r.left, r.right), maxOf(r.top, r.bottom),
     )
 }
+
+/**
+ * How a face box from the camera's own face detection is drawn. Camera face rectangles are tight:
+ * on a Pixel (front camera, checked on a phone screenshot) the rectangle spans from just above the
+ * eyes to just below the mouth and about half the visible face width. The viewfinder brackets the
+ * whole face, hairline to chin, like an iPhone: [DRAW_WIDTH] x the width, [DRAW_HEIGHT] x the
+ * height, the center moved toward the top of the head by [DRAW_UP_SHIFT] of the drawn height
+ * (forehead). "Up" is the person's up on the screen: the UI is portrait-locked, so with the phone
+ * held sideways the head points sideways in the view (CameraViewModel.orientationState, the same
+ * angle the icons turn by: 0, 90 = head toward the view's right, 180, 270 = toward its left).
+ */
+object FaceBoxShape {
+    const val DRAW_WIDTH = 1.45f
+    const val DRAW_HEIGHT = 1.6f
+    const val DRAW_UP_SHIFT = 0.10f
+
+    /** [face] normalized in a [viewW] x [viewH] view -> the drawn whole-face box (normalized). */
+    fun drawnFace(face: NormRect, viewW: Float, viewH: Float, up: Int): NormRect {
+        val o = ((up % 360) + 360) % 360
+        val sideways = o == 90 || o == 270
+        // Pixel sizes along the face's own width and height axes.
+        val faceW = (if (sideways) face.height * viewH else face.width * viewW) * DRAW_WIDTH
+        val faceH = (if (sideways) face.width * viewW else face.height * viewH) * DRAW_HEIGHT
+        val shift = DRAW_UP_SHIFT * faceH
+        var cx = face.centerX * viewW
+        var cy = face.centerY * viewH
+        when (o) {
+            90 -> cx += shift
+            180 -> cy += shift
+            270 -> cx -= shift
+            else -> cy -= shift
+        }
+        val halfX = (if (sideways) faceH else faceW) / 2
+        val halfY = (if (sideways) faceW else faceH) / 2
+        return NormRect((cx - halfX) / viewW, (cy - halfY) / viewH, (cx + halfX) / viewW, (cy + halfY) / viewH)
+    }
+}

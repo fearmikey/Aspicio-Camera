@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import com.fearmikey.camera.data.engine.analysis.SensorFaces
+import com.fearmikey.camera.domain.model.FaceBoxShape
 import com.fearmikey.camera.domain.model.FaceSourcePicker
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.NormRect
@@ -43,6 +44,8 @@ fun HudOverlay(
     sensorFacesFlow: StateFlow<SensorFaces>? = null,
     /** Zoom past the camera's maximum (the preview is scaled by it around the center). */
     extendedZoom: () -> Float = { 1f },
+    /** Which way is up for people on screen (CameraViewModel.orientationState), for camera face boxes. */
+    faceUp: () -> Int = { 0 },
     modifier: Modifier = Modifier
 ) {
     // Read inside the levelers' draw phase, so ~50 Hz sensor updates don't recompose the HUD.
@@ -75,6 +78,7 @@ fun HudOverlay(
             isFrontCamera = isFrontCamera,
             showFace = showGestureFace,
             extendedZoom = extendedZoom,
+            faceUp = faceUp,
         )
     }
 }
@@ -95,6 +99,7 @@ private fun PalmTimerBoxes(
     isFrontCamera: Boolean,
     showFace: Boolean,
     extendedZoom: () -> Float,
+    faceUp: () -> Int,
 ) {
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val hands = rememberBoxTrackerState(factory = { TrackedBox(holdNs = HAND_HOLD_NS) })
@@ -105,6 +110,7 @@ private fun PalmTimerBoxes(
     val front = rememberUpdatedState(isFrontCamera)
     val faceOn = rememberUpdatedState(showFace)
     val zoom = rememberUpdatedState(extendedZoom)
+    val up = rememberUpdatedState(faceUp)
 
     fun toView(r: androidx.compose.ui.geometry.Rect, st: GestureOverlayState): FloatArray {
         val n = NormRect(r.left, r.top, r.right, r.bottom)
@@ -149,7 +155,10 @@ private fun PalmTimerBoxes(
             val main = sf.faces.firstOrNull()?.takeIf { faceOn.value }
             if (!picker.onSensor(main != null, sf.timeNs)) return@collect
             val box = main?.let {
-                val m = ViewfinderMapping.cropToView(it, g, viewSize.width.toFloat(), viewSize.height.toFloat(), zoom.value())
+                val w = viewSize.width.toFloat()
+                val h = viewSize.height.toFloat()
+                // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
+                val m = FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(it, g, w, h, zoom.value()), w, h, up.value())
                 floatArrayOf(m.left, m.top, m.right, m.bottom)
             }
             faces.submit(listOfNotNull(box), sf.timeNs)
