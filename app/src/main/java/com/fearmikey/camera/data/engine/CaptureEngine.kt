@@ -60,6 +60,13 @@ interface CaptureEngine {
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)
     fun updateManualConfig(config: ProConfig)
     fun getCapabilities(): CameraHardwareCapabilities?
+
+    /**
+     * Whether the current camera applies Underwater mode itself (UnderwaterOptions: manual
+     * color pipeline + calibration), to viewfinder, photos and video. False = the app's fallback:
+     * the viewfinder is tinted, photos are corrected after saving and video stays as shot.
+     */
+    fun underwaterInCamera(): Boolean
     fun setProMode(enabled: Boolean)
     fun setZoom(ratio: Float)
     /**
