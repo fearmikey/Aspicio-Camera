@@ -51,6 +51,7 @@ import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
 import com.fearmikey.camera.domain.model.VideoStabilization
 import com.fearmikey.camera.domain.model.VideoResolution
@@ -77,13 +78,15 @@ object AppLinks {
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, PALM_TIMER, SCAN_CODES,
-    DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL, AUDIO, ZOOM_ENHANCE,
+    DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL, AUDIO, HDR_VIDEO,
+    OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
+    VIDEO_CODEC,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -103,6 +106,7 @@ data class SettingsActions(
     val onVideoResolution: (VideoResolution) -> Unit = {},
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
     val onVideoStabilization: (VideoStabilization) -> Unit = {},
+    val onVideoCodec: (VideoCodec) -> Unit = {},
     val onZoomEnhanceDetail: (ZoomEnhanceDetail) -> Unit = {},
     val onZoomEnhanceDenoise: (ZoomEnhanceDenoise) -> Unit = {},
     /** Picks the launcher icon; applied when the app is left (LauncherIconSwitcher). */
@@ -145,6 +149,9 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.RICH_COLOR -> repository.updateRichColor(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
                                 SettingToggle.AUDIO -> repository.updateRecordAudio(value)
+                                SettingToggle.HDR_VIDEO -> repository.updateHdrVideo(value)
+                                SettingToggle.OPTIMIZE_FPS -> repository.updateOptimizeFps(value)
+                                SettingToggle.AUDIO_ZOOM -> repository.updateAudioZoom(value)
                                 SettingToggle.ZOOM_ENHANCE -> repository.updateZoomEnhance(value)
                             }
                         }
@@ -156,6 +163,7 @@ class SettingsActivity : ComponentActivity() {
                     onVideoResolution = { scope.launch { repository.updateVideoResolution(it) } },
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
                     onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
+                    onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
                     onAppIcon = { icon ->
@@ -250,6 +258,7 @@ fun SettingsList(
         SettingsDialog.APP_ICON -> AppIconDialog(current = appIcon, onSelect = actions.onAppIcon, onDismiss = close)
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
+        SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", VideoCodec.entries, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
         null -> Unit
     }
 
@@ -309,7 +318,11 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
                 SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
+                SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
+                SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
+                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
+                SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
             }
         }
         item {

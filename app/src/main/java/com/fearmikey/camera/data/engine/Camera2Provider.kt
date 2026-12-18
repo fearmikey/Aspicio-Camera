@@ -59,6 +59,8 @@ import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.VideoCodec
+import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1738,13 +1740,27 @@ class Camera2Provider(
         }
     }
 
-    /** MediaRecorder writing H.264 at 30 fps (silent unless [withAudio]) into a new pending MediaStore video. */
+    /**
+     * MediaRecorder writing [size] video at 30 fps (silent unless [withAudio]) into a new pending
+     * MediaStore video, as H.264 at [h264BitRate] or, when Video format is HEVC and an encoder
+     * handles [size] at [operatingFps] (frames the encoder takes per second), as HEVC at a lower
+     * rate (VideoEncodingPolicy). Audio zoom applies to recordings with sound.
+     */
     private fun prepareRecorder(
         prefix: String,
         chars: CameraCharacteristics,
+        size: Size,
+        h264BitRate: Int,
+        operatingFps: Int,
         withAudio: Boolean = false,
-        configure: MediaRecorder.() -> Unit,
+        configure: MediaRecorder.() -> Unit = {},
     ): MediaRecorder {
+        val codec = VideoEncodingPolicy.codecFor(
+            currentPrefs.videoCodec,
+            currentPrefs.videoCodec == VideoCodec.HEVC && hevcEncoderSupports(size, operatingFps),
+        )
+        Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
+            if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
         val resolver = context.contentResolver
         val values = mediaSaver.newVideoValues(prefix).apply { put(MediaStore.MediaColumns.IS_PENDING, 1) }
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -1758,7 +1774,9 @@ class Camera2Provider(
             if (withAudio) setAudioSource(MediaRecorder.AudioSource.CAMCORDER)
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            setVideoEncoder(
+                if (codec.codec == VideoCodec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264
+            )
             if (withAudio) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioEncodingBitRate(LENS_VIDEO_AUDIO_BIT_RATE)
@@ -1766,12 +1784,57 @@ class Camera2Provider(
                 setAudioChannels(2)
             }
             setVideoFrameRate(SlowMotion.PLAYBACK_FPS)
+            setVideoSize(size.width, size.height)
+            setVideoEncodingBitRate(VideoEncodingPolicy.bitRate(h264BitRate, codec.codec))
             setOrientationHint(outputRotation(chars))
             locationProvider()?.let { setLocation(it.latitude.toFloat(), it.longitude.toFloat()) }
             configure()
             setOutputFile(pfd.fileDescriptor)
             prepare()
+            if (withAudio && currentPrefs.audioZoom) applyAudioZoom(this, chars)
         }
+    }
+
+    /** (width, height, fps) -> whether some HEVC encoder claims it (MediaCodecList never changes). */
+    private val hevcSupportCache = HashMap<Triple<Int, Int, Int>, Boolean>()
+
+    private fun hevcEncoderSupports(size: Size, fps: Int): Boolean = synchronized(hevcSupportCache) {
+        hevcSupportCache.getOrPut(Triple(size.width, size.height, fps)) {
+            try {
+                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                    info.isEncoder && info.supportedTypes.any { it.equals(HEVC_MIME, ignoreCase = true) } &&
+                        runCatching {
+                            info.getCapabilitiesForType(HEVC_MIME).videoCapabilities
+                                .areSizeAndRateSupported(size.width, size.height, fps.toDouble())
+                        }.getOrDefault(false)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't list the HEVC encoders", e)
+                false
+            }
+        }
+    }
+
+    /**
+     * Audio zoom on a MediaRecorder recording: narrows (or, on the ultrawide, widens) the
+     * microphones' pickup to the recording's zoom relative to the main camera
+     * (VideoEncodingPolicy.microphoneFieldDimension). The zoom is fixed for Camera2 recordings,
+     * so this is set once. Whether the phone's microphones honor it is up to the audio HAL.
+     */
+    private fun applyAudioZoom(recorder: MediaRecorder, chars: CameraCharacteristics) {
+        val front = chars[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_FRONT
+        // A lens outside the default camera (e.g. a 5x telephoto) counts from the main camera's 1x.
+        val lensScale = LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f
+        val zoom = currentZoomRatio * lensScale
+        val dimension = VideoEncodingPolicy.microphoneFieldDimension(zoom, front)
+        val accepted = try {
+            recorder.setPreferredMicrophoneFieldDimension(dimension)
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio zoom rejected", e)
+            false
+        }
+        Log.i(TAG, "Audio zoom: ${zoom}x -> microphone field dimension $dimension, " +
+            if (accepted) "accepted" else "not supported here")
     }
 
     /**
@@ -1867,10 +1930,9 @@ class Camera2Provider(
             val fpsRange = chars[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]
                 ?.filter { it.upper == 30 }?.minByOrNull { it.lower } ?: Range(15, 30)
 
-            val recorder = prepareRecorder("TIMELAPSE", chars) {
-                setVideoEncodingBitRate(12_000_000)
+            // The encoder gets 30 frames per second of output.
+            val recorder = prepareRecorder("TIMELAPSE", chars, size, 12_000_000, SlowMotion.PLAYBACK_FPS) {
                 setCaptureRate(TIME_LAPSE_CAPTURE_FPS)
-                setVideoSize(size.width, size.height)
             }
             val preview = attachRecordingPreview(size, chars)
             startRecordingSession(
@@ -1927,10 +1989,8 @@ class Camera2Provider(
             )
             video.note?.let { Log.i(TAG, "Lens video: $it") }
 
-            val recorder = prepareRecorder("VID", chars, withAudio) {
-                setVideoEncodingBitRate(video.bitRate)
+            val recorder = prepareRecorder("VID", chars, size, video.bitRate, video.encoderFps, withAudio) {
                 setVideoFrameRate(video.encoderFps) // overrides prepareRecorder's 30 fps default
-                setVideoSize(size.width, size.height)
             }
             val preview = attachRecordingPreview(size, chars)
             startRecordingSession(
@@ -1968,10 +2028,8 @@ class Camera2Provider(
             val size = Size(config.width, config.height)
             Log.i(TAG, "Slow motion: ${size.width}x${size.height} at ${config.fps} fps")
 
-            val recorder = prepareRecorder("SLOMO", chars) {
-                setVideoEncodingBitRate(SlowMotion.bitRate(config))
+            val recorder = prepareRecorder("SLOMO", chars, size, SlowMotion.bitRate(config), config.fps) {
                 setCaptureRate(config.fps.toDouble())
-                setVideoSize(size.width, size.height)
             }
             // Every output of a high-speed session must have the recording's size.
             val preview = attachRecordingPreview(size, chars)
@@ -2375,6 +2433,7 @@ class Camera2Provider(
         const val MAX_PLAN_GAIN = 4.0 // Long exposure: brightness the sensor couldn't reach, applied in the merge
         const val HDR_MAX_EXPOSURE_NS = 250_000_000L
         const val LENS_VIDEO_AUDIO_BIT_RATE = 192_000
+        private const val HEVC_MIME = "video/hevc"
         const val LENS_VIDEO_AUDIO_SAMPLE_RATE = 48_000
         /** Warm-up ends this long after its limit even if no frame result ever arrives (CamX). */
         const val WARMUP_GRACE_MS = 300L

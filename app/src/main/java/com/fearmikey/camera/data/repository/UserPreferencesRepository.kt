@@ -41,6 +41,10 @@ class UserPreferencesRepository(private val context: Context) {
         val ULTRA_HDR = booleanPreferencesKey("ultra_hdr")
         val RICH_COLOR = booleanPreferencesKey("rich_color")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
+        val VIDEO_CODEC = stringPreferencesKey("video_codec")
+        val HDR_VIDEO = booleanPreferencesKey("hdr_video")
+        val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
+        val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
         val RECORD_AUDIO = booleanPreferencesKey("record_audio")
         val VOLUME_KEY_ACTION = stringPreferencesKey("volume_key_action")
         val SCAN_QR_CODES = booleanPreferencesKey("scan_qr_codes")
@@ -120,6 +124,10 @@ class UserPreferencesRepository(private val context: Context) {
                 ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
                 richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
+                videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.H264),
+                hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
+                optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
+                audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
                 recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
                 // Migrates the old boolean: an explicit "off" maps to normal volume behavior.
                 volumeKeyAction = enumOr(
@@ -251,6 +259,10 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
     suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
+    suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
+    suspend fun updateHdrVideo(enabled: Boolean) = put(PreferencesKeys.HDR_VIDEO, enabled)
+    suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
+    suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)
     suspend fun updateRecordAudio(enabled: Boolean) = put(PreferencesKeys.RECORD_AUDIO, enabled)
     suspend fun updateVolumeKeyAction(action: VolumeKeyAction) = put(PreferencesKeys.VOLUME_KEY_ACTION, action.name)
     suspend fun updateScanQrCodes(enabled: Boolean) = put(PreferencesKeys.SCAN_QR_CODES, enabled)
