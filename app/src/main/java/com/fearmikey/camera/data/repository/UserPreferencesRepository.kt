@@ -34,6 +34,7 @@ class UserPreferencesRepository(private val context: Context) {
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val MIRROR_SELFIES = booleanPreferencesKey("mirror_selfies")
         val TIMER_LIGHT = booleanPreferencesKey("timer_light")
+        val UNDERWATER = booleanPreferencesKey("underwater")
         /** Legacy boolean (up to 1.2.10), only read to migrate to [VIDEO_STABILIZATION_MODE]. */
         val VIDEO_STABILIZATION = booleanPreferencesKey("video_stabilization")
         val VIDEO_STABILIZATION_MODE = stringPreferencesKey("video_stabilization_mode")
@@ -109,6 +110,7 @@ class UserPreferencesRepository(private val context: Context) {
                 gridMode = enumOr(preferences[PreferencesKeys.GRID_MODE], GridMode.OFF),
                 mirrorSelfies = preferences[PreferencesKeys.MIRROR_SELFIES] ?: false,
                 timerLight = preferences[PreferencesKeys.TIMER_LIGHT] ?: false,
+                underwater = preferences[PreferencesKeys.UNDERWATER] ?: false,
                 // Migrates the old boolean: on (or never set) -> STANDARD, off -> OFF.
                 videoStabilization = VideoStabilization.fromStored(
                     preferences[PreferencesKeys.VIDEO_STABILIZATION_MODE],
@@ -236,6 +238,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateTimerLight(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.TIMER_LIGHT] = enabled
+        }
+    }
+
+    suspend fun updateUnderwater(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.UNDERWATER] = enabled
         }
     }
 

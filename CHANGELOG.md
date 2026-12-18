@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Underwater (Settings > Advanced, off by default): restores the reds and greens water takes out, for a phone in a waterproof case or housing. On phones whose camera lets the app set its colors, it applies to the viewfinder, photos and video; on other phones photos are corrected after they are saved, the viewfinder shows an approximation and video stays as shot.
+
 ### Changed
 
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.

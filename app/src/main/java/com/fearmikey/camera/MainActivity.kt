@@ -452,6 +452,17 @@ fun CameraScreen(
 
     // Live code outlines are mapped onto this view (see CodeOutlineOverlay).
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
+    // Underwater mode on a camera that can't apply it: a tinted viewfinder (the photo is corrected after saving).
+    val underwaterTint by viewModel.underwaterPreviewTint.collectAsState()
+    LaunchedEffect(previewView, underwaterTint) {
+        previewView?.setRenderEffect(
+            if (underwaterTint) {
+                android.graphics.RenderEffect.createColorFilterEffect(
+                    android.graphics.ColorMatrixColorFilter(com.fearmikey.camera.domain.model.UnderwaterColor.previewMatrix())
+                )
+            } else null
+        )
+    }
 
     // Scan a QR code/barcode from a picked image (Photo Picker: no storage permission needed).
     val pickImageForScan = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->

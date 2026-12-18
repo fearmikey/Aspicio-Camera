@@ -75,7 +75,7 @@ object AppLinks {
 
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
-    LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, PALM_TIMER, SCAN_CODES,
+    LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER, SCAN_CODES,
     DOUBLE_TAP, LOW_LIGHT, HDR, PORTRAIT_ORIGINAL, AUDIO, ZOOM_ENHANCE,
 }
 
@@ -135,6 +135,7 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.CAMERA_SOUNDS -> repository.updateCameraSounds(value)
                                 SettingToggle.MIRROR_SELFIES -> repository.updateMirrorSelfies(value)
                                 SettingToggle.TIMER_LIGHT -> repository.updateTimerLight(value)
+                                SettingToggle.UNDERWATER -> repository.updateUnderwater(value)
                                 SettingToggle.PALM_TIMER -> repository.updateGestureTrigger(value)
                                 SettingToggle.SCAN_CODES -> repository.updateScanQrCodes(value)
                                 SettingToggle.DOUBLE_TAP -> repository.updateDoubleTapSwitch(value)
@@ -313,6 +314,7 @@ fun SettingsList(
         item {
             SettingsGroup("Advanced") {
                 SettingsItem(Icons.Outlined.FlashlightOn, "Timer light", "Flash the rear light during the timer countdown", prefs.timerLight, onCheckedChange = { toggle(SettingToggle.TIMER_LIGHT, it) })
+                SettingsItem(Icons.Outlined.ScubaDiving, "Underwater", "Restore the reds and greens water takes out, in the viewfinder, photos and video. For a phone in a waterproof case or housing. On cameras that can't adjust their own colors, photos are corrected after saving and the viewfinder shows an approximation; video stays as shot there.", prefs.underwater, onCheckedChange = { toggle(SettingToggle.UNDERWATER, it) })
                 SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
             }
         }

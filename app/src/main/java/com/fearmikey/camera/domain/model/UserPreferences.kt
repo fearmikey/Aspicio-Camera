@@ -13,6 +13,8 @@ data class UserPreferences(
     val gridMode: GridMode = GridMode.OFF,
     val mirrorSelfies: Boolean = false,
     val timerLight: Boolean = false,
+    /** Underwater color restoration for viewfinder, photos and video (see [UnderwaterColor]); off by default. */
+    val underwater: Boolean = false,
     val timer: TimerMode = TimerMode.OFF,
     /** Auto Night by default: no flash, dark Photo scenes use the Night pipeline. */
     val lightMode: LightMode = LightMode.AUTO_NIGHT_SIGHT,
