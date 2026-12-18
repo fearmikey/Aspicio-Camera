@@ -165,6 +165,46 @@ class BoxTrackingTest {
         assertTrue("overshoot on a jump ${new.overshoot}", new.overshoot < 0.02)
     }
 
+    /**
+     * Mean distance (view widths) between the drawn box and a hand waving side to side (1.5 Hz,
+     * +-0.1 view widths, ~0.9 view widths/s at the middle): where prediction can't help, at the
+     * turns, the time between results shows.
+     */
+    private fun waveError(make: () -> Pipeline, periodMs: Long, delayMs: Long): Double {
+        fun x(t: Long) = 0.5f + 0.1f * kotlin.math.sin(2 * Math.PI * 1.5 * t / 1e9).toFloat()
+        val p = make()
+        var nextObs = 0L
+        var t = 0L
+        val errs = ArrayList<Double>()
+        while (t < 3000 * ms) {
+            while (nextObs + delayMs * ms <= t) {
+                p.observe(x(nextObs), nextObs, nextObs + delayMs * ms)
+                nextObs += periodMs * ms
+            }
+            p.draw(t)?.let { if (t > 1000 * ms) errs.add(abs(it - x(t)).toDouble()) }
+            t += frameNs
+        }
+        return errs.average()
+    }
+
+    @Test
+    fun palmHandTrackingMode() {
+        // Hand tracking (HandTracker): the landmark network on every frame (30 Hz), ~6 ms on a
+        // Pixel plus the frame's way to the analyzer: ~20 ms from frame to result.
+        val search = simulate({ New(holdMs = 450) }, periodMs = 67, delayMs = 40)
+        val tracking = simulate({ New(holdMs = 450) }, periodMs = 33, delayMs = 20)
+        report("palm hand, detector every 2nd frame", search)
+        report("palm hand, tracking every frame", tracking)
+        val oldWave = waveError({ OldEma() }, periodMs = 67, delayMs = 40)
+        val searchWave = waveError({ New(holdMs = 450) }, periodMs = 67, delayMs = 40)
+        val trackingWave = waveError({ New(holdMs = 450) }, periodMs = 33, delayMs = 20)
+        println("waving hand, mean error (view widths): old EMA %.4f, detector every 2nd frame %.4f, tracking every frame %.4f"
+            .format(oldWave, searchWave, trackingWave))
+        assertTrue("lag ${tracking.rampLagMs}", abs(tracking.rampLagMs) < 10)
+        assertTrue("waving: $trackingWave < $searchWave", trackingWave < searchWave * 0.7)
+        assertTrue(searchWave < oldWave)
+    }
+
     @Test
     fun portraitFacesOldVsNew() {
         // PortraitFaceAnalyzer: faces every 3rd frame (10 Hz), FaceLocator ~25 ms.

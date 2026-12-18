@@ -407,6 +407,7 @@ class CameraXProvider(
                     deviceRotation = ::analysisDeviceRotation,
                     loadPalmModel = { readAssetDirect(context, GestureAnalyzer.PALM_MODEL_ASSET) },
                     loadHandModel = { readAssetDirect(context, GestureAnalyzer.HAND_MODEL_ASSET) },
+                    cameraFaces = sensorFaces::facesFor,
                 ) { result -> gestureListener?.invoke(result) }
             } else null
             gestureAnalyzer = gesture

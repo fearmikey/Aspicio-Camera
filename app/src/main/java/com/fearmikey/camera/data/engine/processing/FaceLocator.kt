@@ -53,13 +53,10 @@ object FaceLocator {
             found.filter { it.eyesDistance() >= largest * MIN_RELATIVE_SIZE }.map { face ->
                 face.getMidPoint(mid)
                 val eye = face.eyesDistance()
-                // Expand from the eye midpoint to an approximate head box.
-                RectF(
-                    ((mid.x - 1.2f * eye) / w).coerceIn(0f, 1f),
-                    ((mid.y - 1.3f * eye) / h).coerceIn(0f, 1f),
-                    ((mid.x + 1.2f * eye) / w).coerceIn(0f, 1f),
-                    ((mid.y + 1.9f * eye) / h).coerceIn(0f, 1f),
-                )
+                // Expand from the eye midpoint to an approximate head box (shared with the palm
+                // timer's camera faces, so both give the same box for the same face).
+                val b = com.fearmikey.camera.domain.model.CameraFaceBoxes.headBoxFromEyes(mid.x, mid.y, eye, w, h)
+                RectF(b.left, b.top, b.right, b.bottom)
             }
         } catch (e: Exception) {
             android.util.Log.w("FaceLocator", "Face detection failed: ${e.message}")

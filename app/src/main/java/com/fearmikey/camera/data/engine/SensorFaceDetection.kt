@@ -42,6 +42,8 @@ class SensorFaceDetection(private val context: Context) {
     )
 
     private val cache = HashMap<CameraSelector, CameraInfo?>()
+    /** Recent results by sensor timestamp, for the palm timer ([facesFor]). */
+    private val history = com.fearmikey.camera.domain.model.CameraFaceHistory()
     @Volatile private var info: CameraInfo? = null
     @Volatile private var geometrySent = false
     @Volatile private var lastHadFaces = false
@@ -51,6 +53,7 @@ class SensorFaceDetection(private val context: Context) {
     fun configure(builder: Preview.Builder, selector: CameraSelector?) {
         val camera = selector?.let { cache.getOrPut(it) { read(it) } }
         info = camera
+        history.clear()
         geometrySent = false
         lastHadFaces = false
         if (camera == null || camera.mode == CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF) return
@@ -64,9 +67,23 @@ class SensorFaceDetection(private val context: Context) {
             result.get(CaptureResult.STATISTICS_FACE_DETECT_MODE).let { it != null && it != CameraMetadata.STATISTICS_FACE_DETECT_MODE_OFF }
         val faces = if (supported) result.get(CaptureResult.STATISTICS_FACES).orEmpty() else emptyArray()
         val confident = faces.filter { it.score >= MIN_SCORE }
-        if (confident.isEmpty() && !lastHadFaces && geometrySent) return null
         val crop = result.get(CaptureResult.SCALER_CROP_REGION)
             ?: android.graphics.Rect(0, 0, camera.activeWidth, camera.activeHeight)
+        if (supported) {
+            result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { ts ->
+                history.add(
+                    com.fearmikey.camera.domain.model.CameraFaceHistory.Sample(
+                        ts,
+                        confident.sortedByDescending { it.bounds.width() * it.bounds.height() }.map { f ->
+                            val b = f.bounds
+                            ViewfinderMapping.sensorToCrop(b.left, b.top, b.right, b.bottom, crop.left, crop.top, crop.right, crop.bottom)
+                        },
+                        crop.width(), crop.height(),
+                    )
+                )
+            }
+        }
+        if (confident.isEmpty() && !lastHadFaces && geometrySent) return null
         val size = preview?.resolutionInfo?.resolution ?: return null
         // The preview size along the crop region's orientation.
         val landscape = crop.width() >= crop.height()
@@ -91,6 +108,15 @@ class SensorFaceDetection(private val context: Context) {
         lastHadFaces = rects.isNotEmpty()
         return SensorFaces(rects, geometry, supported, timeNs)
     }
+
+    /**
+     * The camera's faces for the analysis frame taken at [frameTimestampNs] (ImageProxy timestamp
+     * = the frame's SENSOR_TIMESTAMP), or null when the palm timer should search faces itself
+     * (CameraFaceHistory.facesFor: no face detection, no result within 100 ms, or no face from the
+     * camera for a second). Analysis thread.
+     */
+    fun facesFor(frameTimestampNs: Long): com.fearmikey.camera.domain.model.CameraFaceHistory.Sample? =
+        history.facesFor(frameTimestampNs)
 
     private fun read(selector: CameraSelector): CameraInfo? = try {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
