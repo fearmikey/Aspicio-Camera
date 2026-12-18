@@ -89,6 +89,9 @@ class CameraXProvider(
     private var portraitAnalyzer: PortraitFaceAnalyzer? = null
     private var gestureTriggerEnabled: Boolean = false
     private var gestureListener: ((GestureResult) -> Unit)? = null
+    private var sensorFacesListener: ((com.fearmikey.camera.data.engine.analysis.SensorFaces) -> Unit)? = null
+    /** The camera's own face detection for the viewfinder's face boxes (request option + results). */
+    private val sensorFaces = SensorFaceDetection(context)
     private var panoramaProgressListener: ((PanoramaProgress) -> Unit)? = null
     private var cameraReadyListener: (() -> Unit)? = null
     private var lowLightListener: ((Boolean) -> Unit)? = null
@@ -370,6 +373,7 @@ class CameraXProvider(
             val previewBuilder = Preview.Builder().setResolutionSelector(previewResolutionSelector)
             applyFocusOptions(previewBuilder)
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
+            sensorFaces.configure(previewBuilder, lastCameraSelector)
             previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         }
 
@@ -1249,6 +1253,10 @@ class CameraXProvider(
         portraitFacesListener = listener
     }
 
+    override fun setOnSensorFacesListener(listener: (com.fearmikey.camera.data.engine.analysis.SensorFaces) -> Unit) {
+        sensorFacesListener = listener
+    }
+
     override fun setOnDocumentListener(listener: (DocumentFrame) -> Unit) {
         documentListener = listener
     }
@@ -1331,6 +1339,7 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 trackPinnedFocus(result)
+                sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }
                 if (currentMode == CameraMode.PORTRAIT) logPortraitLens(result)
                 result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
                     val gain = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100

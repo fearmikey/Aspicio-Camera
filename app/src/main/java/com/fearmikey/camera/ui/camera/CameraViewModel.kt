@@ -39,10 +39,20 @@ import kotlin.math.atan2
 import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * The palm timer's latest analyzer result for the HUD. Boxes are raw (normalized to the
+ * analysis frame's portrait viewfinder frame, [frameWidth] x [frameHeight]); the HUD smooths,
+ * predicts and fades them per display frame (TrackedBox), placed in time by [timeNs].
+ * [analyzing] is true while results arrive (the palm timer runs).
+ */
 data class GestureOverlayState(
     val handBox: androidx.compose.ui.geometry.Rect? = null,
     val faceBox: androidx.compose.ui.geometry.Rect? = null,
     val isTimerPending: Boolean = false,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
+    val timeNs: Long = 0L,
+    val analyzing: Boolean = false,
 )
 
 class CameraViewModel(
@@ -113,6 +123,10 @@ class CameraViewModel(
     private val _portraitFaces = MutableStateFlow(PortraitFaceFrame.EMPTY)
     val portraitFaces: StateFlow<PortraitFaceFrame> = _portraitFaces.asStateFlow()
 
+    /** The camera's own face detection, every preview frame (read by the overlays' trackers). */
+    private val _sensorFaces = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.SensorFaces.EMPTY)
+    val sensorFaces: StateFlow<com.fearmikey.camera.data.engine.analysis.SensorFaces> = _sensorFaces.asStateFlow()
+
     /** Scan mode's live document outline (separate from [uiState]: it updates many times a second). */
     private val _documentFrame = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.DocumentFrame.EMPTY)
     val documentFrame: StateFlow<com.fearmikey.camera.data.engine.analysis.DocumentFrame> = _documentFrame.asStateFlow()
@@ -142,16 +156,11 @@ class CameraViewModel(
     private var recordingTimerJob: Job? = null
     private var timerJob: Job? = null
     private var gestureTriggerJob: Job? = null
-    private var boxClearJob: Job? = null
     private var secondsRecorded = 0L
 
     /** A finished sweep is still being stitched; a new one waits so memory stays bounded. */
     private var panoramaStitching = false
     private var panoramaMessageJob: Job? = null
-
-    private var smoothedHandBox: androidx.compose.ui.geometry.Rect? = null
-    private var smoothedFaceBox: androidx.compose.ui.geometry.Rect? = null
-    private val boxSmoothing = 0.5f 
 
     // QuickTake (long-press shutter in photo mode records a clip).
     private var quickTakePending = false
@@ -182,6 +191,7 @@ class CameraViewModel(
         }
         captureEngine.setOnCodeScanListener { frame -> onCodeScanFrame(frame) }
         captureEngine.setOnPortraitFacesListener { frame -> _portraitFaces.value = frame }
+        captureEngine.setOnSensorFacesListener { faces -> _sensorFaces.value = faces }
         captureEngine.setOnDocumentListener { frame -> _documentFrame.value = frame }
         captureEngine.setOnCaptureHandedOffListener {
             // The frame is captured and its photo is finished in the background (Portrait): the
@@ -798,12 +808,8 @@ class CameraViewModel(
 
     /** Drops the palm-timer hand/face boxes (they otherwise stay on screen once analysis stops). */
     private fun clearGestureOverlay() {
-        boxClearJob?.cancel()
-        boxClearJob = null
         gestureTriggerJob?.cancel()
         gestureTriggerJob = null
-        smoothedHandBox = null
-        smoothedFaceBox = null
         _gestureState.value = GestureOverlayState()
     }
 
@@ -1379,56 +1385,26 @@ class CameraViewModel(
     private fun setupGestureTrigger() {
         captureEngine.setOnGestureListener { result ->
             viewModelScope.launch {
-                val currentHandBox = result.handBoundingBox
-                val currentFaceBox = result.faceBoundingBox
-                
-                // 1. Smooth the face bounding box
-                if (currentFaceBox != null) {
-                    smoothedFaceBox = if (smoothedFaceBox == null) {
-                        currentFaceBox
-                    } else {
-                        androidx.compose.ui.geometry.Rect(
-                            left = smoothedFaceBox!!.left + boxSmoothing * (currentFaceBox.left - smoothedFaceBox!!.left),
-                            top = smoothedFaceBox!!.top + boxSmoothing * (currentFaceBox.top - smoothedFaceBox!!.top),
-                            right = smoothedFaceBox!!.right + boxSmoothing * (currentFaceBox.right - smoothedFaceBox!!.right),
-                            bottom = smoothedFaceBox!!.bottom + boxSmoothing * (currentFaceBox.bottom - smoothedFaceBox!!.bottom)
-                        )
-                    }
-                } else {
-                    smoothedFaceBox = null
+                // Raw boxes: the HUD's trackers smooth, predict and fade them per display frame
+                // (a missing hand holds briefly, then fades), so nothing is smoothed or delayed here.
+                _gestureState.update {
+                    it.copy(
+                        handBox = result.handBoundingBox,
+                        faceBox = result.faceBoundingBox,
+                        frameWidth = result.frameWidth,
+                        frameHeight = result.frameHeight,
+                        timeNs = result.timeNs,
+                        analyzing = true,
+                    )
                 }
-                _gestureState.update { it.copy(faceBox = smoothedFaceBox) }
-                
-                if (currentHandBox != null) {
-                    // 2. Smooth the hand bounding box
-                    smoothedHandBox = if (smoothedHandBox == null) {
-                        currentHandBox
-                    } else {
-                        androidx.compose.ui.geometry.Rect(
-                            left = smoothedHandBox!!.left + boxSmoothing * (currentHandBox.left - smoothedHandBox!!.left),
-                            top = smoothedHandBox!!.top + boxSmoothing * (currentHandBox.top - smoothedHandBox!!.top),
-                            right = smoothedHandBox!!.right + boxSmoothing * (currentHandBox.right - smoothedHandBox!!.right),
-                            bottom = smoothedHandBox!!.bottom + boxSmoothing * (currentHandBox.bottom - smoothedHandBox!!.bottom)
-                        )
-                    }
-                    _gestureState.update { it.copy(handBox = smoothedHandBox) }
-                    
-                    // 3. Hide the hand box after a detection gap. This only clears the overlay:
-                    // a trigger that already fired must still start the timer once the hand is
-                    // lowered (canceling it here meant the timer almost never started).
-                    boxClearJob?.cancel()
-                    boxClearJob = launch {
-                        delay(600) // Bridge detection gaps
-                        smoothedHandBox = null
-                        _gestureState.update { it.copy(handBox = null) }
-                    }
-
-                    // 4. Trigger timer with a 1s delay
+                if (result.handBoundingBox != null) {
+                    // Trigger timer with a 1s delay. Only the overlay depends on the boxes: a
+                    // trigger that already fired still starts the timer once the hand is lowered.
                     val state = _uiState.value
                     if (result.isTriggered && timerJob == null && gestureTriggerJob == null &&
                         !state.isRecording && !state.isProcessing && state.modeCaps.supportsTimer &&
                         state.captureType == CaptureType.PHOTO) {
-                        
+
                         gestureTriggerJob = viewModelScope.launch {
                             _gestureState.update { it.copy(isTimerPending = true) }
                             delay(1000) // 1s lock-on delay

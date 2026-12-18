@@ -83,6 +83,10 @@ class GestureAnalyzer(
     private var lastFaceTimestamp = 0L
     private var lastRotation = -1
     private var farPass = false
+    /** The analyzed frame's portrait viewfinder size and start time, for [GestureResult]. */
+    private var frameW = 0
+    private var frameH = 0
+    private var frameNs = 0L
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -97,6 +101,10 @@ class GestureAnalyzer(
         try {
             frameCounter++
             if (frameCounter % FRAME_SKIP != 0) return
+            frameNs = System.nanoTime()
+            val portraitTurn = image.imageInfo.rotationDegrees % 180 != 0
+            frameW = if (portraitTurn) image.height else image.width
+            frameH = if (portraitTurn) image.width else image.height
 
             val raw = try {
                 image.toBitmap()
@@ -151,7 +159,7 @@ class GestureAnalyzer(
         // Fallback without the model: the skin heuristic, which needs a face.
         if (faceBox == null) {
             policy.update(now, emptyList(), emptyList(), 1, 1)
-            onGestureTriggered(GestureResult(null, null, false))
+            onGestureTriggered(result(null, null, false))
             return
         }
         val handBox = findPalm(raw, rotation, faceBox)
@@ -168,7 +176,7 @@ class GestureAnalyzer(
         })
         val decision = policy.update(now, candidates, knownFaces.map { it.toNorm() }, uprightW, uprightH)
         onGestureTriggered(
-            GestureResult(handBox?.let { toDisplay(it, extra) }, face?.let { toDisplay(faceBox, extra) }, decision.triggered)
+            result(handBox?.let { toDisplay(it, extra) }, face?.let { toDisplay(faceBox, extra) }, decision.triggered)
         )
     }
 
@@ -197,7 +205,7 @@ class GestureAnalyzer(
             logTiming(started, packed, verified, regions.size, faceBox != null, decision.triggered)
             val hand = decision.hand?.hand?.let { RectF(it.left, it.top, it.right, it.bottom) }
             onGestureTriggered(
-                GestureResult(
+                result(
                     hand?.let { toDisplay(area.subRect(it), extra) },
                     faceBox?.let { toDisplay(it, extra) },
                     decision.triggered,
@@ -372,6 +380,9 @@ class GestureAnalyzer(
         )
         return argb to rotateNormalized(covered, rotation)
     }
+
+    private fun result(hand: Rect?, face: Rect?, triggered: Boolean) =
+        GestureResult(hand, face, triggered, frameW, frameH, frameNs)
 
     /** Upright-frame box -> portrait viewfinder frame (undoes the [deviceRotation] part). */
     private fun toDisplay(r: RectF, extra: Int): Rect {

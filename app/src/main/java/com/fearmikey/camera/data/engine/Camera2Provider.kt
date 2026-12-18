@@ -2286,6 +2286,7 @@ class Camera2Provider(
     }
     override fun setOnCodeScanListener(listener: (com.fearmikey.camera.data.engine.analysis.CodeScanFrame) -> Unit) = Unit
     override fun setOnPortraitFacesListener(listener: (com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame) -> Unit) = Unit
+    override fun setOnSensorFacesListener(listener: (com.fearmikey.camera.data.engine.analysis.SensorFaces) -> Unit) = Unit
 
     // Camera2 captures (Night, HDR, RAW, ...) hold the camera until they are saved.
     override fun setOnCaptureHandedOffListener(listener: () -> Unit) = Unit

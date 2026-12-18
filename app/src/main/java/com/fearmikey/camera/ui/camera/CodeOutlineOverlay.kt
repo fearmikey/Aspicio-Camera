@@ -4,26 +4,17 @@ import androidx.camera.view.PreviewView
 import androidx.camera.view.TransformExperimental
 import androidx.camera.view.transform.CoordinateTransform
 import androidx.camera.view.transform.OutputTransform
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.data.engine.analysis.CodeScanFrame
+import com.fearmikey.camera.domain.model.TrackedBox
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -39,64 +30,41 @@ fun CodeOutlineOverlay(
     previewView: PreviewView?,
     modifier: Modifier = Modifier,
 ) {
-    val frame by frameFlow.collectAsState()
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val cache = remember { TransformCache() }
+    val tracker = rememberBoxTrackerState(channels = 8, factory = {
+        TrackedBox(channels = 8, holdNs = CODE_HOLD_NS, fadeOutNs = 260_000_000L)
+    })
 
-    // Target polygons (view pixels) keyed by code text.
-    val targets: Map<String, FloatArray> = remember(frame, previewView, viewSize) {
-        val f = frame ?: return@remember emptyMap()
-        val transform = cache.get(f.transform, previewView, viewSize) ?: return@remember emptyMap()
-        f.codes.asSequence()
-            .filter { it.text in f.inView && it.corners.size == 8 }
-            .associate { code ->
-                val pts = FloatArray(8) { i -> code.corners[i] * if (i % 2 == 0) f.frameWidth else f.frameHeight }
-                transform.mapPoints(pts)
-                code.text to pts
+    // Corners in view fractions, keyed by code text, handed to the tracker per analyzed frame
+    // (~7 a second); it moves the outlines every display frame and fades codes that left.
+    LaunchedEffect(frameFlow, previewView, viewSize) {
+        if (viewSize == IntSize.Zero) return@LaunchedEffect
+        frameFlow.collect { f ->
+            val now = System.nanoTime()
+            if (f == null) {
+                tracker.submit(emptyList(), now)
+                return@collect
             }
-    }
-
-    // Glide between analysis updates (~7 Hz) instead of jumping.
-    var from by remember { mutableStateOf<Map<String, FloatArray>>(emptyMap()) }
-    var to by remember { mutableStateOf<Map<String, FloatArray>>(emptyMap()) }
-    val progress = remember { Animatable(1f) }
-    LaunchedEffect(targets) {
-        if (targets.isEmpty()) return@LaunchedEffect // keep the last outline while it fades out
-        from = interpolate(from, to, progress.value)
-        to = targets
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 140, easing = LinearOutSlowInEasing))
-    }
-    val alpha by animateFloatAsState(
-        targetValue = if (targets.isNotEmpty()) 1f else 0f,
-        animationSpec = tween(durationMillis = if (targets.isNotEmpty()) 120 else 300),
-        label = "codeOutlineAlpha"
-    )
-
-    val accent = CameraAccent
-    Canvas(modifier = modifier.onSizeChanged { viewSize = it }) {
-        if (alpha <= 0f) return@Canvas
-        val strokeWidth = 3.dp.toPx()
-        interpolate(from, to, progress.value).values.forEach { pts ->
-            val path = Path().apply {
-                moveTo(pts[0], pts[1])
-                for (i in 1 until 4) lineTo(pts[i * 2], pts[i * 2 + 1])
-                close()
-            }
-            drawPath(path, accent.copy(alpha = 0.18f * alpha))
-            drawPath(path, accent.copy(alpha = alpha), style = Stroke(width = strokeWidth, join = StrokeJoin.Round))
+            val transform = cache.get(f.transform, previewView, viewSize) ?: return@collect
+            val codes = f.codes.filter { it.text in f.inView && it.corners.size == 8 }
+            tracker.submit(
+                codes.map { code ->
+                    val pts = FloatArray(8) { i -> code.corners[i] * if (i % 2 == 0) f.frameWidth else f.frameHeight }
+                    transform.mapPoints(pts)
+                    FloatArray(8) { i -> pts[i] / if (i % 2 == 0) viewSize.width else viewSize.height }
+                },
+                now,
+                codes.map { it.text },
+            )
         }
     }
+
+    TrackedBoxesCanvas(tracker, roleOf = { BracketRole.CODE }, modifier = modifier.onSizeChanged { viewSize = it })
 }
 
-/** Corner-wise lerp from [from] to [to]; codes new in [to] appear in place. */
-private fun interpolate(from: Map<String, FloatArray>, to: Map<String, FloatArray>, t: Float): Map<String, FloatArray> {
-    if (t >= 1f) return to
-    return to.mapValues { (key, target) ->
-        val start = from[key] ?: return@mapValues target
-        FloatArray(8) { i -> start[i] + (target[i] - start[i]) * t }
-    }
-}
+/** A code missed for a decode or two keeps its outline (the scanner reads every 4th frame). */
+private const val CODE_HOLD_NS = 400_000_000L
 
 /**
  * Caches the analysis->preview CoordinateTransform. The analyzer reuses one source transform per

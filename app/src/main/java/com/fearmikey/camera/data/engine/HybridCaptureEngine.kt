@@ -402,6 +402,11 @@ class HybridCaptureEngine(
         camera2Provider.setOnPortraitFacesListener(listener)
     }
 
+    override fun setOnSensorFacesListener(listener: (com.fearmikey.camera.data.engine.analysis.SensorFaces) -> Unit) {
+        cameraXProvider.setOnSensorFacesListener(listener)
+        camera2Provider.setOnSensorFacesListener(listener)
+    }
+
     // Scan mode runs on CameraX (live analysis + in-memory still); Camera2 keeps the defaults.
     override fun setOnDocumentListener(listener: (com.fearmikey.camera.data.engine.analysis.DocumentFrame) -> Unit) =
         cameraXProvider.setOnDocumentListener(listener)

@@ -18,7 +18,14 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.fearmikey.camera.data.engine.analysis.SensorFaces
+import com.fearmikey.camera.domain.model.FaceSourcePicker
 import com.fearmikey.camera.domain.model.GridMode
+import com.fearmikey.camera.domain.model.NormRect
+import com.fearmikey.camera.domain.model.TrackedBox
+import com.fearmikey.camera.domain.model.ViewfinderMapping
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 
@@ -32,6 +39,10 @@ fun HudOverlay(
     isFrontCamera: Boolean = false,
     /** The palm timer's thin outline around the tracked face (Portrait draws its own brackets). */
     showGestureFace: Boolean = true,
+    /** The camera's own face detection; its faces replace the analyzer's when available. */
+    sensorFacesFlow: StateFlow<SensorFaces>? = null,
+    /** Zoom past the camera's maximum (the preview is scaled by it around the center). */
+    extendedZoom: () -> Float = { 1f },
     modifier: Modifier = Modifier
 ) {
     // Read inside the levelers' draw phase, so ~50 Hz sensor updates don't recompose the HUD.
@@ -39,7 +50,6 @@ fun HudOverlay(
     val isLandscape by remember { derivedStateOf { level.value.isLandscape } }
     val isFacingDown by remember { derivedStateOf { level.value.isFacingDown } }
     val focusPoint by focusFlow.collectAsState()
-    val gestureState by gestureFlow.collectAsState()
 
     Box(modifier = modifier) {
         if (gridMode != GridMode.OFF) {
@@ -59,42 +69,115 @@ fun HudOverlay(
             FocusRing(state = state)
         }
 
-        if (showGestureFace) {
-            gestureState.faceBox?.let { box ->
-                FaceDetectionIndicator(box = box, isFrontCamera = isFrontCamera)
-            }
-        }
-
-        gestureState.handBox?.let { box ->
-            HandDetectionBox(box = box, isPending = gestureState.isTimerPending, isFrontCamera = isFrontCamera)
-        }
-    }
-}
-
-@Composable
-fun FaceDetectionIndicator(
-    box: androidx.compose.ui.geometry.Rect,
-    isFrontCamera: Boolean
-) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val color = Color.White.copy(alpha = 0.3f)
-        
-        // Map normalized coordinates to pixel coordinates
-        // Flip X if front camera
-        val left = if (isFrontCamera) (1f - box.right) * size.width else box.left * size.width
-        val top = box.top * size.height
-        val right = if (isFrontCamera) (1f - box.left) * size.width else box.right * size.width
-        val bottom = box.bottom * size.height
-        
-        // Draw a subtle rounded rect around the face
-        drawRect(
-            color = color,
-            topLeft = Offset(left, top),
-            size = Size(right - left, bottom - top),
-            style = Stroke(width = 1.dp.toPx())
+        PalmTimerBoxes(
+            gestureFlow = gestureFlow,
+            sensorFacesFlow = sensorFacesFlow,
+            isFrontCamera = isFrontCamera,
+            showFace = showGestureFace,
+            extendedZoom = extendedZoom,
         )
     }
 }
+
+/**
+ * The palm timer's boxes: the face it ties the hand to (neutral) and the open hand it follows
+ * (accent; filled and pulsing once locked on). Analyzer results arrive about 15 times a second;
+ * the trackers (One Euro filter + short prediction, [TrackedBox]) move the boxes every display
+ * frame, hold them through a missed detection and fade them in and out. With the camera's own
+ * face detection ([SensorFaces.supported]) the face box follows every preview frame instead.
+ * Boxes are mapped to the viewfinder through the session geometry (analysis and preview can
+ * have different aspect ratios), or as the analysis frame filling the view until it is known.
+ */
+@Composable
+private fun PalmTimerBoxes(
+    gestureFlow: StateFlow<GestureOverlayState>,
+    sensorFacesFlow: StateFlow<SensorFaces>?,
+    isFrontCamera: Boolean,
+    showFace: Boolean,
+    extendedZoom: () -> Float,
+) {
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    val hands = rememberBoxTrackerState(factory = { TrackedBox(holdNs = HAND_HOLD_NS) })
+    val faces = rememberBoxTrackerState(factory = { TrackedBox(holdNs = FACE_HOLD_NS) })
+    val gesture = gestureFlow.collectAsState()
+    val pending by remember { derivedStateOf { gesture.value.isTimerPending } }
+    val latestSensor = remember { arrayOf<SensorFaces?>(null) }
+    val front = rememberUpdatedState(isFrontCamera)
+    val faceOn = rememberUpdatedState(showFace)
+    val zoom = rememberUpdatedState(extendedZoom)
+
+    fun toView(r: androidx.compose.ui.geometry.Rect, st: GestureOverlayState): FloatArray {
+        val n = NormRect(r.left, r.top, r.right, r.bottom)
+        val w = viewSize.width.toFloat()
+        val h = viewSize.height.toFloat()
+        val g = latestSensor[0]?.geometry?.takeIf { it.front == front.value }
+        val m = if (g != null && st.frameWidth > 0) {
+            ViewfinderMapping.analysisToView(n, st.frameWidth, st.frameHeight, g, w, h, zoom.value())
+        } else {
+            ViewfinderMapping.analysisToViewApprox(n, st.frameWidth, st.frameHeight, front.value, w, h, zoom.value())
+        }
+        return floatArrayOf(m.left, m.top, m.right, m.bottom)
+    }
+    val picker = remember { FaceSourcePicker() }
+
+    LaunchedEffect(gestureFlow, viewSize) {
+        if (viewSize == IntSize.Zero) return@LaunchedEffect
+        var lastTime = -1L
+        gestureFlow.collect { st ->
+            if (!st.analyzing) {
+                hands.clear(); faces.clear(); picker.reset(); lastTime = -1L
+                return@collect
+            }
+            if (st.timeNs == lastTime) return@collect // only isTimerPending changed
+            lastTime = st.timeNs
+            hands.submit(listOfNotNull(st.handBox?.let { toView(it, st) }), st.timeNs)
+            val face = st.faceBox?.takeIf { faceOn.value }
+            if (picker.onAnalyzer(face != null, st.timeNs)) {
+                faces.submit(listOfNotNull(face?.let { toView(it, st) }), st.timeNs)
+            }
+        }
+    }
+    // The camera's own faces, every preview frame, while the palm timer runs and the camera
+    // reports any (FaceSourcePicker).
+    LaunchedEffect(sensorFacesFlow, viewSize) {
+        if (sensorFacesFlow == null || viewSize == IntSize.Zero) return@LaunchedEffect
+        sensorFacesFlow.collect { sf ->
+            latestSensor[0] = sf
+            val g = sf.geometry ?: return@collect
+            if (!sf.supported || !gestureFlow.value.analyzing || g.front != front.value) return@collect
+            // The palm timer ties the hand to one person: the largest face.
+            val main = sf.faces.firstOrNull()?.takeIf { faceOn.value }
+            if (!picker.onSensor(main != null, sf.timeNs)) return@collect
+            val box = main?.let {
+                val m = ViewfinderMapping.cropToView(it, g, viewSize.width.toFloat(), viewSize.height.toFloat(), zoom.value())
+                floatArrayOf(m.left, m.top, m.right, m.bottom)
+            }
+            faces.submit(listOfNotNull(box), sf.timeNs)
+        }
+    }
+
+    val pulse = if (pending) {
+        rememberInfiniteTransition(label = "handLockPulse").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "handLockPulseValue",
+        )
+    } else null
+    Box(Modifier.fillMaxSize().onSizeChanged { viewSize = it }) {
+        TrackedBoxesCanvas(faces, roleOf = { BracketRole.FACE }, modifier = Modifier.fillMaxSize())
+        TrackedBoxesCanvas(
+            hands,
+            roleOf = { if (pending) BracketRole.HAND_LOCKED else BracketRole.HAND },
+            modifier = Modifier.fillMaxSize(),
+            pulse = { pulse?.value ?: 0f },
+        )
+    }
+}
+
+/** A hand may be missed for a few analyzed frames while it is held up (PalmTriggerPolicy allows gaps). */
+private const val HAND_HOLD_NS = 450_000_000L
+private const val FACE_HOLD_NS = 350_000_000L
 
 @Composable
 fun CameraGrid(mode: GridMode) {
@@ -334,60 +417,5 @@ private fun FocusRingPreview() {
             FocusRing(FocusState(Offset(0.3f, 0.75f), FocusStatus.FOCUSED, isPinned = true, isExpanded = false))
             FocusRing(FocusState(Offset(0.7f, 0.75f), FocusStatus.FAILED, isExpanded = false))
         }
-    }
-}
-
-@Composable
-fun HandDetectionBox(
-    box: androidx.compose.ui.geometry.Rect,
-    isPending: Boolean = false,
-    isFrontCamera: Boolean = false
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "boxPulse")
-    val cornerPulse by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = if (isPending) 1.4f else 1.2f, // Stronger pulse when pending
-        animationSpec = infiniteRepeatable(
-            animation = tween(if (isPending) 300 else 500, easing = LinearEasing), // Faster pulse when pending
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cornerPulse"
-    )
-
-    val accent = CameraAccent
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val strokeWidth = if (isPending) 3.dp.toPx() else 2.dp.toPx()
-        val color = if (isPending) accent else Color.White.copy(alpha = 0.8f) // White until locked on
-        
-        // Map normalized coordinates to pixel coordinates
-        // Flip X if front camera
-        val left = if (isFrontCamera) (1f - box.right) * size.width else box.left * size.width
-        val top = box.top * size.height
-        val right = if (isFrontCamera) (1f - box.left) * size.width else box.right * size.width
-        val bottom = box.bottom * size.height
-        
-        drawRect(
-            color = color.copy(alpha = 0.4f),
-            topLeft = Offset(left, top),
-            size = Size(right - left, bottom - top),
-            style = Stroke(width = 1.dp.toPx())
-        )
-        
-        // Add small corners for a "tracking" look
-        val baseCornerLen = 20.dp.toPx()
-        val cornerLen = baseCornerLen * cornerPulse
-        
-        // Top Left
-        drawLine(color, Offset(left, top), Offset(left + cornerLen, top), strokeWidth * 2)
-        drawLine(color, Offset(left, top), Offset(left, top + cornerLen), strokeWidth * 2)
-        // Top Right
-        drawLine(color, Offset(right, top), Offset(right - cornerLen, top), strokeWidth * 2)
-        drawLine(color, Offset(right, top), Offset(right, top + cornerLen), strokeWidth * 2)
-        // Bottom Left
-        drawLine(color, Offset(left, bottom), Offset(left + cornerLen, bottom), strokeWidth * 2)
-        drawLine(color, Offset(left, bottom), Offset(left, bottom - cornerLen), strokeWidth * 2)
-        // Bottom Right
-        drawLine(color, Offset(right, bottom), Offset(right - cornerLen, bottom), strokeWidth * 2)
-        drawLine(color, Offset(right, bottom), Offset(right, bottom - cornerLen), strokeWidth * 2)
     }
 }
