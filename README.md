@@ -36,16 +36,17 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
-- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch.
+- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
 - **Macro focus** mode.
+- **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
+- **Save depth for other apps**: Portrait photos can carry their depth map and the unblurred photo (Dynamic Depth), so gallery apps can change the blur later.
 - **RAW + JPEG** (DNG) capture.
 - **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
-- **Palm timer**: hold up an open hand next to your face to start a 3-second countdown (no ML models).
-- **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (an on-device palm detection network, MediaPipe's palm detector run with ONNX Runtime; no network access).
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (two small on-device networks, MediaPipe's palm detector and hand landmark model run with ONNX Runtime, so peace signs, pointing fingers and thumbs-up don't start it; no network access).
 - Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.
 - Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Off.
+- Face, hand and code boxes that follow their subject frame by frame (using the camera's own face detection where available).
 - Controls rotate with the device in landscape.
 - **Code scanner** (on-device): QR codes and EAN/UPC barcodes, several at once, outlined live in the viewfinder. Smart actions join Wi-Fi, add contacts or calendar events, write email/SMS, dial or open maps. Can also scan a code from an image.
 - Low-light prompt to switch to Night (unless Auto Night is on, which handles it automatically).
