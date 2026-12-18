@@ -67,6 +67,16 @@ object NativeVisionBridge {
     // the photo's (518 px) and the viewfinder's (266 px) session. Without it the blur is uniform.
     external fun nativeLoadPortraitDepthModel(model: ByteBuffer): Boolean
 
+    // The palm timer's palm detection network (PalmDetector.cpp, ONNX Runtime): [model] is
+    // palm_detection_full.onnx's content in a direct buffer. Loaded once per process.
+    external fun nativeLoadPalmModel(model: ByteBuffer): Boolean
+
+    // Palms in the upright frame [bitmap]: the network runs on each region of [regions]
+    // (normalized {l, t, r, b, ...}), palms below [minScore] are dropped and each is checked for
+    // an open hand. {networkMs, count, PalmCandidates.FIELDS values per palm} (read with
+    // PalmCandidates.parse), or null without the model.
+    external fun nativeDetectPalms(bitmap: Bitmap, regions: FloatArray, minScore: Float): FloatArray?
+
     // Zoom Enhance's upscaler (ZoomEnhanceNet.cpp, ONNX Runtime): [model] is the ONNX file's
     // content in a direct buffer. Loaded once, by the first enhanced photo.
     external fun nativeLoadZoomEnhanceModel(model: ByteBuffer): Boolean

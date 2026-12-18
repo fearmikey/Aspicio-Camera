@@ -41,6 +41,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **RAW + JPEG** (DNG) capture.
 - **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
 - **Palm timer**: hold up an open hand next to your face to start a 3-second countdown (no ML models).
+- **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (an on-device palm detection network, MediaPipe's palm detector run with ONNX Runtime; no network access).
 - Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.
 - Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Off.
@@ -58,7 +59,7 @@ Compose UI -> `CameraViewModel` (StateFlow) -> `HybridCaptureEngine`, which rout
 - `CameraXProvider`: preview, standard/binned/portrait photos, video, panorama, palm-timer analysis.
 - `Camera2Provider`: Night, HDR, RAW and slow motion. CameraX is released for these and restored afterwards.
 
-Native code (`app/src/main/cpp`) uses OpenCV from the official Maven Central AAR via prefab, and ONNX Runtime from its official Maven Central AAR (unpacked by the Gradle build, which has no prefab module for it). The models (`app/src/main/assets/models/`, see `NOTICE.txt` there): Portrait's segmentation is run by OpenCV's DNN module, its depth estimate and Zoom Enhance's upscaler by ONNX Runtime. `tools/zoom-enhance` rebuilds the upscaler's ONNX file from the official Real-ESRGAN weights.
+Native code (`app/src/main/cpp`) uses OpenCV from the official Maven Central AAR via prefab, and ONNX Runtime from its official Maven Central AAR (unpacked by the Gradle build, which has no prefab module for it). The models (`app/src/main/assets/models/`, see `NOTICE.txt` there): Portrait's segmentation is run by OpenCV's DNN module, its depth estimate, Zoom Enhance's upscaler and the palm timer's palm detector by ONNX Runtime. `tools/zoom-enhance` rebuilds the upscaler's ONNX file from the official Real-ESRGAN weights, `tools/palm-detector` the palm detector's from MediaPipe's official TFLite file.
 
 `tools/portrait-harness` runs the Portrait pipeline on a desktop, on synthetic scenes and on your own test photos (see its README).
 
@@ -85,6 +86,7 @@ All runtime dependencies are free software:
 | PP-HumanSeg person-segmentation model (`human_segmentation_pphumanseg_2023mar.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg), ported from PaddleHub) | Apache-2.0 |
 | Depth Anything V2 Small depth model ([DepthAnything/Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2), the ONNX export from [onnx-community](https://huggingface.co/onnx-community/depth-anything-v2-small) unchanged, shipped as `depth_anything_v2_small.onnx`) | Apache-2.0 |
 | Real-ESRGAN general x4v3 upscaler ([xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN), both official checkpoints of release v0.2.5.0, strong and weak denoise, in one ONNX file built by `tools/zoom-enhance/export_dni.py`, shipped as `realesr_general_x4v3_dni.onnx`) | BSD-3-Clause |
+| MediaPipe Hands palm detector, full variant ([google-ai-edge/mediapipe](https://github.com/google-ai-edge/mediapipe), Google's `palm_detection_full.tflite` converted by `tools/palm-detector/convert_palm.py`, shipped as `palm_detection_full.onnx`) | Apache-2.0 |
 
 ## Building
 

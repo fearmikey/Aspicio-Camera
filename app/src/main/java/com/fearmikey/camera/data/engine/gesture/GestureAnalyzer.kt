@@ -11,15 +11,26 @@ import com.fearmikey.camera.data.engine.analysis.normalizeDegrees
 import com.fearmikey.camera.data.engine.analysis.rotateNormalized
 import com.fearmikey.camera.data.engine.processing.FaceLocator
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
+import com.fearmikey.camera.domain.model.NormRect
+import com.fearmikey.camera.domain.model.PalmCandidate
+import com.fearmikey.camera.domain.model.PalmCandidates
+import com.fearmikey.camera.domain.model.PalmRegions
+import com.fearmikey.camera.domain.model.PalmTriggerPolicy
+import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 
 /**
- * Palm-timer analyzer built entirely on FOSS components:
- *  1. Android's framework face detector gates detection to frames with a person.
- *  2. An OpenCV skin model, calibrated from that face, finds an open hand beside it by its
- *     shape: widely spread fingers on their own, or a relaxed open hand (fingers together or
- *     slightly apart) held at head height (see `vision_jni.cpp`). Other people's faces are
- *     masked out.
+ * Palm-timer analyzer:
+ *  1. MediaPipe's palm detection network (palm_detection_full.onnx, Apache-2.0, run with ONNX
+ *     Runtime in PalmDetector.cpp) finds palms in the whole upright frame, plus a square around
+ *     a far face ([PalmRegions]), and checks each for an open hand (fingers out, seen from the
+ *     front). No face is needed: a clear, large open hand counts on its own.
+ *  2. Android's framework face detector still runs: a visible face ties the hand to a person
+ *     (within reach, a plausible size) and points the network at people a few meters away.
+ *  3. [PalmTriggerPolicy] fires once an open hand has been held up for about half a second over
+ *     several analyzed frames, a missed frame or two allowed; then an 8 s cooldown.
+ * Without the model (it failed to load) it falls back to the older detector: an OpenCV skin
+ * model calibrated from the face, which needs a face and a posed hand (PalmHeuristic.cpp).
  *
  * Orientation: detection runs on the frame turned by the image rotation plus [deviceRotation],
  * so people are upright however the phone is held (the UI is locked to portrait, and both the
@@ -28,28 +39,27 @@ import kotlin.math.roundToInt
  *
  * Distance: faces are searched at [NEAR_MAX_SIDE] px and, every other analyzed frame while
  * none is found, at [FAR_MAX_SIDE] px. A found face is then tracked in a window around it at
- * full analysis resolution, and the hand is searched in a crop around the face, also at full
- * resolution, scaled so the face is about [FACE_TARGET_PX] wide (the size the skin model and
- * finger-gap thresholds are tuned for). Only crops are rotated/scaled, never the whole frame.
+ * full analysis resolution. Only the frame and crops are rotated/scaled.
  *
  * Expects RGBA_8888 frames from [ImageAnalysis].
  */
 class GestureAnalyzer(
     /** Extra clockwise rotation (0/90/180/270) that turns the portrait frame upright in the world. */
     private val deviceRotation: () -> Int = { 0 },
+    /** The palm detection model's bytes (a direct buffer), read once per process; null = none. */
+    private val loadPalmModel: (() -> ByteBuffer?)? = null,
     private val onGestureTriggered: (GestureResult) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
-    private sealed class State {
-        object Searching : State()
-        object HandDetected : State()
-        object Cooldown : State()
-    }
-
+    private val policy = PalmTriggerPolicy()
     private var frameCounter = 0
-    private var consecutiveDetections = 0
-    private var currentState: State = State.Searching
-    private var lastTriggerTime = 0L
+
+    init {
+        Log.i(TAG, "Palm timer: analyzer bound (network model ${if (modelTried) (if (modelLoaded) "loaded" else "unavailable") else "loads with the first frame"})")
+    }
+    private var analyzedFrames = 0
+    private var timingSum = 0.0
+    private var networkSum = 0.0
 
     /** Last face, normalized in the upright (world) frame. */
     private var trackedFace: RectF? = null
@@ -70,12 +80,6 @@ class GestureAnalyzer(
     /** Processes a frame without closing it (used by [com.fearmikey.camera.data.engine.analysis.FrameAnalysisRouter]). */
     fun processFrame(image: ImageProxy) {
         try {
-            if (currentState is State.Cooldown &&
-                System.currentTimeMillis() - lastTriggerTime > COOLDOWN_MS
-            ) {
-                currentState = State.Searching
-            }
-
             frameCounter++
             if (frameCounter % FRAME_SKIP != 0) return
 
@@ -106,10 +110,11 @@ class GestureAnalyzer(
             lastRotation = rotation
             trackedFace = null
             otherFaces = emptyList()
-            consecutiveDetections = 0
+            policy.resetHold()
         }
 
         val now = System.currentTimeMillis()
+        val started = android.os.SystemClock.elapsedRealtimeNanos()
         val faces = findFaces(raw, rotation)
         val face = faces.firstOrNull()
         if (face != null) {
@@ -120,32 +125,98 @@ class GestureAnalyzer(
             trackedFace = null
             otherFaces = emptyList()
         }
-
         val faceBox = trackedFace
+        val knownFaces = listOfNotNull(faceBox) + otherFaces
+
+        if (palmModelReady(loadPalmModel)) {
+            processWithNetwork(raw, rotation, extra, now, faceBox, knownFaces, started)
+            return
+        }
+
+        // Fallback without the model: the skin heuristic, which needs a face.
         if (faceBox == null) {
-            consecutiveDetections = 0
+            policy.update(now, emptyList(), emptyList(), 1, 1)
             onGestureTriggered(GestureResult(null, null, false))
             return
         }
-
         val handBox = findPalm(raw, rotation, faceBox)
-        if (handBox == null) {
-            consecutiveDetections = 0
-            if (currentState is State.HandDetected) currentState = State.Searching
-            onGestureTriggered(GestureResult(null, face?.let { toDisplay(faceBox, extra) }, false))
-            return
+        val uprightW = if (rotation % 180 == 0) raw.width else raw.height
+        val uprightH = if (rotation % 180 == 0) raw.height else raw.width
+        // The heuristic only reports open, posed hands: hand it to the policy as such (its box
+        // is the whole hand, about twice the palm's length).
+        val candidates = listOfNotNull(handBox?.let { box ->
+            PalmCandidate(
+                score = 1f, palm = box.toNorm(), hand = box.toNorm(),
+                centerX = box.centerX(), centerY = box.centerY(),
+                palmPx = box.height() * uprightH / 2f, upright = 1f, open = true,
+            )
+        })
+        val decision = policy.update(now, candidates, knownFaces.map { it.toNorm() }, uprightW, uprightH)
+        onGestureTriggered(
+            GestureResult(handBox?.let { toDisplay(it, extra) }, face?.let { toDisplay(faceBox, extra) }, decision.triggered)
+        )
+    }
+
+    private fun processWithNetwork(
+        raw: Bitmap,
+        rotation: Int,
+        extra: Int,
+        now: Long,
+        faceBox: RectF?,
+        knownFaces: List<RectF>,
+        started: Long,
+    ) {
+        val (frame, area) = cropUpright(raw, rotation, RectF(0f, 0f, 1f, 1f), UPRIGHT_MAX_SIDE) ?: return
+        try {
+            // Faces in the frame's own coordinates (it covers the whole upright frame: area = 0..1).
+            val faces = knownFaces.map { it.toNorm() }
+            val regions = PalmRegions.regions(faceBox?.toNorm(), frame.width, frame.height)
+            val packed = NativeVisionBridge.nativeDetectPalms(
+                frame,
+                regions.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray(),
+                MIN_NETWORK_SCORE,
+            )
+            val candidates = PalmCandidates.parse(packed)
+            val decision = policy.update(now, candidates, faces, frame.width, frame.height)
+            logTiming(started, packed, candidates, regions.size, faceBox != null, decision.triggered)
+            val hand = decision.hand?.hand?.let { RectF(it.left, it.top, it.right, it.bottom) }
+            onGestureTriggered(
+                GestureResult(
+                    hand?.let { toDisplay(area.subRect(it), extra) },
+                    faceBox?.let { toDisplay(it, extra) },
+                    decision.triggered,
+                )
+            )
+        } finally {
+            if (frame !== raw) frame.recycle()
         }
+    }
 
-        consecutiveDetections++
-        if (currentState is State.Searching) currentState = State.HandDetected
-
-        val triggered = consecutiveDetections >= REQUIRED_CONSECUTIVE && currentState !is State.Cooldown
+    /** Every [LOG_EVERY] analyzed frames: average frame and network time (tag GestureAnalyzer). */
+    private fun logTiming(
+        started: Long,
+        packed: FloatArray?,
+        candidates: List<PalmCandidate>,
+        regions: Int,
+        face: Boolean,
+        triggered: Boolean,
+    ) {
+        val frameMs = (android.os.SystemClock.elapsedRealtimeNanos() - started) / 1e6
+        analyzedFrames++
+        timingSum += frameMs
+        networkSum += packed?.firstOrNull()?.toDouble() ?: 0.0
         if (triggered) {
-            currentState = State.Cooldown
-            lastTriggerTime = now
-            consecutiveDetections = 0
+            Log.i(TAG, "Palm timer: open hand held, firing (score ${"%.2f".format(candidates.maxOfOrNull { it.score } ?: 0f)})")
         }
-        onGestureTriggered(GestureResult(toDisplay(handBox, extra), toDisplay(faceBox, extra), triggered))
+        if (analyzedFrames % LOG_EVERY == 0) {
+            Log.i(
+                TAG,
+                "Palm timer: %.1f ms per analyzed frame (network %.1f ms), last: %d region(s), %d palm(s), %d open, face=%b"
+                    .format(timingSum / LOG_EVERY, networkSum / LOG_EVERY, regions, candidates.size, candidates.count { it.open }, face),
+            )
+            timingSum = 0.0
+            networkSum = 0.0
+        }
     }
 
     /** Faces (largest first) normalized in the upright frame; empty if none. */
@@ -249,28 +320,64 @@ class GestureAnalyzer(
     }
 
     fun close() {
-        // Nothing to release: no native models are held.
+        // The network's session stays loaded for the next analyzer (it is small: ~5 MB).
+        Log.i(TAG, "Palm timer: analyzer closed ($analyzedFrames frames analyzed)")
     }
 
-    private companion object {
-        const val TAG = "GestureAnalyzer"
-        const val FRAME_SKIP = 3
-        const val REQUIRED_CONSECUTIVE = 3
-        const val COOLDOWN_MS = 8000L // Prevent re-triggering during/after the 3s timer
-        const val FACE_TIMEOUT_MS = 2000L
+    companion object {
+        private const val TAG = "GestureAnalyzer"
+        /**
+         * Every 2nd frame (about 15 a second at most): the network takes ~12 ms on a desktop core
+         * pair and ~15 ms estimated on a Pixel (tools/palm-harness), and the hold needs several
+         * analyzed frames within its half second.
+         */
+        private const val FRAME_SKIP = 2
+        private const val FACE_TIMEOUT_MS = 2000L
+        /** The network's own floor; [PalmTriggerPolicy] asks for more. */
+        private const val MIN_NETWORK_SCORE = 0.5f
+        /** The upright frame handed to the network (the analysis stream is 1280 x 960). */
+        private const val UPRIGHT_MAX_SIDE = 1280
+        private const val LOG_EVERY = 30
+
+        /** palm_detection_full.onnx under app/src/main/assets (see NOTICE.txt there). */
+        const val PALM_MODEL_ASSET = "models/palm_detection_full.onnx"
+
+        private val modelLock = Any()
+        @Volatile private var modelTried = false
+        @Volatile private var modelLoaded = false
+
+        /** Loads the network once per process (on the analysis thread); false if it can't be. */
+        private fun palmModelReady(load: (() -> ByteBuffer?)?): Boolean {
+            if (modelTried) return modelLoaded
+            synchronized(modelLock) {
+                if (!modelTried) {
+                    modelLoaded = try {
+                        load?.invoke()?.let { NativeVisionBridge.nativeLoadPalmModel(it) } ?: false
+                    } catch (e: Throwable) { // also OutOfMemoryError / UnsatisfiedLinkError
+                        Log.w(TAG, "Cannot read the palm detection model: ${e.message}")
+                        false
+                    }
+                    if (!modelLoaded) Log.w(TAG, "Palm timer: no palm detection model; using the skin heuristic")
+                    modelTried = true
+                }
+            }
+            return modelLoaded
+        }
+
+        private fun RectF.toNorm() = NormRect(left, top, right, bottom)
 
         /** Whole-frame face search; FaceLocator's default. */
-        const val NEAR_MAX_SIDE = 480
+        private const val NEAR_MAX_SIDE = 480
         /** Extra whole-frame pass for faces too small at [NEAR_MAX_SIDE] (people a few meters away). */
-        const val FAR_MAX_SIDE = 960
-        const val TRACK_MAX_SIDE = 480
+        private const val FAR_MAX_SIDE = 960
+        private const val TRACK_MAX_SIDE = 480
         /** Face width the palm detector's thresholds and kernels work best at. */
-        const val FACE_TARGET_PX = 110f
-        const val PALM_MAX_SIDE = 640
-        const val MIN_CROP_PX = 16
+        private const val FACE_TARGET_PX = 110f
+        private const val PALM_MAX_SIDE = 640
+        private const val MIN_CROP_PX = 16
 
         /** Maps [inner], normalized within this rect, to this rect's coordinate space. */
-        fun RectF.subRect(inner: RectF) = RectF(
+        private fun RectF.subRect(inner: RectF) = RectF(
             left + inner.left * width(),
             top + inner.top * height(),
             left + inner.right * width(),

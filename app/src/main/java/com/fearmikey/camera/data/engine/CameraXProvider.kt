@@ -41,6 +41,7 @@ import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
 import com.fearmikey.camera.data.engine.processing.PortraitSegmenter
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
+import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
@@ -441,7 +442,10 @@ class CameraXProvider(
         if (wantGesture || wantCodes || wantPortraitFaces || wantDocuments) {
             gestureAnalyzer?.close()
             val gesture = if (wantGesture) {
-                GestureAnalyzer(deviceRotation = ::analysisDeviceRotation) { result -> gestureListener?.invoke(result) }
+                GestureAnalyzer(
+                    deviceRotation = ::analysisDeviceRotation,
+                    loadPalmModel = { readAssetDirect(context, GestureAnalyzer.PALM_MODEL_ASSET) },
+                ) { result -> gestureListener?.invoke(result) }
             } else null
             gestureAnalyzer = gesture
             val codes = if (wantCodes) CodeScanAnalyzer { frame ->
