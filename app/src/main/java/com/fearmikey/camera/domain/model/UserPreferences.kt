@@ -25,6 +25,14 @@ data class UserPreferences(
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
     val hdrPhoto: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
+    /** Video format for recordings (see [VideoCodec], applied per path by [VideoEncodingPolicy]). */
+    val videoCodec: VideoCodec = VideoCodec.H264,
+    /** Video mode records 10-bit HDR (HLG) where the camera supports it ([VideoEncodingPolicy.hdrFor]). */
+    val hdrVideo: Boolean = false,
+    /** Video set to 60 fps drops to 30 fps in low light (see [LowLightFps]). */
+    val optimizeFps: Boolean = false,
+    /** Narrow the microphones toward the zoomed-in subject where the recording path allows it. */
+    val audioZoom: Boolean = false,
     val recordAudio: Boolean = true,
     val volumeKeyAction: VolumeKeyAction = VolumeKeyAction.SHUTTER,
     val scanQrCodes: Boolean = true,

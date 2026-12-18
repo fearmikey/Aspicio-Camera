@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- HDR video (Settings > Video > HDR video, off by default): Video mode records 10-bit HDR (HLG, saved as H.265) on cameras that support it, for brighter highlights on HDR screens. Other cameras keep recording normal video.
+- Video format (Settings > Video > Video format): H.264 (default) or H.265 (HEVC) for smaller files. Slow motion, time lapse and extra lenses recorded through Camera2 use HEVC when the phone has an encoder for it; Video mode uses it with HDR video on.
+- Optimize FPS (Settings > Video, off by default): with Frame rate at 60 fps, Video drops to 30 fps in low light for brighter, cleaner video and goes back to 60 when there is light again.
+- Audio zoom (Settings > Video, off by default): focuses the microphones on what you zoom into, on phones that support it. For now it only works on extra lenses that record through Camera2.
+
 ### Changed
 
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.
