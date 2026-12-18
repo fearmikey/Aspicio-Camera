@@ -282,7 +282,7 @@ fun SettingsList(
             SettingsGroup("Fast access") {
                 SettingsItem(Icons.AutoMirrored.Outlined.VolumeUp, "Volume key action", prefs.volumeKeyAction.label, onClick = { dialog = SettingsDialog.VOLUME })
                 SettingsItem(Icons.Outlined.Cameraswitch, "Double-tap to switch camera", "Double-tap the viewfinder to flip between front and back", prefs.doubleTapSwitch, onCheckedChange = { toggle(SettingToggle.DOUBLE_TAP, it) })
-                SettingsItem(Icons.Outlined.PanTool, "Palm timer", "Hold up an open hand next to your face to start a 3-second timer", prefs.gestureTrigger, onCheckedChange = { toggle(SettingToggle.PALM_TIMER, it) })
+                SettingsItem(Icons.Outlined.PanTool, "Palm timer", "Hold up an open hand, palm toward the camera, for half a second to start a 3-second timer", prefs.gestureTrigger, onCheckedChange = { toggle(SettingToggle.PALM_TIMER, it) })
             }
         }
         item {

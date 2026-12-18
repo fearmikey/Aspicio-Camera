@@ -16,8 +16,9 @@ import java.nio.ByteBuffer
 /**
  * An asset's content in native memory (a direct buffer): Portrait's models are too large to pass
  * through the Java heap. Needs the asset stored uncompressed (androidResources.noCompress).
+ * Also reads the palm timer's model (GestureAnalyzer).
  */
-private fun readAssetDirect(context: Context, path: String): ByteBuffer =
+internal fun readAssetDirect(context: Context, path: String): ByteBuffer =
     context.assets.openFd(path).use { fd ->
         val buffer = ByteBuffer.allocateDirect(fd.length.toInt())
         fd.createInputStream().use { input ->

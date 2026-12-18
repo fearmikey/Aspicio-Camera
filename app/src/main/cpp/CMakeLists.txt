@@ -10,6 +10,8 @@ add_library(panorama_engine SHARED
         HdrFusion.cpp
         NightMerge.cpp
         OnnxPin.cpp
+        PalmDetector.cpp
+        PalmHeuristic.cpp
         PanoramaEngine.cpp
         PortraitDepthNet.cpp
         PortraitEngine.cpp
@@ -20,7 +22,8 @@ add_library(panorama_engine SHARED
         ZoomBurst.cpp
         ZoomEnhanceNet.cpp)
 
-# ONNX Runtime (MIT) runs Portrait's depth network and Zoom Enhance's upscaler. Its Maven
+# ONNX Runtime (MIT) runs Portrait's depth network, Zoom Enhance's upscaler and the palm timer's
+# palm detector. Its Maven
 # Central AAR has no prefab module:
 # app/build.gradle.kts (unpackOnnxRuntime) unpacks the library and headers into app/build, which
 # runs before this is configured. The headers are added to our target directly (not as the

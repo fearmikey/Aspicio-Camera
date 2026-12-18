@@ -16,6 +16,8 @@
 
 #include "HdrFusion.hpp"
 #include "NightMerge.hpp"
+#include "PalmDetector.hpp"
+#include "PalmHeuristic.hpp"
 #include "PortraitDepthNet.hpp"
 #include "PortraitEngine.hpp"
 #include "PortraitSegNet.hpp"
@@ -780,18 +782,6 @@ struct NightStacker {
     }
 };
 
-// ---------------------------------------------------------------------------
-// Palm detection helpers
-// ---------------------------------------------------------------------------
-
-double angleBetween(const cv::Point& s, const cv::Point& f, const cv::Point& e) {
-    cv::Point2d a = s - f;
-    cv::Point2d b = e - f;
-    double denom = std::sqrt(a.dot(a)) * std::sqrt(b.dot(b));
-    if (denom < 1e-6) return CV_PI;
-    return std::acos(std::clamp(a.dot(b) / denom, -1.0, 1.0));
-}
-
 // OpenCV's worker threads (its parallel_for_ pool, which the networks and filters run on).
 // The default is one per core, but the stripes of a loop are only as fast as the slowest
 // core they land on, and the phone's little cores are needed by the camera anyway: measured
@@ -1360,16 +1350,96 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
 }
 
 // ===========================================================================
-// Palm detection: face-calibrated skin segmentation + hand-shape scoring.
-// Returns null if no open palm, otherwise {left, top, right, bottom} normalized.
-// otherFaces: normalized {l, t, r, b} per other person (may be null); their skin is ignored.
+// Palm timer (PalmDetector.cpp: MediaPipe's palm detection network + an open-hand check; the
+// older face-calibrated skin heuristic in PalmHeuristic.cpp is the fallback without the model).
 // ===========================================================================
 
+// The palm detection model ([model] = the ONNX file's content in a direct buffer; ONNX Runtime
+// copies what it keeps).
+JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPalmModel(
+        JNIEnv* env, jobject, jobject model) {
+    const void* bytes = model ? env->GetDirectBufferAddress(model) : nullptr;
+    const jlong size = bytes ? env->GetDirectBufferCapacity(model) : 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = size > 0 && palm::loadModel(static_cast<const char*>(bytes), static_cast<size_t>(size));
+    if (ok) {
+        LOGI("Palm timer: palm detection model loaded in %.0f ms (%lld bytes)", millisSince(t0),
+             static_cast<long long>(size));
+    } else {
+        LOGE("Palm timer: palm detection model failed to load (%lld bytes)", static_cast<long long>(size));
+    }
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// Palms in [bitmap] (upright frame): the network runs on each region of [regions] (normalized
+// {l, t, r, b, ...}). Returns {networkMs, count, then per palm PALM_FIELDS values: score, palm
+// box l t r b, hand box l t r b, 7 keypoints x y, palmPx, fingers, palmSkin, edges, fingerRuns,
+// width, upright, open (0/1)}, all coordinates normalized to the bitmap; null without the model.
+JNIEXPORT jfloatArray JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetectPalms(
+        JNIEnv* env, jobject, jobject bitmap, jfloatArray regions, jfloat minScore) {
+    if (!palm::modelLoaded() || !regions) return nullptr;
+    LockedBitmap bmp(env, bitmap);
+    if (!bmp.ok()) return nullptr;
+    const jsize n = env->GetArrayLength(regions) / 4;
+    std::vector<jfloat> r(static_cast<size_t>(n) * 4);
+    if (n > 0) env->GetFloatArrayRegion(regions, 0, n * 4, r.data());
+    const cv::Mat& frame = bmp.mat();
+    std::vector<cv::Rect> rects;
+    for (jsize i = 0; i < n; ++i) {
+        const int l = static_cast<int>(std::floor(r[i * 4] * frame.cols));
+        const int t = static_cast<int>(std::floor(r[i * 4 + 1] * frame.rows));
+        const int rr = static_cast<int>(std::ceil(r[i * 4 + 2] * frame.cols));
+        const int b = static_cast<int>(std::ceil(r[i * 4 + 3] * frame.rows));
+        if (rr > l && b > t) rects.emplace_back(l, t, rr - l, b - t);
+    }
+    std::vector<palm::Palm> palms;
+    try {
+        palms = palm::detect(frame, rects, minScore);
+    } catch (const cv::Exception& e) {
+        LOGE("Palm detection failed: %s", e.what());
+        return nullptr;
+    }
+    constexpr int kFields = 1 + 4 + 4 + 2 * palm::kKeypoints + 8;
+    std::vector<jfloat> out;
+    out.reserve(2 + palms.size() * kFields);
+    out.push_back(static_cast<jfloat>(palm::lastNetworkMs()));
+    out.push_back(static_cast<jfloat>(palms.size()));
+    for (const palm::Palm& p : palms) {
+        out.push_back(p.score);
+        for (const cv::Rect2f& b : {p.box, p.hand}) {
+            out.push_back(b.x);
+            out.push_back(b.y);
+            out.push_back(b.x + b.width);
+            out.push_back(b.y + b.height);
+        }
+        for (const cv::Point2f& k : p.keypoints) {
+            out.push_back(k.x);
+            out.push_back(k.y);
+        }
+        out.push_back(p.palmPx);
+        out.push_back(p.fingers);
+        out.push_back(p.palmSkin);
+        out.push_back(p.edges);
+        out.push_back(static_cast<jfloat>(p.fingerRuns));
+        out.push_back(p.width);
+        out.push_back(p.upright);
+        out.push_back(p.open ? 1.f : 0.f);
+    }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
+    return result;
+}
+
+// Fallback without the model: face-calibrated skin segmentation + hand-shape scoring
+// (PalmHeuristic.cpp). Returns null if no open palm, otherwise {left, top, right, bottom}
+// normalized. otherFaces: normalized {l, t, r, b} per other person (may be null); their skin is
+// ignored.
 JNIEXPORT jfloatArray JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetectOpenPalm(
         JNIEnv* env, jobject, jobject bitmap, jfloat faceL, jfloat faceT, jfloat faceR, jfloat faceB,
         jfloatArray otherFaces) {
-    if (!(faceR > faceL && faceB > faceT)) return nullptr;
     std::vector<jfloat> others;
     if (otherFaces) {
         const jsize n = env->GetArrayLength(otherFaces) / 4 * 4;
@@ -1378,168 +1448,12 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeDetect
     }
     LockedBitmap bmp(env, bitmap);
     if (!bmp.ok()) return nullptr;
-
-    try {
-        cv::Mat rgb;
-        cv::cvtColor(bmp.mat(), rgb, cv::COLOR_RGBA2RGB);
-        const int w = rgb.cols;
-        const int h = rgb.rows;
-        cv::GaussianBlur(rgb, rgb, cv::Size(5, 5), 0);
-
-        cv::Mat ycrcb;
-        cv::cvtColor(rgb, ycrcb, cv::COLOR_RGB2YCrCb);
-
-        cv::Rect face(static_cast<int>(faceL * w), static_cast<int>(faceT * h),
-                      static_cast<int>((faceR - faceL) * w), static_cast<int>((faceB - faceT) * h));
-        face &= cv::Rect(0, 0, w, h);
-        if (face.area() < 16) return nullptr;
-
-        // Calibrate the skin model from the cheeks and nose (below the eyes and brows, above
-        // the mouth), the most uniformly skin-colored part of the face box.
-        cv::Rect sample(face.x + face.width / 4, face.y + static_cast<int>(face.height * 0.48),
-                        std::max(1, face.width / 2), std::max(1, static_cast<int>(face.height * 0.24)));
-        sample &= cv::Rect(0, 0, w, h);
-        if (sample.area() < 4) return nullptr;
-        cv::Scalar mean, stddev;
-        cv::meanStdDev(ycrcb(sample), mean, stddev);
-        // Palms are usually a little paler/pinker than the face: keep some slack.
-        const double crTol = std::max(2.5 * stddev[1], 11.0);
-        const double cbTol = std::max(2.5 * stddev[2], 11.0);
-
-        cv::Mat skin;
-        cv::inRange(ycrcb,
-                    cv::Scalar(std::max(0.0, mean[0] * 0.35), mean[1] - crTol, mean[2] - cbTol),
-                    cv::Scalar(255, mean[1] + crTol, mean[2] + cbTol), skin);
-
-        // Remove faces and necks (yours and anyone else's) so they are not mistaken for a hand.
-        auto removeFaceAndNeck = [&](const cv::Rect& f) {
-            cv::Rect r(f.x - f.width / 6, f.y - f.height / 6, f.width + f.width / 3,
-                       static_cast<int>(f.height * 1.9));
-            r &= cv::Rect(0, 0, w, h);
-            if (r.area() > 0) skin(r).setTo(0);
-        };
-        removeFaceAndNeck(face);
-        for (size_t i = 0; i + 3 < others.size(); i += 4) {
-            removeFaceAndNeck(cv::Rect(static_cast<int>(others[i] * w), static_cast<int>(others[i + 1] * h),
-                                       static_cast<int>((others[i + 2] - others[i]) * w),
-                                       static_cast<int>((others[i + 3] - others[i + 1]) * h)));
-        }
-
-        // Scale the clean-up to the face size. Keep the close small: a larger one fills the
-        // gaps between fingers that are only slightly apart.
-        auto oddKernel = [](int k) { k = std::max(3, k); return k | 1; };
-        const int openK = oddKernel(face.width / 36);
-        const int closeK = oddKernel(face.width / 20);
-        cv::morphologyEx(skin, skin, cv::MORPH_OPEN,
-                         cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(openK, openK)));
-        cv::morphologyEx(skin, skin, cv::MORPH_CLOSE,
-                         cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(closeK, closeK)));
-
-        std::vector<std::vector<cv::Point>> contours;
-        cv::findContours(skin, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-
-        const double faceArea = face.area();
-        // A hand (wrist to fingertips) is about as long as the face box is tall.
-        const int maxHandH = std::max(8, static_cast<int>(1.5 * face.height));
-        double bestScore = 0;
-        cv::Rect bestBox;
-
-        for (size_t ci = 0; ci < contours.size(); ++ci) {
-            if (cv::contourArea(contours[ci]) < 0.3 * faceArea) continue;
-            std::vector<cv::Point> contour = contours[ci];
-            cv::Rect box = cv::boundingRect(contour);
-
-            // A bare forearm, or arm + shoulder, merges with the hand into one tall blob that
-            // failed the size/aspect checks. Fingers point up, so keep only the top of it.
-            if (box.height > maxHandH) {
-                const cv::Rect top(box.x, box.y, box.width, maxHandH);
-                cv::Mat blob = cv::Mat::zeros(top.size(), CV_8UC1);
-                cv::drawContours(blob, contours, static_cast<int>(ci), cv::Scalar(255), cv::FILLED,
-                                 cv::LINE_8, cv::noArray(), INT_MAX, -top.tl());
-                std::vector<std::vector<cv::Point>> parts;
-                cv::findContours(blob, parts, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, top.tl());
-                if (parts.empty()) continue;
-                contour = *std::max_element(parts.begin(), parts.end(), [](const auto& a, const auto& b) {
-                    return cv::contourArea(a) < cv::contourArea(b);
-                });
-                box = cv::boundingRect(contour);
-            }
-
-            const double area = cv::contourArea(contour);
-            if (area < 0.3 * faceArea || area > 3.5 * faceArea) continue;
-            const double aspect = static_cast<double>(box.height) / std::max(1, box.width);
-            if (aspect < 0.6 || aspect > 2.6) continue;
-
-            std::vector<int> hullIdx;
-            cv::convexHull(contour, hullIdx, false, false);
-            if (hullIdx.size() < 4) continue;
-            std::vector<cv::Point> hullPts;
-            hullPts.reserve(hullIdx.size());
-            for (int i : hullIdx) hullPts.push_back(contour[static_cast<size_t>(i)]);
-            const double solidity = area / std::max(1.0, cv::contourArea(hullPts));
-            std::sort(hullIdx.begin(), hullIdx.end());
-            std::vector<cv::Vec4i> defects;
-            cv::convexityDefects(contour, hullIdx, defects);
-
-            // Valleys between fingers (or thumb and index finger). Widely spread fingers give
-            // several deep, narrow ones; a relaxed open hand gives shallower ones, usually at
-            // least the thumb's.
-            int gaps = 0;
-            int deepGaps = 0;
-            const double minDepth = std::max(2.0, 0.07 * box.height);
-            for (const auto& d : defects) {
-                const cv::Point& s = contour[d[0]];
-                const cv::Point& e = contour[d[1]];
-                const cv::Point& f = contour[d[2]];
-                const double depth = d[3] / 256.0;
-                if (depth < minDepth) continue;
-                const double angle = angleBetween(s, f, e);
-                if (angle > CV_PI * 0.6) continue;
-                // Fingers point upward: the valley lies below both tips.
-                if (f.y < std::min(s.y, e.y)) continue;
-                gaps++;
-                if (depth >= 0.15 * box.height && angle <= CV_PI * 0.5) deepGaps++;
-            }
-
-            // Without spread fingers the shape alone is weaker evidence, so also require the
-            // pose: held beside the head (from above it to about chin height), fully in view
-            // (blobs running into the crop edge are usually background), and not a perfectly
-            // convex block (walls, door frames).
-            const double cy = box.y + box.height * 0.5;
-            const bool atHeadHeight = cy >= face.y - 1.6 * face.height && cy <= face.y + 1.3 * face.height;
-            const bool inside = box.x > 1 && box.y > 1 && box.x + box.width < w - 1 &&
-                                box.y + box.height < h - 1;
-            const bool posed = atHeadHeight && inside && solidity <= 0.97;
-
-            double score = 0;
-            if (deepGaps >= 3) {
-                score = 3.0 + deepGaps;                        // fingers spread wide
-            } else if (posed && gaps >= 1 && solidity >= 0.7 && aspect >= 1.0) {
-                score = 2.0 + 0.3 * gaps + solidity;           // relaxed open hand
-            } else if (posed && gaps == 0 && solidity >= 0.85 && aspect >= 1.25 && aspect <= 2.4 &&
-                       area >= 0.45 * faceArea && area <= 2.5 * faceArea) {
-                score = 1.0 + solidity;                        // fingers and thumb together
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                bestBox = box;
-            }
-        }
-
-        if (bestBox.area() == 0) return nullptr;
-        jfloatArray result = env->NewFloatArray(4);
-        jfloat values[4] = {
-                static_cast<float>(bestBox.x) / w,
-                static_cast<float>(bestBox.y) / h,
-                static_cast<float>(bestBox.x + bestBox.width) / w,
-                static_cast<float>(bestBox.y + bestBox.height) / h,
-        };
-        env->SetFloatArrayRegion(result, 0, 4, values);
-        return result;
-    } catch (const cv::Exception& e) {
-        LOGE("Palm detection failed: %s", e.what());
-        return nullptr;
-    }
+    cv::Rect2f box;
+    if (!palm::detectOpenPalmHeuristic(bmp.mat(), faceL, faceT, faceR, faceB, others, box)) return nullptr;
+    jfloatArray result = env->NewFloatArray(4);
+    const jfloat values[4] = {box.x, box.y, box.x + box.width, box.y + box.height};
+    env->SetFloatArrayRegion(result, 0, 4, values);
+    return result;
 }
 
 // ===========================================================================

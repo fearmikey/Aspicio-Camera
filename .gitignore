@@ -33,3 +33,11 @@ local.properties
 /tools/zoom-burst-harness/build/
 /tools/zoom-burst-harness/out/
 /tools/zoom-burst-harness/photos/
+# Palm timer harness: build output, results and local test photos (fetch.sh downloads them)
+/tools/palm-harness/build/
+/tools/palm-harness/out/
+/tools/palm-harness/photos/
+# Palm detector conversion inputs and venv (see tools/palm-detector/README.md)
+/tools/palm-detector/venv/
+/tools/palm-detector/*.tflite
+/tools/palm-detector/*.onnx

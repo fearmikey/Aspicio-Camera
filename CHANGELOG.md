@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The palm timer now finds hands with a small on-device hand detection network (MediaPipe's palm detector) instead of a skin-color guess, so it reacts much more reliably when you hold up an open hand, also without your face in view, in mixed light and from farther away. Hold the open hand up, fingers up and palm toward the camera, for about half a second; fists and thumbs-up don't start it.
+
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.
 
 ## [1.3.0] - 2026-12-15
