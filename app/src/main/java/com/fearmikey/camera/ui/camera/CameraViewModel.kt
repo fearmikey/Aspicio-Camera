@@ -108,6 +108,10 @@ class CameraViewModel(
     private val _gestureState = MutableStateFlow(GestureOverlayState())
     val gestureState: StateFlow<GestureOverlayState> = _gestureState.asStateFlow()
 
+    /** The camera's own face detection, every preview frame (read by the overlays' trackers). */
+    private val _sensorFaces = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.SensorFaces.EMPTY)
+    val sensorFaces: StateFlow<com.fearmikey.camera.data.engine.analysis.SensorFaces> = _sensorFaces.asStateFlow()
+
     private val _orientationState = MutableStateFlow(0)
     val orientationState: StateFlow<Int> = _orientationState.asStateFlow()
 
@@ -122,10 +126,6 @@ class CameraViewModel(
     /** Live face boxes in Portrait mode (viewfinder overlay); EMPTY outside Portrait. */
     private val _portraitFaces = MutableStateFlow(PortraitFaceFrame.EMPTY)
     val portraitFaces: StateFlow<PortraitFaceFrame> = _portraitFaces.asStateFlow()
-
-    /** The camera's own face detection, every preview frame (read by the overlays' trackers). */
-    private val _sensorFaces = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.SensorFaces.EMPTY)
-    val sensorFaces: StateFlow<com.fearmikey.camera.data.engine.analysis.SensorFaces> = _sensorFaces.asStateFlow()
 
     /** Scan mode's live document outline (separate from [uiState]: it updates many times a second). */
     private val _documentFrame = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.DocumentFrame.EMPTY)
