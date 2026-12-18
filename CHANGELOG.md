@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - Ultra HDR photos (Settings > Photo > Ultra HDR, on by default where the camera offers it, Android 14+): Photo mode saves JPEGs with a gain map, so HDR screens show brighter highlights while other screens and apps show the normal photo. 12 MP, full-resolution, zoomed-in and Zoom Enhance photos keep it; HDR, Night, Portrait and RAW photos stay standard JPEGs.
 - Rich color (Settings > Photo > Rich color, off by default, Android 14+ cameras that offer Display P3): HDR, Night, Long exposure and RAW + JPEG photos are captured and saved in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB.
 - Save depth for other apps (Settings > Photo, off by default): Portrait photos also carry their depth map and the photo without blur, in Android's Dynamic Depth format, so gallery apps that read depth photos can change the blur afterwards. Portrait files get about twice as big; other apps still show the blurred photo as before.
+- Underwater (Settings > Advanced, off by default): restores the reds and greens water takes out, for a phone in a waterproof case or housing. On phones whose camera lets the app set its colors, it applies to the viewfinder, photos and video; on other phones photos are corrected after they are saved, the viewfinder shows an approximation and video stays as shot.
 
 ### Changed
 

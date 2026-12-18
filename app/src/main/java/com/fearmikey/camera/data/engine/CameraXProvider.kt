@@ -44,6 +44,7 @@ import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
+import com.fearmikey.camera.data.repository.UnderwaterPhoto
 import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
@@ -652,6 +653,7 @@ class CameraXProvider(
         val hadFocusHold = focusHeld
         resetFocusHold()
         loggedStabilization = null
+        loggedUnderwater = null
         camera?.let { cam ->
             if (hadFocusHold) cam.cameraControl.cancelFocusAndMetering()
             applyProConfigLive()
@@ -858,6 +860,7 @@ class CameraXProvider(
                 )
             }
         }
+        applyUnderwaterOptions(builder, cam)
         return try {
             androidx.camera.camera2.interop.Camera2CameraControl.from(cam.cameraControl)
                 .setCaptureRequestOptions(builder.build())
@@ -908,6 +911,74 @@ class CameraXProvider(
         applyProConfigLive()
     }
 
+    /** Last Underwater state logged (camera id, setting on, in camera); cleared on every bind. */
+    private var loggedUnderwater: Triple<String, Boolean, Boolean>? = null
+
+    /** Underwater mode for the bound camera ([UnderwaterOptions]); null when it can't be asked. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun underwaterChoice(cam: Camera): UnderwaterOptions.Choice? = try {
+        val c2 = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        UnderwaterOptions.forCamera(c2.cameraId, manager.getCameraCharacteristics(c2.cameraId))
+    } catch (e: Exception) {
+        Log.w(TAG, "Underwater: can't read the camera's characteristics: ${e.message}")
+        null
+    }
+
+    /**
+     * Underwater mode as live request options (so the viewfinder, photos and video all get it):
+     * the underwater white balance in the camera's own color pipeline when the camera allows it.
+     * Not with Pro mode's own white balance or during a panorama sweep (which locks AWB).
+     * Logs which path is used once per bind and per change.
+     */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun applyUnderwaterOptions(builder: androidx.camera.camera2.interop.CaptureRequestOptions.Builder, cam: Camera) {
+        val on = currentPrefs.underwater
+        val choice = if (on) underwaterChoice(cam) else null
+        val proWhiteBalance = isProMode && currentProConfig.whiteBalanceKelvin != null
+        val wb = choice?.whiteBalance?.takeIf { !proWhiteBalance && !isPanoramaActive }
+        val id = try {
+            androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo).cameraId
+        } catch (e: Exception) {
+            ""
+        }
+        val state = Triple(id, on, wb != null)
+        if (loggedUnderwater != state && (on || loggedUnderwater?.second == true)) {
+            Log.i(
+                TAG,
+                when {
+                    !on -> "Underwater: off"
+                    wb != null -> "Underwater: in camera (camera $id, ${choice?.reason})"
+                    choice?.inCamera == true -> "Underwater: paused for Pro white balance / panorama"
+                    else -> "Underwater: camera $id can't (${choice?.reason ?: "unknown"}) -> photos corrected after saving, " +
+                        "viewfinder tinted, video as shot"
+                }
+            )
+        }
+        loggedUnderwater = state
+        if (wb == null) return
+        for ((key, value) in UnderwaterOptions.options(wb)) builder.setCaptureRequestOption(key, value)
+    }
+
+    override fun underwaterInCamera(): Boolean {
+        val cam = camera ?: return false
+        return underwaterChoice(cam)?.inCamera == true
+    }
+
+    /**
+     * Underwater mode's photo fallback for cameras that can't do it ([underwaterInCamera]
+     * false): corrects the saved photo at [uri] in the background ([UnderwaterPhoto]), then
+     * reports [uri] on the main thread (also when it was left as shot).
+     */
+    fun restoreUnderwaterPhoto(uri: String, onDone: (String) -> Unit) {
+        scope.launch {
+            withContext(Dispatchers.Default) {
+                UnderwaterPhoto(context).restore(android.net.Uri.parse(uri))
+            }
+            onDone(uri)
+        }
+    }
+
     /** Maps a color temperature to the closest standard AWB preset (supported on all devices). */
     private fun awbPresetFor(kelvin: Int): Int = when {
         kelvin < 3300 -> android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
@@ -947,8 +1018,10 @@ class CameraXProvider(
             (prefs.optimizeFps != currentPrefs.optimizeFps)
         val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) || fpsChanged
         if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
+        val underwaterChanged = prefs.underwater != currentPrefs.underwater
         currentPrefs = prefs
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
+        if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
     }
 
     /** Re-binds the last configuration, e.g. after Camera2 borrowed the device. */

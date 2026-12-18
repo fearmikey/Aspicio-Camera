@@ -502,11 +502,37 @@ class Camera2Provider(
         return if (front) (sensor + device) % 360 else (sensor - device + 360) % 360
     }
 
+    override fun underwaterInCamera(): Boolean {
+        val id = cameraDevice?.id ?: findCameraId(currentCameraSelector) ?: return false
+        return try {
+            UnderwaterOptions.forCamera(id, cameraManager.getCameraCharacteristics(id)).inCamera
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Underwater mode on a Camera2 request: the underwater white balance in the camera's color
+     * pipeline when it allows it (UnderwaterOptions); otherwise nothing here (the photo is
+     * corrected after saving, HybridCaptureEngine). Pro mode's own white balance wins.
+     */
+    private fun applyUnderwater(builder: CaptureRequest.Builder) {
+        if (!currentPrefs.underwater) return
+        val camera = cameraDevice ?: return
+        val wb = try {
+            UnderwaterOptions.forCamera(camera.id, characteristics(camera)).whiteBalance
+        } catch (e: Exception) {
+            null
+        } ?: return
+        UnderwaterOptions.apply(builder, wb)
+    }
+
     private fun applyCommon(builder: CaptureRequest.Builder) {
         // Past the camera's maximum the rest is a crop of the result (extraCrop, finishBitmap).
         builder[CaptureRequest.CONTROL_ZOOM_RATIO] = ExtendedZoom.hardwareRatio(currentZoomRatio, maxHardwareZoom())
         // Honor the user's brightness slider (metering during warm-up includes it).
         builder[CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION] = exposureIndex
+        applyUnderwater(builder)
     }
 
     /**

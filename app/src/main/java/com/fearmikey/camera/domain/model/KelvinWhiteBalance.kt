@@ -37,10 +37,18 @@ object KelvinWhiteBalance {
      * matrices, non-positive channel response).
      */
     fun solve(kelvin: Double, cal1: Calibration, cal2: Calibration?): Result? {
-        val (xyzWhite, w1) = run {
-            val (x, y) = chromaticity(kelvin)
-            xyToXyz(x, y) to (if (cal2 == null) 1.0 else weight1(kelvin, cal1.kelvin, cal2.kelvin))
-        }
+        val (x, y) = chromaticity(kelvin)
+        return solveForWhite(xyToXyz(x, y), kelvin, cal1, cal2)
+    }
+
+    /**
+     * The same for a light of any color, given as its white point [xyzWhite] (XYZ, Y = 1):
+     * gains that turn that light neutral and the matching transform to sRGB. [kelvin] only
+     * picks the mix of the two calibrations (the light's approximate color temperature).
+     * Underwater mode uses it for daylight filtered by water (UnderwaterColor).
+     */
+    fun solveForWhite(xyzWhite: DoubleArray, kelvin: Double, cal1: Calibration, cal2: Calibration?): Result? {
+        val w1 = if (cal2 == null) 1.0 else weight1(kelvin, cal1.kelvin, cal2.kelvin)
         fun mix(a: DoubleArray?, b: DoubleArray?): DoubleArray? = when {
             a == null && b == null -> null
             b == null || cal2 == null -> a
