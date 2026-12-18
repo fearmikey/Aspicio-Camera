@@ -34,6 +34,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureAnalyzer
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.DocumentScanner
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
+import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.PanoramaFrameAnalyzer
 import com.fearmikey.camera.data.engine.processing.PanoramaSession
 import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
@@ -47,6 +48,7 @@ import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.PanoramaProgress
+import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ResolutionMode
@@ -268,6 +270,8 @@ class CameraXProvider(
          * configurations leave out on many phones (they top out around 12MP).
          */
         val fullResolution: Boolean,
+        /** Photo mode with Ultra HDR on: the ImageCapture writes JPEG_R where the camera lists it ([PhotoColor]). */
+        val ultraHdr: Boolean = false,
     )
 
     private fun specFor(
@@ -302,7 +306,23 @@ class CameraXProvider(
             fullResolution = currentMode == CameraMode.PHOTO &&
                 currentPrefs.resolution == ResolutionMode.MP_50 &&
                 selector != CameraSelector.DEFAULT_FRONT_CAMERA,
+            ultraHdr = PhotoColor.wantsUltraHdr(currentPrefs, currentMode),
         )
+    }
+
+    /** The bound ImageCapture writes Ultra HDR (JPEG_R); in-memory captures then get JPEG_R images. */
+    @Volatile private var ultraHdrBound = false
+
+    /** A session the camera refused with the JPEG_R stream: the same spec binds plain JPEG directly. */
+    private var ultraHdrRejectedFor: BindingSpec? = null
+
+    /** The camera behind [selector] lists CameraX's Ultra HDR output format (Android 14+). */
+    private fun supportsUltraHdr(provider: ProcessCameraProvider, selector: CameraSelector): Boolean = try {
+        val formats = ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(selector)).supportedOutputFormats
+        PhotoColor.bindUltraHdr(true, android.os.Build.VERSION.SDK_INT, formats, ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't read the ImageCapture output formats", e)
+        false
     }
 
     private fun bindUseCases(
@@ -372,14 +392,30 @@ class CameraXProvider(
             previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
         }
 
-        val captureBuilder = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setResolutionSelector(captureResolutionSelector)
-            .setTargetRotation(targetRotation)
-        applyFocusOptions(captureBuilder)
-        imageCapture = captureBuilder.build().also {
-            it.flashMode = currentPrefs.effectiveFlashMode.toCameraX()
+        fun buildImageCapture(ultraHdr: Boolean): ImageCapture {
+            val captureBuilder = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setResolutionSelector(captureResolutionSelector)
+                .setTargetRotation(targetRotation)
+            // Ultra HDR: CameraX writes the JPEG_R itself (plain photos); in-memory captures get
+            // JPEG_R images that the 12 MP and extended-zoom paths decode with their gain map.
+            if (ultraHdr) captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
+            applyFocusOptions(captureBuilder)
+            ultraHdrBound = ultraHdr
+            return captureBuilder.build().also {
+                it.flashMode = currentPrefs.effectiveFlashMode.toCameraX()
+            }
         }
+        val rejectedBefore = spec == ultraHdrRejectedFor
+        val wantUltraHdr = spec.ultraHdr && !rejectedBefore && supportsUltraHdr(provider, cameraSelector)
+        if (spec.ultraHdr) {
+            Log.i(
+                TAG,
+                if (rejectedBefore) "Photo bind: Ultra HDR rejected earlier for this session -> JPEG"
+                else "Photo bind: ${PhotoColor.describeUltraHdr(true, wantUltraHdr)}"
+            )
+        }
+        imageCapture = buildImageCapture(wantUltraHdr)
         applyCropAspect()
 
         imageAnalysis = null
@@ -524,6 +560,23 @@ class CameraXProvider(
                 Log.i(TAG, "Binding SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.e(TAG, "Binding FAILED: ${e.message}", e)
+                // An Ultra HDR stream the camera can't combine with the others: plain JPEG first.
+                if (ultraHdrBound) {
+                    try {
+                        provider.unbindAll()
+                        val plain = buildImageCapture(false)
+                        useCases[useCases.indexOf(imageCapture!!)] = plain
+                        imageCapture = plain
+                        applyCropAspect()
+                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        ultraHdrRejectedFor = spec
+                        Log.w(TAG, "Photo bind: Ultra HDR rejected in this session -> JPEG")
+                    } catch (e2: Exception) {
+                        Log.e(TAG, "Binding without Ultra HDR FAILED: ${e2.message}", e2)
+                    }
+                }
+            }
+            if (bound == null) {
                 // Fallback: bind the essentials for the current mode.
                 try {
                     provider.unbindAll()
@@ -824,7 +877,8 @@ class CameraXProvider(
             (prefs.videoResolution != currentPrefs.videoResolution) ||
             (prefs.macroFocus != currentPrefs.macroFocus) ||
             (prefs.scanQrCodes != currentPrefs.scanQrCodes) ||
-            (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) // video mirror mode (build time)
+            (prefs.mirrorSelfies != currentPrefs.mirrorSelfies) || // video mirror mode (build time)
+            (prefs.ultraHdr != currentPrefs.ultraHdr) // ImageCapture output format (build time)
         // Stabilization and frame rate are live request options (no rebind needed).
         val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) ||
             (prefs.videoFrameRate != currentPrefs.videoFrameRate)
@@ -852,7 +906,7 @@ class CameraXProvider(
     }
 
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
-        Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}")
+        Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}, output=${if (ultraHdrBound) "JPEG_R" else "JPEG"}")
         when {
             currentMode == CameraMode.PANORAMA -> {
                 if (!isPanoramaActive) startPanorama({}, onError) else stopPanorama(onSuccess, onError)
@@ -1644,7 +1698,8 @@ class CameraXProvider(
         val matrix = if (box.width != view.width) {
             Matrix().apply { setScale(view.width.toFloat() / box.width, view.height.toFloat() / box.height) }
         } else null
-        return Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height, matrix, matrix != null).also {
+        // Ultra HDR: the 12 MP photo carries its gain map through the crop.
+        return ImageTags.transformed(bitmap, box.left, box.top, box.width, box.height, matrix, matrix != null).also {
             if (it !== bitmap) bitmap.recycle()
         }
     }
@@ -1743,12 +1798,16 @@ class CameraXProvider(
         val view = photoCropAspect()?.let { FrameGeometry.centerCrop(image.width, image.height, it) }
             ?: FrameGeometry.Box(0, 0, image.width, image.height)
         val box = ExtendedZoom.cropBox(view, extra)
-        val crop = if (image.format == android.graphics.ImageFormat.JPEG) {
+        // JPEG or Ultra HDR's JPEG_R (the region decoder keeps its gain map on Android 14+, and
+        // the scale/rotate below carries it).
+        val crop = if (PhotoColor.isJpegFormat(image.format)) {
             val buffer = image.planes[0].buffer.duplicate().apply { rewind() }
             val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
             val region = android.graphics.Rect(box.left, box.top, box.left + box.width, box.top + box.height)
             android.graphics.BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
                 .run { try { decodeRegion(region, null) } finally { recycle() } }
+                ?.let { ImageTags.normalizeDecoded(it) }
+                ?.also { Log.i(TAG, "Extended zoom crop: ${ImageTags.describe(it)}") }
                 ?: throw Exception("Could not decode the photo")
         } else {
             val raw = image.toBitmap()
@@ -1764,7 +1823,7 @@ class CameraXProvider(
             postScale(scale, scale)
             postRotate(rotation.toFloat())
         }
-        return Bitmap.createBitmap(crop, 0, 0, crop.width, crop.height, matrix, true)
+        return ImageTags.transformed(crop, 0, 0, crop.width, crop.height, matrix, true)
             .also { if (it !== crop) crop.recycle() }
     }
 
@@ -1991,6 +2050,8 @@ class CameraXProvider(
                     Log.w(TAG, "Zoom Enhance failed; keeping the original only")
                     null
                 } else {
+                    // Same framing as the photo: it keeps the photo's color space and gain map.
+                    ImageTags.carry(photo, result.bitmap)
                     Log.i(
                         TAG,
                         "Zoom Enhance: ${zoom}x (${plan.digitalZoom}x digital), ${photo.width}x${photo.height} " +

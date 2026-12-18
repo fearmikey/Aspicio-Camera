@@ -89,6 +89,8 @@ class ImageProcessor(
             if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false)
         }
         val out = Bitmap.createBitmap(inputs[0].width, inputs[0].height, Bitmap.Config.ARGB_8888)
+        // Fusion weighs the stored values: the result is in the brackets' color space (Rich color: P3).
+        ImageTags.tag(out, inputs[0].colorSpace)
         val ok = NativeVisionBridge.nativeFuseExposures(inputs.toTypedArray(), out)
         inputs.forEachIndexed { i, b -> if (b !== frames[i]) b.recycle() }
         if (!ok) {

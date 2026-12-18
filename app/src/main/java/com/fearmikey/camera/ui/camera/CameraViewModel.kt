@@ -274,6 +274,8 @@ class CameraViewModel(
     }
 
     fun updateHdrPhoto(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrPhoto(enabled) }
+    fun updateUltraHdr(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateUltraHdr(enabled) }
+    fun updateRichColor(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRichColor(enabled) }
     fun updateZoomEnhance(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateZoomEnhance(enabled) }
     fun updateVideoFrameRate(rate: VideoFrameRate) = viewModelScope.launch { userPreferencesRepository.updateVideoFrameRate(rate) }
     fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }

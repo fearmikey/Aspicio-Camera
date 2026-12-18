@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Ultra HDR photos (Settings > Photo > Ultra HDR, on by default where the camera offers it, Android 14+): Photo mode saves JPEGs with a gain map, so HDR screens show brighter highlights while other screens and apps show the normal photo. 12 MP, full-resolution, zoomed-in and Zoom Enhance photos keep it; HDR, Night, Portrait and RAW photos stay standard JPEGs.
+- Rich color (Settings > Photo > Rich color, off by default, Android 14+ cameras that offer Display P3): HDR, Night, Long exposure and RAW + JPEG photos are captured and saved in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB.
+
 ### Changed
 
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.

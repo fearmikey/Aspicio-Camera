@@ -24,6 +24,10 @@ data class UserPreferences(
     val videoStabilization: VideoStabilization = VideoStabilization.STANDARD,
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
     val hdrPhoto: Boolean = false,
+    /** Photo mode saves Ultra HDR JPEGs (JPEG_R: SDR JPEG + gain map) where the camera offers them (see [PhotoColor]). */
+    val ultraHdr: Boolean = true,
+    /** Camera2 photos (HDR, Night, Long exposure, RAW + JPEG) use Display P3 where the camera offers it (see [PhotoColor]). */
+    val richColor: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
     val recordAudio: Boolean = true,
     val volumeKeyAction: VolumeKeyAction = VolumeKeyAction.SHUTTER,
