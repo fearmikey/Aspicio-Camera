@@ -13,6 +13,8 @@ data class UserPreferences(
     val gridMode: GridMode = GridMode.OFF,
     val mirrorSelfies: Boolean = false,
     val timerLight: Boolean = false,
+    /** Underwater color restoration for viewfinder, photos and video (see [UnderwaterColor]); off by default. */
+    val underwater: Boolean = false,
     val timer: TimerMode = TimerMode.OFF,
     /** Auto Night by default: no flash, dark Photo scenes use the Night pipeline. */
     val lightMode: LightMode = LightMode.AUTO_NIGHT_SIGHT,
@@ -24,7 +26,19 @@ data class UserPreferences(
     val videoStabilization: VideoStabilization = VideoStabilization.STANDARD,
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
     val hdrPhoto: Boolean = false,
+    /** Photo mode saves Ultra HDR JPEGs (JPEG_R: SDR JPEG + gain map) where the camera offers them (see [PhotoColor]). */
+    val ultraHdr: Boolean = true,
+    /** Camera2 photos (HDR, Night, Long exposure, RAW + JPEG) use Display P3 where the camera offers it (see [PhotoColor]). */
+    val richColor: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
+    /** Video format for recordings (see [VideoCodec], applied per path by [VideoEncodingPolicy]). */
+    val videoCodec: VideoCodec = VideoCodec.H264,
+    /** Video mode records 10-bit HDR (HLG) where the camera supports it ([VideoEncodingPolicy.hdrFor]). */
+    val hdrVideo: Boolean = false,
+    /** Video set to 60 fps drops to 30 fps in low light (see [LowLightFps]). */
+    val optimizeFps: Boolean = false,
+    /** Narrow the microphones toward the zoomed-in subject where the recording path allows it. */
+    val audioZoom: Boolean = false,
     val recordAudio: Boolean = true,
     val volumeKeyAction: VolumeKeyAction = VolumeKeyAction.SHUTTER,
     val scanQrCodes: Boolean = true,
@@ -34,6 +48,8 @@ data class UserPreferences(
     val portraitAperture: Float = PortraitAperture.DEFAULT,
     /** Portrait mode also saves the unprocessed photo (on by default). */
     val portraitKeepOriginal: Boolean = true,
+    /** Portrait photos carry their depth map and unblurred photo as Dynamic Depth (see [DynamicDepth]); off by default. */
+    val portraitSaveDepth: Boolean = false,
     /** Slow-motion capture rate (fps); the closest rate the camera offers is used (see [SlowMotion]). */
     val slowMotionFps: Int = SlowMotion.DEFAULT_FPS,
     /** Look of saved scans (Scan mode), the last one chosen in the review. */

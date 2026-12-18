@@ -113,6 +113,17 @@ class CameraViewModel(
     private val _portraitFaces = MutableStateFlow(PortraitFaceFrame.EMPTY)
     val portraitFaces: StateFlow<PortraitFaceFrame> = _portraitFaces.asStateFlow()
 
+    private val _underwaterPreviewTint = MutableStateFlow(false)
+    /**
+     * Underwater mode is on but the camera can't apply it itself (CaptureEngine.underwaterInCamera):
+     * the viewfinder shows a tinted approximation (UnderwaterColor.previewMatrix).
+     */
+    val underwaterPreviewTint: StateFlow<Boolean> = _underwaterPreviewTint.asStateFlow()
+
+    private fun updateUnderwaterPreviewTint() {
+        _underwaterPreviewTint.value = _uiState.value.userPreferences.underwater && !captureEngine.underwaterInCamera()
+    }
+
     /** Scan mode's live document outline (separate from [uiState]: it updates many times a second). */
     private val _documentFrame = MutableStateFlow(com.fearmikey.camera.data.engine.analysis.DocumentFrame.EMPTY)
     val documentFrame: StateFlow<com.fearmikey.camera.data.engine.analysis.DocumentFrame> = _documentFrame.asStateFlow()
@@ -274,8 +285,14 @@ class CameraViewModel(
     }
 
     fun updateHdrPhoto(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrPhoto(enabled) }
+    fun updateUltraHdr(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateUltraHdr(enabled) }
+    fun updateRichColor(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRichColor(enabled) }
     fun updateZoomEnhance(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateZoomEnhance(enabled) }
     fun updateVideoFrameRate(rate: VideoFrameRate) = viewModelScope.launch { userPreferencesRepository.updateVideoFrameRate(rate) }
+    fun updateVideoCodec(codec: com.fearmikey.camera.domain.model.VideoCodec) = viewModelScope.launch { userPreferencesRepository.updateVideoCodec(codec) }
+    fun updateHdrVideo(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrVideo(enabled) }
+    fun updateOptimizeFps(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateOptimizeFps(enabled) }
+    fun updateAudioZoom(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateAudioZoom(enabled) }
     fun updateRecordAudio(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRecordAudio(enabled) }
     fun updatePortraitAperture(fNumber: Float) = viewModelScope.launch { userPreferencesRepository.updatePortraitAperture(fNumber) }
     fun updateSlowMotionFps(fps: Int) = viewModelScope.launch { userPreferencesRepository.updateSlowMotionFps(fps) }
@@ -296,6 +313,7 @@ class CameraViewModel(
 
     private fun onCameraReady() {
         val capabilities = captureEngine.getCapabilities()
+        updateUnderwaterPreviewTint()
         _uiState.update {
             val withCaps = it.copy(capabilities = capabilities, videoViaCamera2 = captureEngine.videoNeedsCamera2)
             withCaps.copy(
@@ -452,6 +470,7 @@ class CameraViewModel(
                 val prevShowLeveler = _uiState.value.userPreferences.showLeveler
                 _uiState.update { it.copy(userPreferences = prefs, preferencesLoaded = true) }
                 captureEngine.applySettings(prefs)
+                updateUnderwaterPreviewTint()
                 captureEngine.setFlashMode(prefs.effectiveFlashMode)
                 enforceModeCapabilities()
                 captureEngine.setGestureTriggerEnabled(prefs.gestureTrigger)
