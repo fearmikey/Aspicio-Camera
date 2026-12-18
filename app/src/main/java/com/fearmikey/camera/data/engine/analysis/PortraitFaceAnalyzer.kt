@@ -43,6 +43,8 @@ class PortraitFaceFrame(
     val frameHeight: Int,
     val backgroundBlur: Bitmap? = null,
     val blurVisible: Boolean = true,
+    /** When the frame [faces] were found in was handed to the analyzer (System.nanoTime; 0 = none). */
+    val facesTimeNs: Long = 0L,
 ) {
     companion object {
         val EMPTY = PortraitFaceFrame(emptyList(), null, 0, 0)
@@ -200,6 +202,7 @@ class PortraitFaceAnalyzer(
     private val lock = Any()
     private var closed = false
     private var faces: List<RectF> = emptyList()
+    private var facesTimeNs = 0L
     private var hadFaces = true // report the first (possibly empty) result
     private var blur: Bitmap? = null
     private var blurShown = false
@@ -303,7 +306,8 @@ class PortraitFaceAnalyzer(
             }
             if (wantFaces) {
                 val upright = raw.uprightCopy(MAX_SIDE, rotation + extra)
-                if (!faceWorker.submit { detectFaces(upright, extra, frame) }) upright.recycle()
+                val faceTimeNs = System.nanoTime()
+                if (!faceWorker.submit { detectFaces(upright, extra, frame, faceTimeNs) }) upright.recycle()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Frame skipped: ${e.message}")
@@ -418,7 +422,7 @@ class PortraitFaceAnalyzer(
     }
 
     /** Face thread: head boxes of [upright] (recycled here), mapped to the viewfinder's frame. */
-    private fun detectFaces(upright: Bitmap, extra: Int, frame: Geometry) {
+    private fun detectFaces(upright: Bitmap, extra: Int, frame: Geometry, timeNs: Long) {
         val found = try {
             FaceLocator.findFaces(upright)
         } finally {
@@ -438,6 +442,7 @@ class PortraitFaceAnalyzer(
             }
             hadFaces = mapped.isNotEmpty()
             faces = mapped
+            facesTimeNs = timeNs
             geometry = frame
             publishLocked()
         }
@@ -572,7 +577,7 @@ class PortraitFaceAnalyzer(
     }
 
     private fun publishLocked() {
-        onUpdate(PortraitFaceFrame(faces, geometry.transform, geometry.width, geometry.height, blur, blurShown))
+        onUpdate(PortraitFaceFrame(faces, geometry.transform, geometry.width, geometry.height, blur, blurShown, facesTimeNs))
     }
 
     private fun recordTiming(started: Long, frameTimeNs: Long, result: Bitmap) {

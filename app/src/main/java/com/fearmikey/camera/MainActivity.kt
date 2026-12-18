@@ -570,6 +570,8 @@ fun CameraScreen(
                 levelFlow = viewModel.levelState,
                 focusFlow = viewModel.focusState,
                 gestureFlow = viewModel.gestureState,
+                sensorFacesFlow = viewModel.sensorFaces,
+                faceUp = { viewModel.orientationState.value },
                 // Portrait brackets the faces itself; a second, thin box around the same face
                 // only looks like a glitch.
                 showGestureFace = uiState.currentMode != CameraMode.PORTRAIT,
@@ -650,6 +652,8 @@ fun CameraScreen(
                     if (uiState.currentMode == CameraMode.PORTRAIT) {
                         com.fearmikey.camera.ui.camera.PortraitFaceOverlay(
                             frameFlow = viewModel.portraitFaces,
+                            sensorFacesFlow = viewModel.sensorFaces,
+                            faceUp = { viewModel.orientationState.value },
                             previewView = previewView,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1174,6 +1178,10 @@ fun CameraPreview(
     levelFlow: StateFlow<com.fearmikey.camera.ui.camera.LevelState>,
     focusFlow: StateFlow<FocusState?>,
     gestureFlow: StateFlow<com.fearmikey.camera.ui.camera.GestureOverlayState>,
+    /** The camera's own face detection (the palm timer's face box follows it when available). */
+    sensorFacesFlow: StateFlow<com.fearmikey.camera.data.engine.analysis.SensorFaces>? = null,
+    /** Which way is up for people on screen (CameraViewModel.orientationState). */
+    faceUp: () -> Int = { 0 },
     /** The palm timer's outline around the face it tracks; off where a mode marks faces itself. */
     showGestureFace: Boolean = true,
     onZoomChanged: (Float) -> Unit,
@@ -1431,6 +1439,9 @@ fun CameraPreview(
                 gestureFlow = gestureFlow,
                 isFrontCamera = isFrontCamera,
                 showGestureFace = showGestureFace,
+                sensorFacesFlow = sensorFacesFlow,
+                extendedZoom = { cropState.value },
+                faceUp = faceUp,
                 modifier = Modifier.fillMaxSize()
             )
             ExtendedZoomHint(cropState, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))

@@ -4,7 +4,6 @@ import androidx.camera.view.PreviewView
 import androidx.camera.view.TransformExperimental
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,10 +46,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -68,6 +64,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame
+import com.fearmikey.camera.data.engine.analysis.SensorFaces
+import com.fearmikey.camera.domain.model.FaceBoxShape
+import com.fearmikey.camera.domain.model.FaceSourcePicker
+import com.fearmikey.camera.domain.model.TrackedBox
+import com.fearmikey.camera.domain.model.ViewfinderMapping
 import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
 import kotlinx.coroutines.delay
@@ -90,21 +91,64 @@ fun PortraitFaceOverlay(
     frameFlow: StateFlow<PortraitFaceFrame>,
     previewView: PreviewView?,
     modifier: Modifier = Modifier,
+    /** The camera's own face detection: when the camera has it, its faces (every preview frame) are drawn. */
+    sensorFacesFlow: StateFlow<SensorFaces>? = null,
+    /** Which way is up for people on screen (CameraViewModel.orientationState), for camera face boxes. */
+    faceUp: () -> Int = { 0 },
 ) {
     val frame by frameFlow.collectAsState()
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val cache = remember { TransformCache() }
+    val tracker = rememberBoxTrackerState(factory = { TrackedBox(holdNs = PORTRAIT_FACE_HOLD_NS) })
+    val picker = remember { FaceSourcePicker() }
+    // Updated only when it changes, so the camera's 30 results a second don't recompose this.
+    var sensorHasFaces by remember { mutableStateOf(false) }
 
-    val targets: List<Rect> = remember(frame, previewView, viewSize) {
-        val transform = cache.get(frame.transform, previewView, viewSize) ?: return@remember emptyList()
-        frame.faces.map { f ->
-            val pts = floatArrayOf(
-                f.left * frame.frameWidth, f.top * frame.frameHeight,
-                f.right * frame.frameWidth, f.bottom * frame.frameHeight,
+    // The camera's own faces, every preview frame, while it reports any (FaceSourcePicker).
+    LaunchedEffect(sensorFacesFlow, viewSize) {
+        if (sensorFacesFlow == null || viewSize == IntSize.Zero) return@LaunchedEffect
+        sensorFacesFlow.collect { sf ->
+            val g = sf.geometry
+            if (!sf.supported || g == null) return@collect
+            sensorHasFaces = sf.faces.isNotEmpty()
+            if (!picker.onSensor(sf.faces.isNotEmpty(), sf.timeNs)) return@collect
+            val w = viewSize.width.toFloat()
+            val h = viewSize.height.toFloat()
+            tracker.submit(
+                sf.faces.map { f ->
+                    // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
+                    val m = FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(f, g, w, h), w, h, faceUp())
+                    floatArrayOf(m.left, m.top, m.right, m.bottom)
+                },
+                sf.timeNs,
             )
-            transform.mapPoints(pts)
-            // Mirroring (front camera) can swap the corners.
-            Rect(minOf(pts[0], pts[2]), minOf(pts[1], pts[3]), maxOf(pts[0], pts[2]), maxOf(pts[1], pts[3]))
+        }
+    }
+    // The analyzer's faces (about 10 a second) otherwise. Mapped with CameraX's
+    // CoordinateTransform and handed to the tracker once per face detection (the blur overlays
+    // in between repeat the same faces).
+    LaunchedEffect(frameFlow, previewView, viewSize) {
+        var lastTime = -1L
+        frameFlow.collect { f ->
+            if (f.facesTimeNs == lastTime) return@collect
+            val transform = cache.get(f.transform, previewView, viewSize) ?: return@collect
+            lastTime = f.facesTimeNs
+            val time = if (f.facesTimeNs != 0L) f.facesTimeNs else System.nanoTime()
+            if (!picker.onAnalyzer(f.faces.isNotEmpty(), time)) return@collect
+            val w = viewSize.width.toFloat()
+            val h = viewSize.height.toFloat()
+            tracker.submit(
+                f.faces.map { r ->
+                    val pts = floatArrayOf(
+                        r.left * f.frameWidth, r.top * f.frameHeight,
+                        r.right * f.frameWidth, r.bottom * f.frameHeight,
+                    )
+                    transform.mapPoints(pts)
+                    // Mirroring (front camera) can swap the corners.
+                    floatArrayOf(minOf(pts[0], pts[2]) / w, minOf(pts[1], pts[3]) / h, maxOf(pts[0], pts[2]) / w, maxOf(pts[1], pts[3]) / h)
+                },
+                time,
+            )
         }
     }
 
@@ -134,7 +178,7 @@ fun PortraitFaceOverlay(
     )
 
     // A face is "missing" only after a short grace period, so the hint doesn't flicker.
-    val hasFaces = frame.faces.isNotEmpty()
+    val hasFaces = frame.faces.isNotEmpty() || sensorHasFaces
     var noFace by remember { mutableStateOf(false) }
     LaunchedEffect(hasFaces) {
         noFace = false
@@ -165,42 +209,42 @@ fun PortraitFaceOverlay(
                 drawIntoCanvas { it.nativeCanvas.drawBitmap(blur, blurMatrix, blurPaint) }
             }
         }
-        PortraitFaceGuide(faces = targets, hint = hint, modifier = Modifier.fillMaxSize())
+        PortraitFaceGuide(tracker = tracker, hint = hint, modifier = Modifier.fillMaxSize())
     }
 }
 
-/** Draws face brackets (gliding between ~10 Hz updates) and the hint pill. */
+/** Preview/test entry: [faces] in pixels of a [width] x [height] canvas, shown at once. */
 @Composable
 fun PortraitFaceGuide(
     faces: List<Rect>,
     hint: String?,
     modifier: Modifier = Modifier,
+    width: Float = 1080f,
+    height: Float = 1440f,
 ) {
-    var from by remember { mutableStateOf<List<Rect>>(emptyList()) }
-    var to by remember { mutableStateOf(faces) }
-    val progress = remember { Animatable(1f) }
+    val tracker = rememberBoxTrackerState(factory = { TrackedBox(fadeInNs = 0L) })
     LaunchedEffect(faces) {
-        if (faces.isEmpty()) return@LaunchedEffect // keep the last boxes while they fade out
-        from = lerpRects(from, to, progress.value)
-        to = faces
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(durationMillis = 160, easing = LinearOutSlowInEasing))
+        tracker.submit(faces.map { floatArrayOf(it.left / width, it.top / height, it.right / width, it.bottom / height) }, System.nanoTime())
     }
-    val alpha by animateFloatAsState(
-        targetValue = if (faces.isNotEmpty()) 1f else 0f,
-        animationSpec = tween(durationMillis = if (faces.isNotEmpty()) 150 else 400),
-        label = "portraitFaceAlpha"
-    )
+    PortraitFaceGuide(tracker, hint, modifier)
+}
 
-    val accent = CameraAccent
+/**
+ * Draws the face brackets (moved every display frame by [tracker]: the main subject, which is
+ * kept sharp, in the accent color, other people in a dimmer white) and the hint pill.
+ */
+@Composable
+fun PortraitFaceGuide(
+    tracker: BoxTrackerState,
+    hint: String?,
+    modifier: Modifier = Modifier,
+) {
     Box(modifier) {
-        Canvas(Modifier.fillMaxSize()) {
-            if (alpha <= 0f) return@Canvas
-            lerpRects(from, to, progress.value).forEachIndexed { i, rect ->
-                // The main subject in the accent color, other people in white.
-                drawBrackets(rect, (if (i == 0) accent else Color.White).copy(alpha = alpha * if (i == 0) 1f else 0.8f))
-            }
-        }
+        TrackedBoxesCanvas(
+            tracker,
+            roleOf = { if (it.rank == 0) BracketRole.SUBJECT else BracketRole.FACE_SECONDARY },
+            modifier = Modifier.fillMaxSize(),
+        )
         AnimatedVisibility(
             visible = hint != null,
             enter = fadeIn(),
@@ -222,36 +266,8 @@ fun PortraitFaceGuide(
     }
 }
 
-private fun DrawScope.drawBrackets(rect: Rect, color: Color) {
-    val len = minOf(rect.width, rect.height) * 0.24f
-    val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-    val path = Path().apply {
-        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-            moveTo(x, y + dy * len)
-            lineTo(x, y)
-            lineTo(x + dx * len, y)
-        }
-        corner(rect.left, rect.top, 1f, 1f)
-        corner(rect.right, rect.top, -1f, 1f)
-        corner(rect.left, rect.bottom, 1f, -1f)
-        corner(rect.right, rect.bottom, -1f, -1f)
-    }
-    drawPath(path, color, style = stroke)
-}
-
-/** Index-wise lerp (faces arrive largest first); new faces appear in place. */
-private fun lerpRects(from: List<Rect>, to: List<Rect>, t: Float): List<Rect> {
-    if (t >= 1f) return to
-    return to.mapIndexed { i, target ->
-        val start = from.getOrNull(i) ?: return@mapIndexed target
-        Rect(
-            start.left + (target.left - start.left) * t,
-            start.top + (target.top - start.top) * t,
-            start.right + (target.right - start.right) * t,
-            start.bottom + (target.bottom - start.bottom) * t,
-        )
-    }
-}
+/** A face missed for a moment (turned aside, a detection skipped) keeps its brackets this long. */
+private const val PORTRAIT_FACE_HOLD_NS = 350_000_000L
 
 /** Faces narrower than this (fraction of the frame) get too little separation. */
 private const val MIN_FACE_WIDTH = 0.1f

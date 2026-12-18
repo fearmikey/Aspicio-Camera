@@ -160,6 +160,14 @@ interface CaptureEngine {
     fun setOnPortraitFacesListener(listener: (PortraitFaceFrame) -> Unit)
 
     /**
+     * Faces from the camera's own face detection (main thread), with every preview capture
+     * result that has faces (and the first without), plus one update per bind carrying the
+     * session geometry ([com.fearmikey.camera.data.engine.analysis.SensorFaces.supported] false
+     * when the camera has no face detection). Camera2-only pipelines send nothing.
+     */
+    fun setOnSensorFacesListener(listener: (com.fearmikey.camera.data.engine.analysis.SensorFaces) -> Unit)
+
+    /**
      * Live document outline (main thread) while in SCAN mode, for the viewfinder overlay;
      * [DocumentFrame.EMPTY] whenever the camera rebinds.
      */
