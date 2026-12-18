@@ -1,6 +1,6 @@
 Models used by Portrait mode, Zoom Enhance and the palm timer, run on the device: Portrait's
 person segmentation with OpenCV's DNN module, its depth estimation, Zoom Enhance's upscaler and
-the palm timer's palm detector with ONNX Runtime (license below).
+the palm timer's palm detector and hand landmark model with ONNX Runtime (license below).
 
 human_segmentation_pphumanseg_2023mar.onnx
   PP-HumanSeg person segmentation, from the OpenCV Zoo
@@ -69,6 +69,16 @@ palm_detection_full.onnx (the palm timer; run with ONNX Runtime)
   tools/palm-detector/convert_palm.py (same graph and weights; its float16 weights stored as
   float32).
   SHA-256: a88a05b5d2dcfab787baeb760fd6334f1e17b72ab533e87a91552165f292f634
+  License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+hand_landmark_full.onnx (the palm timer; run with ONNX Runtime)
+  MediaPipe Hands hand landmark model, "full" variant, by Google
+  (https://github.com/google-ai-edge/mediapipe; same model card as the palm detector).
+  Converted from https://storage.googleapis.com/mediapipe-assets/hand_landmark_full.tflite
+  (SHA-256 11c272b891e1a99ab034208e23937a8008388cf11ed2a9d776ed3d01d0ba00e3) to ONNX by
+  tools/hand-landmark/convert_hand_landmark.py (same graph and weights; its float16 weights
+  stored as float32).
+  SHA-256: f1be11a514ed164f3161bde3472a1db2b7f578b40e2c8bbcab3b682da32ccc87
   License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
 
 ONNX Runtime 1.32.0 (com.microsoft.onnxruntime:onnxruntime-android, Maven Central;

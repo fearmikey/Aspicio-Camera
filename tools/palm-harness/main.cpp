@@ -5,11 +5,17 @@
 //     face is ~110 px wide (at most 640 px);
 //   * "new": the palm detection network (PalmDetector.cpp) on the regions GestureAnalyzer now
 //     passes (PalmRegions.kt: the whole frame, plus a square around a small face), with the
-//     open-hand check.
+//     open-hand check;
+//   * with a hand landmark model (HAND_MODEL): MediaPipe's hand landmark network
+//     (HandLandmarks.cpp) on every palm (in pixels: 21 landmarks x, y, z, presence, handedness and
+//     the time per hand), which palm.py judges with its mirror of HandPose.kt.
 // and prints one JSON line with both results, every palm's measurements and the timings.
 //
 //   palm_bench <model.onnx> <frame.ppm> [face l,t,r,b (normalized) ...]
-// Environment: PALM_REPS (timing repetitions, default 5), PALM_MIN_SCORE (default 0.5).
+// Environment: PALM_REPS (timing repetitions, default 5), PALM_MIN_SCORE (default 0.5),
+// HAND_MODEL (hand landmark ONNX file; no landmarks without it), HAND_MAX (palms per frame given
+// landmarks, best first, default 4; the app checks at most 2, palm.py picks them).
+#include "HandLandmarks.hpp"
 #include "PalmDetector.hpp"
 #include "PalmHeuristic.hpp"
 
@@ -120,6 +126,16 @@ int main(int argc, char** argv) {
         std::cerr << "cannot load " << argv[1] << "\n";
         return 1;
     }
+    const char* handModelPath = std::getenv("HAND_MODEL");
+    if (handModelPath && *handModelPath) {
+        std::ifstream hf(handModelPath, std::ios::binary);
+        const std::string handModel((std::istreambuf_iterator<char>(hf)), std::istreambuf_iterator<char>());
+        if (!hand::loadModel(handModel.data(), handModel.size())) {
+            std::cerr << "cannot load " << handModelPath << "\n";
+            return 1;
+        }
+    }
+    const int handMax = std::getenv("HAND_MAX") ? std::atoi(std::getenv("HAND_MAX")) : 4;
     const cv::Mat frame = readPpm(argv[2]);
     if (frame.empty()) {
         std::cerr << "cannot read " << argv[2] << "\n";
@@ -175,7 +191,33 @@ int main(int argc, char** argv) {
         for (int k = 0; k < palm::kKeypoints; ++k) o << (k ? "," : "") << p.keypoints[k].x << ',' << p.keypoints[k].y;
         o << "],\"palm_px\":" << p.palmPx << ",\"fingers\":" << p.fingers << ",\"palm_skin\":" << p.palmSkin
           << ",\"edges\":" << p.edges << ",\"runs\":" << p.fingerRuns << ",\"width\":" << p.width
-          << ",\"upright\":" << p.upright << ",\"open\":" << (p.open ? "true" : "false") << '}';
+          << ",\"upright\":" << p.upright << ",\"open\":" << (p.open ? "true" : "false");
+        if (hand::modelLoaded() && static_cast<int>(i) < handMax) {
+            const float W = static_cast<float>(frame.cols), H = static_cast<float>(frame.rows);
+            const cv::Rect2f boxPx(p.box.x * W, p.box.y * H, p.box.width * W, p.box.height * H);
+            const cv::Point2f wrist(p.keypoints[palm::kWrist].x * W, p.keypoints[palm::kWrist].y * H);
+            const cv::Point2f middle(p.keypoints[palm::kMiddleBase].x * W, p.keypoints[palm::kMiddleBase].y * H);
+            const hand::Roi roi = hand::roiFromPalm(boxPx, wrist, middle);
+            hand::Hand h;
+            bool ok = false;
+            double handMs = 1e9;
+            for (int r = 0; r < reps + 1; ++r) {
+                hand::takeNetworkMs();
+                const auto t0 = std::chrono::steady_clock::now();
+                ok = hand::run(frame, roi, h);
+                if (r > 0) handMs = std::min(handMs, msSince(t0));
+            }
+            if (ok) {
+                o << ",\"lm\":{\"presence\":" << h.presence << ",\"handedness\":" << h.handedness << ",\"ms\":" << handMs
+                  << ",\"roi\":[" << roi.center.x << ',' << roi.center.y << ',' << roi.size << ',' << roi.rotation
+                  << "],\"pts\":[";
+                for (int k = 0; k < hand::kLandmarks; ++k) {
+                    o << (k ? "," : "") << h.landmarks[k].x << ',' << h.landmarks[k].y << ',' << h.landmarks[k].z;
+                }
+                o << "]}";
+            }
+        }
+        o << '}';
     }
     o << "]}";
     std::cout << o.str() << std::endl;

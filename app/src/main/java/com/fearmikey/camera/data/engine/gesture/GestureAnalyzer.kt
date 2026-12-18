@@ -11,6 +11,8 @@ import com.fearmikey.camera.data.engine.analysis.normalizeDegrees
 import com.fearmikey.camera.data.engine.analysis.rotateNormalized
 import com.fearmikey.camera.data.engine.processing.FaceLocator
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
+import com.fearmikey.camera.domain.model.HandLandmarks
+import com.fearmikey.camera.domain.model.HandPose
 import com.fearmikey.camera.domain.model.NormRect
 import com.fearmikey.camera.domain.model.PalmCandidate
 import com.fearmikey.camera.domain.model.PalmCandidates
@@ -23,11 +25,16 @@ import kotlin.math.roundToInt
  * Palm-timer analyzer:
  *  1. MediaPipe's palm detection network (palm_detection_full.onnx, Apache-2.0, run with ONNX
  *     Runtime in PalmDetector.cpp) finds palms in the whole upright frame, plus a square around
- *     a far face ([PalmRegions]), and checks each for an open hand (fingers out, seen from the
- *     front). No face is needed: a clear, large open hand counts on its own.
- *  2. Android's framework face detector still runs: a visible face ties the hand to a person
+ *     a far face ([PalmRegions]). No face is needed: a clear, large open hand counts on its own.
+ *  2. MediaPipe's hand landmark network (hand_landmark_full.onnx, Apache-2.0, HandLandmarks.cpp)
+ *     finds the 21 finger joints of the best palms that could trigger (at most two a frame,
+ *     [PalmTriggerPolicy.toVerify]), and [HandPose] decides from them whether the hand is open
+ *     with the palm toward the camera: all four fingers straight, the thumb out. Peace signs,
+ *     pointing fingers, crossed fingers and thumbs-up don't pass. Without that model the palm
+ *     detector's own color/edge check (fingers out, seen from the front) decides instead.
+ *  3. Android's framework face detector still runs: a visible face ties the hand to a person
  *     (within reach, a plausible size) and points the network at people a few meters away.
- *  3. [PalmTriggerPolicy] fires once an open hand has been held up for about half a second over
+ *  4. [PalmTriggerPolicy] fires once an open hand has been held up for about half a second over
  *     several analyzed frames, a missed frame or two allowed; then an 8 s cooldown.
  * Without the model (it failed to load) it falls back to the older detector: an OpenCV skin
  * model calibrated from the face, which needs a face and a posed hand (PalmHeuristic.cpp).
@@ -48,6 +55,8 @@ class GestureAnalyzer(
     private val deviceRotation: () -> Int = { 0 },
     /** The palm detection model's bytes (a direct buffer), read once per process; null = none. */
     private val loadPalmModel: (() -> ByteBuffer?)? = null,
+    /** The hand landmark model's bytes (a direct buffer), read once per process; null = none. */
+    private val loadHandModel: (() -> ByteBuffer?)? = null,
     private val onGestureTriggered: (GestureResult) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
@@ -55,11 +64,17 @@ class GestureAnalyzer(
     private var frameCounter = 0
 
     init {
-        Log.i(TAG, "Palm timer: analyzer bound (network model ${if (modelTried) (if (modelLoaded) "loaded" else "unavailable") else "loads with the first frame"})")
+        Log.i(
+            TAG,
+            "Palm timer: analyzer bound (network model ${if (modelTried) (if (modelLoaded) "loaded" else "unavailable") else "loads with the first frame"}, " +
+                "hand landmark model ${if (handModelTried) (if (handModelLoaded) "loaded" else "unavailable") else "loads with the first frame"})",
+        )
     }
     private var analyzedFrames = 0
     private var timingSum = 0.0
     private var networkSum = 0.0
+    private var landmarkSum = 0.0
+    private var handsChecked = 0
 
     /** Last face, normalized in the upright (world) frame. */
     private var trackedFace: RectF? = null
@@ -176,9 +191,10 @@ class GestureAnalyzer(
                 regions.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray(),
                 MIN_NETWORK_SCORE,
             )
-            val candidates = PalmCandidates.parse(packed)
+            val verified = verifyWithLandmarks(frame, PalmCandidates.parse(packed), faces)
+            val candidates = verified.candidates
             val decision = policy.update(now, candidates, faces, frame.width, frame.height)
-            logTiming(started, packed, candidates, regions.size, faceBox != null, decision.triggered)
+            logTiming(started, packed, verified, regions.size, faceBox != null, decision.triggered)
             val hand = decision.hand?.hand?.let { RectF(it.left, it.top, it.right, it.bottom) }
             onGestureTriggered(
                 GestureResult(
@@ -192,30 +208,74 @@ class GestureAnalyzer(
         }
     }
 
-    /** Every [LOG_EVERY] analyzed frames: average frame and network time (tag GestureAnalyzer). */
+    /** Palms after the hand landmark check, with what it cost. */
+    private class Verified(val candidates: List<PalmCandidate>, val landmarkMs: Double, val checked: Int, val byLandmarks: Boolean)
+
+    /**
+     * Replaces each palm's open verdict with the hand landmarks' ([HandPose]) for the palms that
+     * could trigger ([PalmTriggerPolicy.toVerify], at most two); every other palm counts as not
+     * open. Without the hand landmark model the palm detector's own verdict stays.
+     */
+    private fun verifyWithLandmarks(frame: Bitmap, palms: List<PalmCandidate>, faces: List<NormRect>): Verified {
+        // Loaded with the first frame (not the first palm), so a failure shows up in the log at once.
+        val landmarks = handModelReady(loadHandModel)
+        if (palms.isEmpty() || !landmarks) return Verified(palms, 0.0, 0, landmarks)
+        val picked = policy.toVerify(palms, faces, frame.width, frame.height)
+        if (picked.isEmpty()) return Verified(palms.map { it.copy(open = false) }, 0.0, 0, true)
+        val request = FloatArray(picked.size * 8)
+        picked.forEachIndexed { k, i ->
+            val c = palms[i]
+            floatArrayOf(c.palm.left, c.palm.top, c.palm.right, c.palm.bottom, c.wristX, c.wristY, c.middleBaseX, c.middleBaseY)
+                .copyInto(request, k * 8)
+        }
+        val packed = NativeVisionBridge.nativeHandLandmarks(frame, request)
+        val hands = HandLandmarks.parse(packed)
+        val open = BooleanArray(palms.size)
+        picked.forEachIndexed { k, i ->
+            open[i] = hands.getOrNull(k)?.let { HandPose.judge(it).open } ?: false
+        }
+        return Verified(
+            palms.mapIndexed { i, c -> c.copy(open = open[i]) },
+            packed?.firstOrNull()?.toDouble() ?: 0.0,
+            picked.size,
+            true,
+        )
+    }
+
+    /** Every [LOG_EVERY] analyzed frames: average frame and network times (tag GestureAnalyzer). */
     private fun logTiming(
         started: Long,
         packed: FloatArray?,
-        candidates: List<PalmCandidate>,
+        verified: Verified,
         regions: Int,
         face: Boolean,
         triggered: Boolean,
     ) {
+        val candidates = verified.candidates
         val frameMs = (android.os.SystemClock.elapsedRealtimeNanos() - started) / 1e6
         analyzedFrames++
         timingSum += frameMs
         networkSum += packed?.firstOrNull()?.toDouble() ?: 0.0
+        landmarkSum += verified.landmarkMs
+        handsChecked += verified.checked
         if (triggered) {
             Log.i(TAG, "Palm timer: open hand held, firing (score ${"%.2f".format(candidates.maxOfOrNull { it.score } ?: 0f)})")
         }
         if (analyzedFrames % LOG_EVERY == 0) {
             Log.i(
                 TAG,
-                "Palm timer: %.1f ms per analyzed frame (network %.1f ms), last: %d region(s), %d palm(s), %d open, face=%b"
-                    .format(timingSum / LOG_EVERY, networkSum / LOG_EVERY, regions, candidates.size, candidates.count { it.open }, face),
+                ("Palm timer: %.1f ms per analyzed frame (palm network %.1f ms, hand landmarks %.1f ms for %d hand(s) in %d frames), " +
+                    "last: %d region(s), %d palm(s), %d open (%s), face=%b")
+                    .format(
+                        timingSum / LOG_EVERY, networkSum / LOG_EVERY, landmarkSum / LOG_EVERY, handsChecked, LOG_EVERY,
+                        regions, candidates.size, candidates.count { it.open },
+                        if (verified.byLandmarks) "landmarks" else "palm check", face,
+                    ),
             )
             timingSum = 0.0
             networkSum = 0.0
+            landmarkSum = 0.0
+            handsChecked = 0
         }
     }
 
@@ -320,16 +380,17 @@ class GestureAnalyzer(
     }
 
     fun close() {
-        // The network's session stays loaded for the next analyzer (it is small: ~5 MB).
+        // The networks' sessions stay loaded for the next analyzer (palm ~5 MB, hand landmarks ~11 MB).
         Log.i(TAG, "Palm timer: analyzer closed ($analyzedFrames frames analyzed)")
     }
 
     companion object {
         private const val TAG = "GestureAnalyzer"
         /**
-         * Every 2nd frame (about 15 a second at most): the network takes ~12 ms on a desktop core
-         * pair and ~15 ms estimated on a Pixel (tools/palm-harness), and the hold needs several
-         * analyzed frames within its half second.
+         * Every 2nd frame (about 15 a second at most): the palm network takes ~12 ms on a desktop
+         * core pair and ~15 ms estimated on a Pixel, plus ~5 ms (~6 ms on a Pixel) per palm the
+         * hand landmark network checks, at most two (tools/palm-harness), and the hold needs
+         * several analyzed frames within its half second.
          */
         private const val FRAME_SKIP = 2
         private const val FACE_TIMEOUT_MS = 2000L
@@ -341,6 +402,8 @@ class GestureAnalyzer(
 
         /** palm_detection_full.onnx under app/src/main/assets (see NOTICE.txt there). */
         const val PALM_MODEL_ASSET = "models/palm_detection_full.onnx"
+        /** hand_landmark_full.onnx under app/src/main/assets (see NOTICE.txt there). */
+        const val HAND_MODEL_ASSET = "models/hand_landmark_full.onnx"
 
         private val modelLock = Any()
         @Volatile private var modelTried = false
@@ -362,6 +425,27 @@ class GestureAnalyzer(
                 }
             }
             return modelLoaded
+        }
+
+        @Volatile private var handModelTried = false
+        @Volatile private var handModelLoaded = false
+
+        /** Loads the hand landmark network once per process (on the analysis thread); false if it can't be. */
+        private fun handModelReady(load: (() -> ByteBuffer?)?): Boolean {
+            if (handModelTried) return handModelLoaded
+            synchronized(modelLock) {
+                if (!handModelTried) {
+                    handModelLoaded = try {
+                        load?.invoke()?.let { NativeVisionBridge.nativeLoadHandLandmarkModel(it) } ?: false
+                    } catch (e: Throwable) { // also OutOfMemoryError / UnsatisfiedLinkError
+                        Log.w(TAG, "Cannot read the hand landmark model: ${e.message}")
+                        false
+                    }
+                    if (!handModelLoaded) Log.w(TAG, "Palm timer: no hand landmark model; the palm detector's own open-hand check decides")
+                    handModelTried = true
+                }
+            }
+            return handModelLoaded
         }
 
         private fun RectF.toNorm() = NormRect(left, top, right, bottom)

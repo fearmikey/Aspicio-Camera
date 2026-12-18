@@ -77,6 +77,16 @@ object NativeVisionBridge {
     // PalmCandidates.parse), or null without the model.
     external fun nativeDetectPalms(bitmap: Bitmap, regions: FloatArray, minScore: Float): FloatArray?
 
+    // The palm timer's hand landmark network (HandLandmarks.cpp, ONNX Runtime): [model] is
+    // hand_landmark_full.onnx's content in a direct buffer. Loaded once per process.
+    external fun nativeLoadHandLandmarkModel(model: ByteBuffer): Boolean
+
+    // Hand landmarks for palms nativeDetectPalms found in the same [bitmap]: [palms] holds per
+    // palm the palm box l t r b, wrist x y and middle finger base x y (normalized). {networkMs,
+    // count, HandLandmarks.FIELDS values per palm} (read with HandLandmarks.parse), or null
+    // without the model.
+    external fun nativeHandLandmarks(bitmap: Bitmap, palms: FloatArray): FloatArray?
+
     // Zoom Enhance's upscaler (ZoomEnhanceNet.cpp, ONNX Runtime): [model] is the ONNX file's
     // content in a direct buffer. Loaded once, by the first enhanced photo.
     external fun nativeLoadZoomEnhanceModel(model: ByteBuffer): Boolean
