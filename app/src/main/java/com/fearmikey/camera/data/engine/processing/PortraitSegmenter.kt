@@ -49,6 +49,18 @@ class PortraitSegmenter(
      */
     class Result(val bitmap: Bitmap, val segmentation: Segmentation, val graded: Boolean)
 
+    /**
+     * Receives the depth the shot was blurred with ("Save depth for other apps"): the depth
+     * network's relative disparity of the unblurred photo (larger = nearer), stretched to
+     * [width] x [height] (the photo's shape, DynamicDepth.depthSize), row-major. [filled] tells
+     * whether it was written (not without a depth model).
+     */
+    class DepthBuffer(val width: Int, val height: Int) {
+        val values = FloatArray(width * height)
+        var filled = false
+            internal set
+    }
+
     private var modelTried = false
     private var depthModelTried = false
 
@@ -62,9 +74,16 @@ class PortraitSegmenter(
      * centered one is assumed if that is not possible either). [strength] is 1.0 at
      * f/2.8 (see PortraitAperture.blurStrength). [focus] (normalized in [source]) is a held
      * tap: without a face the subject is what is at that spot's distance instead of the
-     * middle of the frame's. The image is left unmodified if processing fails.
+     * middle of the frame's. The image is left unmodified if processing fails. [depthOut], when
+     * given, receives the depth (see [DepthBuffer]).
      */
-    fun applyBokeh(source: Bitmap, faces: List<RectF>, strength: Float = 1f, focus: PointF? = null): Result {
+    fun applyBokeh(
+        source: Bitmap,
+        faces: List<RectF>,
+        strength: Float = 1f,
+        focus: PointF? = null,
+        depthOut: DepthBuffer? = null,
+    ): Result {
         prepare()
         prepareDepth()
         val working = if (source.config == Bitmap.Config.ARGB_8888 && source.isMutable) {
@@ -80,8 +99,10 @@ class PortraitSegmenter(
             boxes[i * 4 + 3] = f.bottom
         }
         val flags = NativeVisionBridge.nativePortraitBokeh(
-            working, boxes, strength, focus?.x ?: Float.NaN, focus?.y ?: Float.NaN
+            working, boxes, strength, focus?.x ?: Float.NaN, focus?.y ?: Float.NaN,
+            depthOut?.values, depthOut?.width ?: 0, depthOut?.height ?: 0,
         )
+        depthOut?.filled = flags and FLAG_DEPTH_OUT != 0
         val segmentation = when {
             flags == 0 -> Segmentation.FAILED
             flags and FLAG_DEPTH != 0 ->
@@ -137,6 +158,7 @@ class PortraitSegmenter(
         private const val FLAG_NETWORK = 2
         private const val FLAG_GRADED = 4
         private const val FLAG_DEPTH = 8
+        private const val FLAG_DEPTH_OUT = 16
 
         /** PP-HumanSeg from the OpenCV Zoo (Apache-2.0), under app/src/main/assets. */
         const val MODEL_ASSET = "models/human_segmentation_pphumanseg_2023mar.onnx"
