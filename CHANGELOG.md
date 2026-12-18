@@ -21,6 +21,8 @@ All notable changes to this project will be documented in this file.
 
 - Face, hand and QR code boxes on the viewfinder now follow what they track almost at once instead of trailing behind it, and have a new look: thin rounded corner brackets with a soft shadow that fade in and out instead of popping. Where the phone's camera detects faces itself, face boxes in Portrait and for the palm timer move with every frame of the viewfinder and frame the whole face. The palm timer's boxes also line up with the picture in the 16:9 and full-screen formats.
 
+- The palm timer follows a raised hand much faster: once it has found a hand it tracks it frame by frame with the finger-joint network instead of searching the whole picture again, and on phones whose camera detects faces it uses those faces instead of its own slower face search. The hand box now hugs the hand.
+
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.
 
 ## [1.3.0] - 2026-12-15

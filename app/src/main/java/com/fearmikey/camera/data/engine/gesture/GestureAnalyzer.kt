@@ -11,8 +11,11 @@ import com.fearmikey.camera.data.engine.analysis.normalizeDegrees
 import com.fearmikey.camera.data.engine.analysis.rotateNormalized
 import com.fearmikey.camera.data.engine.processing.FaceLocator
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
+import com.fearmikey.camera.domain.model.CameraFaceBoxes
+import com.fearmikey.camera.domain.model.CameraFaceHistory
 import com.fearmikey.camera.domain.model.HandLandmarks
 import com.fearmikey.camera.domain.model.HandPose
+import com.fearmikey.camera.domain.model.HandTracker
 import com.fearmikey.camera.domain.model.NormRect
 import com.fearmikey.camera.domain.model.PalmCandidate
 import com.fearmikey.camera.domain.model.PalmCandidates
@@ -57,11 +60,20 @@ class GestureAnalyzer(
     private val loadPalmModel: (() -> ByteBuffer?)? = null,
     /** The hand landmark model's bytes (a direct buffer), read once per process; null = none. */
     private val loadHandModel: (() -> ByteBuffer?)? = null,
+    /**
+     * The camera's own faces for a frame's sensor timestamp (SensorFaceDetection.facesFor), or
+     * null to search them with FaceLocator; null = always FaceLocator.
+     */
+    private val cameraFaces: ((Long) -> CameraFaceHistory.Sample?)? = null,
+    /** MediaPipe-style hand tracking between palm detector runs ([HandTracker]); off = detect every frame. */
+    private val trackHands: Boolean = true,
     private val onGestureTriggered: (GestureResult) -> Unit,
 ) : ImageAnalysis.Analyzer {
 
     private val policy = PalmTriggerPolicy()
+    private val tracker = HandTracker()
     private var frameCounter = 0
+    private val stats = FrameStats()
 
     init {
         Log.i(
@@ -71,9 +83,6 @@ class GestureAnalyzer(
         )
     }
     private var analyzedFrames = 0
-    private var timingSum = 0.0
-    private var networkSum = 0.0
-    private var landmarkSum = 0.0
     private var handsChecked = 0
 
     /** Last face, normalized in the upright (world) frame. */
@@ -87,6 +96,11 @@ class GestureAnalyzer(
     private var frameW = 0
     private var frameH = 0
     private var frameNs = 0L
+    /** The analyzed frame's sensor timestamp, matched against the camera's face results. */
+    private var frameSensorNs = 0L
+    /** Analyzed frames whose faces came from the camera since the last timing log. */
+    private var cameraFaceFrames = 0
+    private var usingCameraFaces: Boolean? = null
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -100,8 +114,13 @@ class GestureAnalyzer(
     fun processFrame(image: ImageProxy) {
         try {
             frameCounter++
-            if (frameCounter % FRAME_SKIP != 0) return
+            // Every frame while a hand is tracked (only the landmark network runs) or while the
+            // camera supplies the faces; every SEARCH_SKIP-th while the palm detector and
+            // FaceLocator search (see the companion).
+            val everyFrame = tracker.tracks.isNotEmpty() || usingCameraFaces == true
+            if (!everyFrame && frameCounter % SEARCH_SKIP != 0) return
             frameNs = System.nanoTime()
+            frameSensorNs = image.imageInfo.timestamp
             val portraitTurn = image.imageInfo.rotationDegrees % 180 != 0
             frameW = if (portraitTurn) image.height else image.width
             frameH = if (portraitTurn) image.width else image.height
@@ -134,11 +153,21 @@ class GestureAnalyzer(
             trackedFace = null
             otherFaces = emptyList()
             policy.resetHold()
+            tracker.reset()
         }
 
         val now = System.currentTimeMillis()
         val started = android.os.SystemClock.elapsedRealtimeNanos()
-        val faces = findFaces(raw, rotation)
+        // While a hand is tracked FaceLocator only runs on palm detector frames (the last faces
+        // stay valid for FACE_TIMEOUT_MS); the camera's faces are free and taken every frame.
+        val trackingFrame = trackHands && !tracker.needsDetection()
+        val faceStart = System.nanoTime()
+        val faces = if (trackingFrame && cameraFaces?.invoke(frameSensorNs) == null) {
+            listOfNotNull(trackedFace) + otherFaces
+        } else {
+            findFaces(raw, rotation)
+        }
+        stats.faceMs += (System.nanoTime() - faceStart) / 1e6
         val face = faces.firstOrNull()
         if (face != null) {
             trackedFace = face
@@ -193,17 +222,70 @@ class GestureAnalyzer(
         try {
             // Faces in the frame's own coordinates (it covers the whole upright frame: area = 0..1).
             val faces = knownFaces.map { it.toNorm() }
-            val regions = PalmRegions.regions(faceBox?.toNorm(), frame.width, frame.height)
-            val packed = NativeVisionBridge.nativeDetectPalms(
-                frame,
-                regions.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray(),
-                MIN_NETWORK_SCORE,
-            )
-            val verified = verifyWithLandmarks(frame, PalmCandidates.parse(packed), faces)
-            val candidates = verified.candidates
+            val landmarksReady = handModelReady(loadHandModel)
+            var candidates: List<PalmCandidate>? = null
+            var landmarksOf: Map<PalmCandidate, HandLandmarks> = emptyMap()
+            var regions = 0
+            var verified: Verified? = null
+            if (trackHands && landmarksReady && !tracker.needsDetection()) {
+                // Tracking frame: only the landmark network, on crops predicted from the last frame.
+                val packed = NativeVisionBridge.nativeHandLandmarks(frame, tracker.requests(frame.width, frame.height))
+                stats.landmarkMs += packed?.firstOrNull()?.toDouble() ?: 0.0
+                tracker.onTracked(HandLandmarks.parse(packed))
+                if (tracker.tracks.isNotEmpty()) {
+                    stats.trackedFrames++
+                    val pairs = tracker.tracks.map { t ->
+                        HandTracker.candidateFrom(t.landmarks, t.score, HandPose.judge(t.landmarks).open, frame.width, frame.height) to t.landmarks
+                    }
+                    candidates = pairs.map { it.first }
+                    landmarksOf = pairs.toMap()
+                }
+                // Every hand lost: look for hands in this same frame.
+            }
+            if (candidates == null) {
+                val palmRegions = PalmRegions.regions(faceBox?.toNorm(), frame.width, frame.height)
+                regions = palmRegions.size
+                val packed = NativeVisionBridge.nativeDetectPalms(
+                    frame,
+                    palmRegions.flatMap { listOf(it.left, it.top, it.right, it.bottom) }.toFloatArray(),
+                    MIN_NETWORK_SCORE,
+                )
+                stats.detectorMs += packed?.firstOrNull()?.toDouble() ?: 0.0
+                stats.detectorFrames++
+                val v = verifyWithLandmarks(frame, PalmCandidates.parse(packed), faces)
+                verified = v
+                stats.landmarkMs += v.landmarkMs
+                var all = v.candidates
+                val lm = HashMap(v.landmarks)
+                if (trackHands && landmarksReady) {
+                    tracker.onDetection(v.landmarks.map { (c, l) -> c to l })
+                    // A tracked hand the detector missed this frame: follow it with the landmarks.
+                    val orphans = tracker.orphans()
+                    if (orphans.isNotEmpty()) {
+                        val req = FloatArray(orphans.size * 8)
+                        orphans.forEachIndexed { i, t -> HandTracker.requestFor(t.landmarks, t.vx, t.vy, frame.width, frame.height).copyInto(req, i * 8) }
+                        val packedLm = NativeVisionBridge.nativeHandLandmarks(frame, req)
+                        stats.landmarkMs += packedLm?.firstOrNull()?.toDouble() ?: 0.0
+                        val before = tracker.tracks.size
+                        tracker.onOrphansTracked(HandLandmarks.parse(packedLm))
+                        val extraTracks = tracker.tracks.drop(before)
+                        all = all + extraTracks.map { t ->
+                            HandTracker.candidateFrom(t.landmarks, t.score, HandPose.judge(t.landmarks).open, frame.width, frame.height)
+                                .also { c -> lm[c] = t.landmarks }
+                        }
+                    }
+                }
+                candidates = all
+                landmarksOf = lm
+            }
             val decision = policy.update(now, candidates, faces, frame.width, frame.height)
-            logTiming(started, packed, verified, regions.size, faceBox != null, decision.triggered)
-            val hand = decision.hand?.hand?.let { RectF(it.left, it.top, it.right, it.bottom) }
+            logTiming(started, verified, candidates, regions, faceBox != null, decision.triggered)
+            // The hand box comes from the landmarks where there are any (tighter and steadier than
+            // the palm detector's), else from the palm detector.
+            val box = decision.hand?.let { c ->
+                landmarksOf[c]?.let { HandTracker.handBox(it, frame.width, frame.height) } ?: c.hand
+            }
+            val hand = box?.let { RectF(it.left, it.top, it.right, it.bottom) }
             onGestureTriggered(
                 result(
                     hand?.let { toDisplay(area.subRect(it), extra) },
@@ -217,7 +299,14 @@ class GestureAnalyzer(
     }
 
     /** Palms after the hand landmark check, with what it cost. */
-    private class Verified(val candidates: List<PalmCandidate>, val landmarkMs: Double, val checked: Int, val byLandmarks: Boolean)
+    private class Verified(
+        val candidates: List<PalmCandidate>,
+        val landmarkMs: Double,
+        val checked: Int,
+        val byLandmarks: Boolean,
+        /** The checked palms (as in [candidates]) with their landmarks. */
+        val landmarks: Map<PalmCandidate, HandLandmarks> = emptyMap(),
+    )
 
     /**
      * Replaces each palm's open verdict with the hand landmarks' ([HandPose]) for the palms that
@@ -242,53 +331,91 @@ class GestureAnalyzer(
         picked.forEachIndexed { k, i ->
             open[i] = hands.getOrNull(k)?.let { HandPose.judge(it).open } ?: false
         }
+        val judged = palms.mapIndexed { i, c -> c.copy(open = open[i]) }
+        val withLandmarks = HashMap<PalmCandidate, HandLandmarks>()
+        picked.forEachIndexed { k, i -> hands.getOrNull(k)?.let { withLandmarks[judged[i]] = it } }
         return Verified(
-            palms.mapIndexed { i, c -> c.copy(open = open[i]) },
+            judged,
             packed?.firstOrNull()?.toDouble() ?: 0.0,
             picked.size,
             true,
+            withLandmarks,
         )
     }
 
-    /** Every [LOG_EVERY] analyzed frames: average frame and network times (tag GestureAnalyzer). */
+    /**
+     * Once a second (tag GestureAnalyzer): analyzed frames per second and the average time per
+     * analyzed frame, split into the palm detector, the hand landmarks and the face search, how
+     * many frames only tracked hands, and where the faces came from. Plus each firing.
+     */
     private fun logTiming(
         started: Long,
-        packed: FloatArray?,
-        verified: Verified,
+        verified: Verified?,
+        candidates: List<PalmCandidate>,
         regions: Int,
         face: Boolean,
         triggered: Boolean,
     ) {
-        val candidates = verified.candidates
         val frameMs = (android.os.SystemClock.elapsedRealtimeNanos() - started) / 1e6
         analyzedFrames++
-        timingSum += frameMs
-        networkSum += packed?.firstOrNull()?.toDouble() ?: 0.0
-        landmarkSum += verified.landmarkMs
-        handsChecked += verified.checked
+        stats.frames++
+        stats.frameMs += frameMs
+        if (verified != null) handsChecked += verified.checked
         if (triggered) {
             Log.i(TAG, "Palm timer: open hand held, firing (score ${"%.2f".format(candidates.maxOfOrNull { it.score } ?: 0f)})")
         }
-        if (analyzedFrames % LOG_EVERY == 0) {
-            Log.i(
-                TAG,
-                ("Palm timer: %.1f ms per analyzed frame (palm network %.1f ms, hand landmarks %.1f ms for %d hand(s) in %d frames), " +
-                    "last: %d region(s), %d palm(s), %d open (%s), face=%b")
-                    .format(
-                        timingSum / LOG_EVERY, networkSum / LOG_EVERY, landmarkSum / LOG_EVERY, handsChecked, LOG_EVERY,
-                        regions, candidates.size, candidates.count { it.open },
-                        if (verified.byLandmarks) "landmarks" else "palm check", face,
-                    ),
-            )
-            timingSum = 0.0
-            networkSum = 0.0
-            landmarkSum = 0.0
-            handsChecked = 0
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (stats.windowStartMs == 0L) stats.windowStartMs = nowMs
+        val elapsed = nowMs - stats.windowStartMs
+        if (elapsed < 1000L) return
+        val n = stats.frames.coerceAtLeast(1)
+        Log.i(
+            TAG,
+            ("Palm timer: %.1f fps analyzed, %.1f ms per frame (palm detector %.1f in %d frames, hand landmarks %.1f, faces %.1f), " +
+                "%d/%d frames tracking only, faces from %s (camera in %d/%d), last: %d region(s), %d hand(s), %d open, face=%b")
+                .format(
+                    stats.frames * 1000.0 / elapsed, stats.frameMs / n, stats.detectorMs / n, stats.detectorFrames,
+                    stats.landmarkMs / n, stats.faceMs / n, stats.trackedFrames, stats.frames,
+                    if (usingCameraFaces == true) "the camera" else "FaceLocator", cameraFaceFrames, stats.frames,
+                    regions, candidates.size, candidates.count { it.open }, face,
+                ),
+        )
+        stats.reset(nowMs)
+        cameraFaceFrames = 0
+        handsChecked = 0
+    }
+
+    /** Timing totals over the current one-second window. */
+    private class FrameStats {
+        var windowStartMs = 0L
+        var frames = 0
+        var frameMs = 0.0
+        var detectorMs = 0.0
+        var detectorFrames = 0
+        var landmarkMs = 0.0
+        var faceMs = 0.0
+        var trackedFrames = 0
+
+        fun reset(nowMs: Long) {
+            windowStartMs = nowMs
+            frames = 0; frameMs = 0.0; detectorMs = 0.0; detectorFrames = 0; landmarkMs = 0.0; faceMs = 0.0; trackedFrames = 0
         }
     }
 
     /** Faces (largest first) normalized in the upright frame; empty if none. */
     private fun findFaces(raw: Bitmap, rotation: Int): List<RectF> {
+        // The camera's own face detection, when it reports faces: same head boxes as FaceLocator's
+        // (CameraFaceBoxes), at no cost here. FaceLocator stays the fallback.
+        val sample = cameraFaces?.invoke(frameSensorNs)
+        if (usingCameraFaces != (sample != null)) {
+            usingCameraFaces = sample != null
+            Log.i(TAG, "Palm timer: faces from ${if (sample != null) "the camera's face detection" else "FaceLocator"}")
+        }
+        if (sample != null) {
+            cameraFaceFrames++
+            return CameraFaceBoxes.toUprightHeadBoxes(sample.faces, sample.cropWidth, sample.cropHeight, raw.width, raw.height, rotation)
+                .map { RectF(it.left, it.top, it.right, it.bottom) }
+        }
         trackedFace?.let { last ->
             // Track: a window around the last face, at up to full analysis resolution.
             val w = last.width()
@@ -398,18 +525,18 @@ class GestureAnalyzer(
     companion object {
         private const val TAG = "GestureAnalyzer"
         /**
-         * Every 2nd frame (about 15 a second at most): the palm network takes ~12 ms on a desktop
-         * core pair and ~15 ms estimated on a Pixel, plus ~5 ms (~6 ms on a Pixel) per palm the
-         * hand landmark network checks, at most two (tools/palm-harness), and the hold needs
-         * several analyzed frames within its half second.
+         * While searching with the palm detector and FaceLocator: every 2nd frame (the palm network
+         * takes ~15 ms estimated on a Pixel plus FaceLocator's search). While a hand is tracked
+         * (only the hand landmark network, ~6 ms a hand on a Pixel) or the camera supplies the
+         * faces, every frame. PalmTriggerPolicy's hold is timed, so the cadence doesn't change when
+         * it fires.
          */
-        private const val FRAME_SKIP = 2
+        private const val SEARCH_SKIP = 2
         private const val FACE_TIMEOUT_MS = 2000L
         /** The network's own floor; [PalmTriggerPolicy] asks for more. */
         private const val MIN_NETWORK_SCORE = 0.5f
         /** The upright frame handed to the network (the analysis stream is 1280 x 960). */
         private const val UPRIGHT_MAX_SIDE = 1280
-        private const val LOG_EVERY = 30
 
         /** palm_detection_full.onnx under app/src/main/assets (see NOTICE.txt there). */
         const val PALM_MODEL_ASSET = "models/palm_detection_full.onnx"
