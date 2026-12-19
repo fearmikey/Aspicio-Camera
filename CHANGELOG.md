@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-18
+
 ### Added
 
 - HDR video (Settings > Video > HDR video, off by default): Video mode records 10-bit HDR (HLG, saved as H.265) on cameras that support it, for brighter highlights on HDR screens. Other cameras keep recording normal video.
@@ -18,11 +20,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - The palm timer now finds hands with a small on-device hand detection network (MediaPipe's palm detector) instead of a skin-color guess, so it reacts much more reliably when you hold up an open hand, also without your face in view, in mixed light and from farther away. Hold the open hand up, fingers up and palm toward the camera, for about half a second. A second small network (MediaPipe's hand landmark model) then checks the finger joints, so peace signs, crossed fingers, a pointing finger, a thumbs-up or the back of the hand don't start it, and more open hands are recognized.
-
 - Face, hand and QR code boxes on the viewfinder now follow what they track almost at once instead of trailing behind it, and have a new look: thin rounded corner brackets with a soft shadow that fade in and out instead of popping. Where the phone's camera detects faces itself, face boxes in Portrait and for the palm timer move with every frame of the viewfinder and frame the whole face. The palm timer's boxes also line up with the picture in the 16:9 and full-screen formats.
-
 - The palm timer follows a raised hand much faster: once it has found a hand it tracks it frame by frame with the finger-joint network instead of searching the whole picture again, and on phones whose camera detects faces it uses those faces instead of its own slower face search. The hand box now hugs the hand.
-
 - The default app icon is now Original (blue). If you never picked an icon, yours changes on update (some launchers drop the home-screen shortcut, add it again from the app drawer); an icon picked in Settings > Appearance > App icon is kept.
 
 ## [1.3.0] - 2026-12-15

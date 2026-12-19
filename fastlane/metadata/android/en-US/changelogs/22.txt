@@ -1,0 +1,8 @@
+• HDR video (10-bit HLG) and H.265 video format
+• Ultra HDR photos; Rich color (Display P3) option
+• Optimize FPS (60 to 30 fps in low light) and Audio zoom
+• Portrait can save depth for gallery apps (Dynamic Depth)
+• Underwater color mode
+• Palm timer: on-device hand detection, far more reliable, ignores fists and other gestures
+• Face, hand and QR boxes track instantly with a new look
+• Default app icon is now Original (blue)
