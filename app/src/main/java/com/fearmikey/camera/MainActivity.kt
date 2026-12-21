@@ -232,6 +232,7 @@ open class MainActivity : ComponentActivity() {
         val sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         viewModel.initSensors(sensorManager)
         observeLocationSetting()
+        if (savedInstanceState == null && !isSecureCamera) checkWhatsNew(userPreferencesRepository)
 
         setContent {
             com.fearmikey.camera.ui.theme.ViewfinderTheme {
@@ -266,6 +267,11 @@ open class MainActivity : ComponentActivity() {
 
     /** The setup (or nothing yet) instead of the camera: see setContent. */
     private enum class LaunchScreen { LOADING, SETUP, CAMERA }
+
+    private companion object {
+        /** After launch, before the What's new check runs: the camera opens first. */
+        const val WHATS_NEW_DELAY_MS = 3000L
+    }
 
     private fun launchScreen(state: CameraUiState): LaunchScreen = when {
         isSecureCamera -> LaunchScreen.CAMERA
@@ -317,6 +323,20 @@ open class MainActivity : ComponentActivity() {
         // stop that comes before it was ever shown (the launch over the keyguard settling).
         if (com.fearmikey.camera.domain.model.SecureLaunch.finishOnStop(isSecureCamera, secureCameraShown)) {
             finish()
+        }
+    }
+
+    /**
+     * The "What's new" notification after an update (WhatsNewNotifier): off the main thread and
+     * only once the camera has had time to open, so it never delays the viewfinder. Never a dialog
+     * or a permission prompt here.
+     */
+    private fun checkWhatsNew(repository: UserPreferencesRepository) {
+        val appContext = applicationContext
+        lifecycleScope.launch(Dispatchers.Default) {
+            viewModel.uiState.first { it.preferencesLoaded }
+            delay(WHATS_NEW_DELAY_MS)
+            runCatching { WhatsNewNotifier.checkOnLaunch(appContext, repository) }
         }
     }
 

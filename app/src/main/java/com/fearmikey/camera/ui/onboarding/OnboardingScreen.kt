@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SlowMotionVideo
@@ -108,8 +110,19 @@ private val LOCATION_PERMISSIONS = arrayOf(
 /** A refusal that comes back faster than this was Android's own (it no longer shows the dialog). */
 private const val INSTANT_DENIAL_MS = 400L
 
-/** Which of the app's permissions are granted. */
-data class PermissionStatus(val camera: Boolean, val microphone: Boolean, val location: Boolean) {
+/** Android 13+ asks for notifications at run time; before that they are on unless turned off. */
+private val NOTIFICATIONS_ASKED = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+/**
+ * Which of the app's permissions are granted. [notifications] (the "What's new" notification
+ * after an update, WhatsNewNotifier) is true below Android 13, where no permission exists.
+ */
+data class PermissionStatus(
+    val camera: Boolean,
+    val microphone: Boolean,
+    val location: Boolean,
+    val notifications: Boolean = true,
+) {
     companion object {
         fun read(context: Context): PermissionStatus {
             fun granted(permission: String) =
@@ -118,6 +131,7 @@ data class PermissionStatus(val camera: Boolean, val microphone: Boolean, val lo
                 camera = granted(Manifest.permission.CAMERA),
                 microphone = granted(Manifest.permission.RECORD_AUDIO),
                 location = LOCATION_PERMISSIONS.any(::granted),
+                notifications = !NOTIFICATIONS_ASKED || granted(Manifest.permission.POST_NOTIFICATIONS),
             )
         }
     }
@@ -218,6 +232,9 @@ fun OnboardingScreen(
                         onAllowCamera = { request(arrayOf(Manifest.permission.CAMERA)) },
                         onAllowMicrophone = { request(arrayOf(Manifest.permission.RECORD_AUDIO)) },
                         onAllowLocation = { if (permissions.location) onEnableLocation() else request(LOCATION_PERMISSIONS) },
+                        onAllowNotifications = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) request(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        },
                         onAllowRequired = {
                             // Camera and microphone in one go, as the camera screen itself asks.
                             request(
@@ -397,8 +414,10 @@ private fun PermissionsPage(
     onAllowCamera: () -> Unit,
     onAllowMicrophone: () -> Unit,
     onAllowLocation: () -> Unit,
+    onAllowNotifications: () -> Unit,
     onAllowRequired: () -> Unit,
     onContinue: () -> Unit,
+    askNotifications: Boolean = NOTIFICATIONS_ASKED,
 ) {
     PageScaffold(
         icon = Icons.Outlined.Lock,
@@ -419,6 +438,14 @@ private fun PermissionsPage(
                 "Optional: saves where a photo or video was taken. Other apps may be able to see it.",
             ) {
                 if (permissions.location && locationTagging) DoneMark("On") else RowButton("Turn on", onAllowLocation)
+            }
+            if (askNotifications) {
+                InfoRow(
+                    Icons.Outlined.Notifications, "Notifications",
+                    "Optional: after an update, one quiet notification (no sound, no popup) lists what's new.",
+                ) {
+                    if (permissions.notifications) DoneMark("Allowed") else RowButton("Allow", onAllowNotifications)
+                }
             }
         }
     }
@@ -601,7 +628,8 @@ private fun PermissionsPagePreview() {
         PermissionsPage(
             permissions = PermissionStatus(camera = true, microphone = false, location = false),
             locationTagging = false,
-            onAllowCamera = {}, onAllowMicrophone = {}, onAllowLocation = {}, onAllowRequired = {}, onContinue = {},
+            onAllowCamera = {}, onAllowMicrophone = {}, onAllowLocation = {}, onAllowNotifications = {},
+            onAllowRequired = {}, onContinue = {}, askNotifications = true,
         )
     }
 }
