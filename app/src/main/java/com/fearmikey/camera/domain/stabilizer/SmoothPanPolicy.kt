@@ -34,17 +34,12 @@ object SmoothPanPolicy {
         !d.gyro -> "no gyroscope"
         !d.sharedClock -> "camera and gyroscope don't share a clock"
         d.opticalModes != null && d.opticalModes.isNotEmpty() && OPTICAL_OFF !in d.opticalModes ->
+            // The lens would move the picture without the gyro knowing: correcting for shake it already
+            // took out puts that shake back in.
             "optical stabilization can't be turned off"
         d.lowMemory -> "low-memory phone"
         else -> null
     }
-
-    /**
-     * LENS_OPTICAL_STABILIZATION_MODE to request with Smooth pan; null = the camera has none. Off:
-     * the lens would move the picture without the gyro knowing, and correcting for shake it already
-     * took out puts that shake back in.
-     */
-    fun opticalMode(modes: IntArray?): Int? = OPTICAL_OFF.takeIf { modes != null && it in modes }
 
     /** CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF. */
     const val OPTICAL_OFF = 0

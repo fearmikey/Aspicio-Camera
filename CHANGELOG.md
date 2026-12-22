@@ -9,6 +9,12 @@ All notable changes to this project will be documented in this file.
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
 - Smooth pan (Settings > Video > Stabilization > Smooth pan, experimental, off by default): the app's own video stabilizer, for panning slowly while zoomed in far, where the camera's stabilizers hold the picture and then leap after you. It follows the pan at an even speed. For now 1080p at 30 fps with the back camera, without HDR; anything else records with Standard. The video shows 12% less in width and height than the viewfinder, and dim scenes can blur more, because the lens's own stabilization is off while it runs.
 
+### Changed
+
+- Zooming while recording is smoother: zoom presets and the volume keys glide at an even speed with soft starts and stops (10x to .5x takes just under 2 seconds instead of 0.4), changing your mind mid-zoom carries on from there, and pinching is lightly smoothed. In a hurry? Tap the same zoom button again. The zoom runs independently of the screen, so a busy screen no longer makes it hitch. The switch from one lens to another can still show. Outside recording the zoom is as fast as before.
+- Stabilization "Standard" switches to Strong for recordings that start zoomed in to about 7x or more (1080p at 30 fps, on cameras that offer it), which was steadier in slow pans at 10x. It switches before you record and stays for the whole clip, also when you zoom out. The viewfinder can look shakier than the video. Off and Strong stay as chosen.
+- Stabilization "Off" now also turns the lens's optical stabilization off, where the camera allows it.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

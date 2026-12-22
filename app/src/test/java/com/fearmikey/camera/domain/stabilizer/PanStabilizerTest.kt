@@ -174,6 +174,37 @@ class PanStabilizerTest {
         assertEquals(3, waited.max())
     }
 
+    @Test fun `during a zoom glide every frame is warped for its own zoom`() {
+        val gyro = GyroTrack()
+        val s = PanStabilizer(gyro)
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        // 1x to 10x in 20 frames while the phone sways; results arrive one frame late and out of step.
+        fun focal(i: Int) = 1333.0 * Math.pow(10.0, ((i - 20) / 20.0).coerceIn(0.0, 1.0))
+        for (k in 0..600) gyro.add(k * 5 * ms, (0.02 * sin(k * 0.05)).toFloat(), 0f, 0f)
+        val mid = (WarpGrid.POINTS * WarpGrid.POINTS / 2) * 2
+        var drawn = 0
+        fun drawDue(flush: Boolean) {
+            while (s.due(flush)) {
+                val d = s.draw()
+                assertEquals(focal(drawn), d.view!!.focalPx, 1e-9)
+                assertEquals(1.0, d.applied, 0.0)
+                assertTrue("border", s.warp.source.all { it in -1e-6f..1.000001f })
+                // The picture moves by the angle times this frame's pixels per radian.
+                val shift = kotlin.math.tan(d.shown[1] - d.camera[1]) * focal(drawn)
+                assertEquals(shift, (s.warp.source[mid] - 0.5) * 1920, 0.5)
+                drawn++
+            }
+        }
+        for (i in 0 until 60) {
+            s.addFrame(i % 17, (100 + i * 33L) * ms)
+            if (i > 0) s.addView(FrameView((100 + (i - 1) * 33L) * ms, 5 * ms, 0, focal(i - 1)))
+            drawDue(false)
+        }
+        s.addView(FrameView((100 + 59 * 33L) * ms, 5 * ms, 0, focal(59)))
+        drawDue(true)
+        assertEquals(60, drawn)
+    }
+
     @Test fun `a short clip comes out whole`() = assertEquals(5, record(5).first.size)
 
     @Test fun `the shaky pan moves evenly in the finished video`() {
@@ -211,8 +242,5 @@ class PanStabilizerTest {
         assertNull(SmoothPanPolicy.refusal(phone.copy(opticalModes = null)))
         listOf(phone.copy(gyro = false), phone.copy(sharedClock = false), phone.copy(opticalModes = intArrayOf(1)), phone.copy(lowMemory = true))
             .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
-        assertEquals(0, SmoothPanPolicy.opticalMode(intArrayOf(0, 1)))
-        assertNull(SmoothPanPolicy.opticalMode(intArrayOf(1)))
-        assertNull(SmoothPanPolicy.opticalMode(null))
     }
 }

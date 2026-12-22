@@ -39,9 +39,10 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
     /** Null when the result lacks what the stabilizer needs. [long] x [short]: the video stream. */
     fun read(result: TotalCaptureResult, long: Int, short: Int): FrameView? {
         val start = result[CaptureResult.SENSOR_TIMESTAMP] ?: return null
-        val zoom = result[CaptureResult.CONTROL_ZOOM_RATIO] ?: 1f
+        // This frame's own zoom: during a glide it differs from frame to frame, and from what was asked for.
+        val zoom = result[CaptureResult.CONTROL_ZOOM_RATIO]
         val active = result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID]
-        val view = onActiveLens(result, active, long, short) ?: onMainLens(zoom, long, short) ?: return null
+        val view = onActiveLens(result, active, long, short) ?: zoom?.let { onMainLens(it, long, short) } ?: return null
         val optical = result[CaptureResult.LENS_OPTICAL_STABILIZATION_MODE]
         return FrameView(
             startNanos = start,
@@ -50,7 +51,7 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
             focalPx = view.focalPx,
             firstRow = view.firstRow,
             rowSpan = view.rowSpan,
-            zoom = zoom,
+            zoom = zoom ?: 0f,
             lens = active,
             lensStill = optical != CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON,
         )
