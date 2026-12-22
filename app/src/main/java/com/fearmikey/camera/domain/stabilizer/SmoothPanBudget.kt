@@ -21,11 +21,18 @@ object SmoothPanBudget {
     /** Frames the check draws first without counting them: shaders and textures are set up during those. */
     const val WARM_UP = 3
 
-    /** The time that counts, from the check's frame times: the median after the warm-up. Null without enough. */
+    /**
+     * The time that counts, from the check's frame times: three of four frames after the warm-up
+     * take no longer. Not the median: a recording needs nearly every frame in time, and a slow
+     * phone can be quick now and then. Null without enough frames.
+     */
     fun frameMs(samplesMs: List<Double>): Double? {
         val counted = samplesMs.drop(WARM_UP).sorted()
-        return if (counted.size < 3) null else counted[counted.size / 2]
+        return if (counted.size < 3) null else counted[counted.size * 3 / 4]
     }
+
+    /** After this many clips that fell behind, that is remembered like a failed check. */
+    const val MAX_FELL_BEHIND = 2
 
     fun fastEnough(frameMs: Double): Boolean = frameMs <= MAX_FRAME_MS
 
@@ -52,7 +59,10 @@ object SmoothPanBudget {
         data class TooSlow(val frameMs: Double) : Speed
         /** The GPU can't do it at all. */
         data object Unusable : Speed
-        /** It passed, but a recording fell behind. Until the app restarts or Smooth pan is chosen again. */
+        /**
+         * It passed, but a recording fell behind. Until the app restarts, or after
+         * [MAX_FELL_BEHIND] such clips until Smooth pan is chosen again.
+         */
         data object FellBehind : Speed
     }
 

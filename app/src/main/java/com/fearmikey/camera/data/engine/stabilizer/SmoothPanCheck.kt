@@ -19,14 +19,15 @@ object SmoothPanCheck {
     private const val TAG = "SmoothPan"
     private const val PREFS = "smooth_pan_check"
     private const val KEY = "result"
+    private const val KEY_BEHIND = "fell_behind"
 
     /** Raise when the check or the work it stands for changes. */
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     private const val WIDTH = 1920
     private const val HEIGHT = 1080
     private const val FRAMES = 15
-    /** A slow phone's viewfinder shouldn't stutter for long: enough is known after this. */
+    /** A slow phone's viewfinder shouldn't stutter for long: enough is known after this (without the warm-up). */
     private const val ENOUGH_MS = 400.0
 
     /** `adb shell setprop log.tag.SmoothPanForce VERBOSE`: always run it (DEBUG: but let it give up). Debuggable builds only. */
@@ -67,8 +68,7 @@ object SmoothPanCheck {
         if (before is Speed.Enough || running) return
         if (before != Speed.Unknown) {
             _speed.value = Speed.Unknown
-            // A clip that fell behind doesn't change the measurement, which stays remembered.
-            if (before != Speed.FellBehind) store(context.applicationContext, null)
+            store(context.applicationContext, null)
         }
         _memoryShort.value = false
         request(context, 0)
@@ -79,8 +79,11 @@ object SmoothPanCheck {
         recording = on
     }
 
-    fun fellBehind() {
-        if (_speed.value is Speed.Enough) _speed.value = Speed.FellBehind
+    fun fellBehind(context: Context) {
+        if (_speed.value !is Speed.Enough) return
+        val p = prefs(context)
+        p.edit().putInt(KEY_BEHIND, p.getInt(KEY_BEHIND, 0) + 1).apply()
+        _speed.value = Speed.FellBehind
     }
 
     /** GL failed outside the check (not remembered: it may work the next time the app starts). */
@@ -102,7 +105,7 @@ object SmoothPanCheck {
             gl.start()
             var total = 0.0
             val samples = gl.time(WIDTH, HEIGHT, FRAMES) { ms, count ->
-                total += ms
+                if (count > SmoothPanBudget.WARM_UP) total += ms
                 !recording && (count < SmoothPanBudget.WARM_UP + 3 || total < ENOUGH_MS)
             }
             Log.i(TAG, "Speed check: " + samples.joinToString(" ") { "%.1f".format(java.util.Locale.ROOT, it) } + " ms per 1080p frame")
@@ -144,13 +147,17 @@ object SmoothPanCheck {
             Speed.Unusable -> "unusable"
             else -> null
         }
-        prefs(context).edit().apply { if (text == null) remove(KEY) else putString(KEY, id() + text) }.apply()
+        prefs(context).edit().remove(KEY_BEHIND).apply { if (text == null) remove(KEY) else putString(KEY, id() + text) }.apply()
     }
 
     private fun remembered(context: Context): Speed? {
         val text = prefs(context).getString(KEY, null)?.takeIf { it.startsWith(id()) }?.removePrefix(id()) ?: return null
         if (text == "unusable") return Speed.Unusable
         val ms = text.toDoubleOrNull() ?: return null
-        return if (SmoothPanBudget.fastEnough(ms)) Speed.Enough(ms) else Speed.TooSlow(ms)
+        return when {
+            !SmoothPanBudget.fastEnough(ms) -> Speed.TooSlow(ms)
+            prefs(context).getInt(KEY_BEHIND, 0) >= SmoothPanBudget.MAX_FELL_BEHIND -> Speed.FellBehind
+            else -> Speed.Enough(ms)
+        }
     }
 }

@@ -41,9 +41,12 @@ class LoadTest {
     }
 
     @Test fun `the speed check ignores the warm-up and single slow frames`() {
-        assertEquals(3.0, SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 3.0, 25.0, 3.0, 2.0))!!, 0.0)
+        assertEquals(3.0, SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 2.0, 25.0, 3.0, 2.0, 3.0, 2.0, 30.0, 3.0, 3.0, 2.0, 3.0))!!, 0.0)
         assertNull(SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0)))
         assertTrue(SmoothPanBudget.fastEnough(11.0))
+        // The emulator, quick now and then but far too slow: measured 2026-12-22.
+        assertFalse(SmoothPanBudget.fastEnough(SmoothPanBudget.frameMs(listOf(483.2, 283.1, 25.3, 17.3, 172.4, 18.7))!!))
+        assertFalse(SmoothPanBudget.fastEnough(SmoothPanBudget.frameMs(listOf(400.0, 90.0, 20.0, 8.0, 9.0, 60.0, 8.0, 170.0, 9.0, 80.0, 8.0, 9.0, 8.0, 40.0, 9.0))!!))
         assertFalse(SmoothPanBudget.fastEnough(11.1))
     }
 

@@ -818,7 +818,7 @@ class CameraXProvider(
         SmoothPanCheck.memoryShort(fits == null)
         if (lookAhead == null) return null
         releaseSmoothPanWith(lastLifecycleOwner)
-        return SmoothPanProcessor(context, lookAhead, ::onSmoothPanFailure, SmoothPanCheck::fellBehind)
+        return SmoothPanProcessor(context, lookAhead, ::onSmoothPanFailure) { SmoothPanCheck.fellBehind(context) }
     }
 
     /** The speed check, the GL setup or a clip changed whether Smooth pan can run: binds again if so. */
