@@ -27,11 +27,16 @@ object WhatsNew {
      *   install (or an update from a version before this feature, which stored nothing).
      * @param currentVersionCode this build's versionCode (per-ABI or universal).
      * @param enabled Settings > Advanced > "What's new notifications".
+     * @param setupDone the setup (onboarding) was already finished on this device when the app
+     *   opened (read before the delay). With nothing stored, that means an update from a version
+     *   before this feature (1.4.0 and older); a new install opens with the setup unfinished.
      */
-    fun decide(lastSeen: Int?, currentVersionCode: Long, enabled: Boolean): Decision {
+    fun decide(lastSeen: Int?, currentVersionCode: Long, enabled: Boolean, setupDone: Boolean = false): Decision {
         val current = baseOf(currentVersionCode)
         val stored = lastSeen?.let { baseOf(it.toLong()) }
         return when {
+            // Update from a version that stored nothing yet: announce it like any other update.
+            stored == null && setupDone -> Decision(notify = enabled, store = current)
             // Fresh install: the setup introduces the app, nothing to announce.
             stored == null -> Decision(notify = false, store = current)
             stored == current -> Decision(notify = false, store = null)

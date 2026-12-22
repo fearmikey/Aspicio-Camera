@@ -334,9 +334,11 @@ open class MainActivity : ComponentActivity() {
     private fun checkWhatsNew(repository: UserPreferencesRepository) {
         val appContext = applicationContext
         lifecycleScope.launch(Dispatchers.Default) {
-            viewModel.uiState.first { it.preferencesLoaded }
+            // The setup state as the app opened: a new user who finishes or skips the setup within
+            // the delay must still count as a new install (WhatsNew.decide's setupDone).
+            val setupDoneAtLaunch = viewModel.uiState.first { it.preferencesLoaded }.userPreferences.onboardingDone
             delay(WHATS_NEW_DELAY_MS)
-            runCatching { WhatsNewNotifier.checkOnLaunch(appContext, repository) }
+            runCatching { WhatsNewNotifier.checkOnLaunch(appContext, repository, setupDoneAtLaunch) }
         }
     }
 

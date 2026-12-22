@@ -46,11 +46,13 @@ object WhatsNewNotifier {
      * the stored last-seen version with this one, posts the notification on an update, and stores
      * the current version.
      */
-    suspend fun checkOnLaunch(context: Context, repository: UserPreferencesRepository) {
+    suspend fun checkOnLaunch(context: Context, repository: UserPreferencesRepository, setupDoneAtLaunch: Boolean) {
+        val prefs = repository.userPreferencesFlow.first()
         val decision = WhatsNew.decide(
             lastSeen = repository.lastSeenVersionCode(),
             currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
-            enabled = repository.userPreferencesFlow.first().whatsNewNotifications,
+            enabled = prefs.whatsNewNotifications,
+            setupDone = setupDoneAtLaunch,
         )
         val posted = decision.notify && canPost(context) && post(context)
         decision.store?.let { repository.updateLastSeenVersionCode(it) }

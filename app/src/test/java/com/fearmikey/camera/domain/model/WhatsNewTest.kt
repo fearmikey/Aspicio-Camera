@@ -16,6 +16,17 @@ class WhatsNewTest {
     }
 
     @Test
+    fun updateFromBeforeThisFeatureNotifiesWhenSetupWasDone() {
+        // 1.4.0 and older stored no version; a finished setup tells an update from a new install.
+        assertEquals(WhatsNew.Decision(notify = true, store = 23), WhatsNew.decide(null, 232, enabled = true, setupDone = true))
+        assertEquals(WhatsNew.Decision(notify = false, store = 23), WhatsNew.decide(null, 232, enabled = false, setupDone = true))
+        // A new install hasn't finished the setup yet: nothing to announce.
+        assertEquals(WhatsNew.Decision(notify = false, store = 23), WhatsNew.decide(null, 232, enabled = true, setupDone = false))
+        // Once stored, the next start is a plain same-version start.
+        assertEquals(WhatsNew.Decision(notify = false, store = null), WhatsNew.decide(23, 232, enabled = true, setupDone = true))
+    }
+
+    @Test
     fun sameVersionDoesNothing() {
         assertEquals(WhatsNew.Decision(notify = false, store = null), WhatsNew.decide(22, 22, enabled = true))
     }
