@@ -64,6 +64,8 @@ data class UserPreferences(
     val onboardingDone: Boolean = false,
     /** The setup's verdict on Zoom Enhance for this phone ([DeviceCheck.zoomEnhance]). */
     val zoomEnhanceSupport: FeatureSupport = FeatureSupport.UNKNOWN,
+    /** A quiet notification lists what changed after an update (see [WhatsNew]); on by default. */
+    val whatsNewNotifications: Boolean = true,
 ) {
     /** Zoom Enhance is on and this phone can run it: what the capture paths go by. */
     val zoomEnhanceActive: Boolean

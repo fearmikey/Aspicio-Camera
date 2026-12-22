@@ -53,7 +53,8 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - Volume keys as shutter, zoom or volume; video frame rate (Auto / 30 / 60 fps) and audio toggle; app icon in eight colors.
 - Optional geotagging through the framework `LocationManager`.
 - Works as the lock-screen camera.
-- **First-launch setup**: asks for the permissions (only the camera is required; microphone and location are optional), shows which camera the power button's double press opens, unlocked and from the lock screen, and brings up Android's own "Open with" dialog to make it this one, then tests the phone: Zoom Enhance is only offered where its AI upscaler runs and is fast enough. Can be run again from Settings.
+- **First-launch setup**: asks for the permissions (only the camera is required; microphone, location and notifications are optional), shows which camera the power button's double press opens, unlocked and from the lock screen, and brings up Android's own "Open with" dialog to make it this one, then tests the phone: Zoom Enhance is only offered where its AI upscaler runs and is fast enough. Can be run again from Settings.
+- **What's new** notification: the first time the app opens after an update, one quiet notification (no sound, no popup, never a prompt over the camera) lists what changed; tapping it shows the notes in the app, also under Settings > About > What's new. Needs the optional notification permission on Android 13+ (asked in the setup or by Settings > Advanced > What's new notifications); without it nothing is shown. The notes ship inside the app, nothing is downloaded.
 
 ## Architecture
 
