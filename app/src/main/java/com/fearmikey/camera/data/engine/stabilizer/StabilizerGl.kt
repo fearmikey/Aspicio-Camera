@@ -159,6 +159,74 @@ internal class StabilizerGl {
         checkEgl(EGL14.eglSwapBuffers(display, output), "eglSwapBuffers")
     }
 
+    /**
+     * Draws the camera's current frame, as [transform] turns it, straight into the recorder: one
+     * pass, no stored frame.
+     */
+    fun drawDirect(transform: FloatArray, nanos: Long) {
+        current(output)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(storeProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+        GLES30.glUniformMatrix4fv(storeTransform, 1, false, transform, 0)
+        attribute(0, corners)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        checkGl("draw direct")
+        EGLExt.eglPresentationTimeANDROID(display, output, nanos)
+        checkEgl(EGL14.eglSwapBuffers(display, output), "eglSwapBuffers")
+    }
+
+    /**
+     * Times the work of one stabilized frame, off screen: a copy into a stored frame and a warped
+     * draw, [width] x [height] each. Reading a pixel back makes the GPU finish. Up to [count] times
+     * in ms, while [more] (last time, times so far) says so.
+     */
+    fun time(width: Int, height: Int, count: Int, more: (Double, Int) -> Boolean): List<Double> {
+        current(idle)
+        val textures = IntArray(3)
+        val buffers = IntArray(3)
+        GLES30.glGenTextures(3, textures, 0)
+        GLES30.glGenFramebuffers(3, buffers, 0)
+        try {
+            for (i in 0 until 3) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[i])
+                GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height)
+                linear(GLES30.GL_TEXTURE_2D)
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, buffers[i])
+                GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, textures[i], 0)
+                check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "check: framebuffer" }
+                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            }
+            GLES30.glViewport(0, 0, width, height)
+            GLES30.glUseProgram(warpProgram)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            attribute(0, positions)
+            sources.clear()
+            sources.put(WarpGrid(width, height, 0.12).also { it.fill(1000.0, 0, 1) { _, c -> c.fill(0.0) } }.source).flip()
+            attribute(1, sources)
+            val pixel = ByteBuffer.allocateDirect(4)
+            val times = ArrayList<Double>()
+            while (times.size < count) {
+                val begin = System.nanoTime()
+                for (pass in 0..1) {
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[pass])
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, buffers[pass + 1])
+                    GLES30.glDrawElements(GLES30.GL_TRIANGLES, indices.limit(), GLES30.GL_UNSIGNED_BYTE, indices)
+                }
+                GLES30.glReadPixels(width / 2, height / 2, 1, 1, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixel)
+                times += (System.nanoTime() - begin) / 1e6
+                if (!more(times.last(), times.size)) break
+            }
+            checkGl("check")
+            return times
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glDeleteFramebuffers(3, buffers, 0)
+            GLES30.glDeleteTextures(3, textures, 0)
+        }
+    }
+
     fun release() {
         if (display == EGL14.EGL_NO_DISPLAY) return
         close()

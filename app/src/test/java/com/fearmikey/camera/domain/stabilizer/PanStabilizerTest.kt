@@ -224,6 +224,53 @@ class PanStabilizerTest {
         assertTrue(off.zipWithNext { a, b -> abs(b - a) }.max() * 13000 < 20)
     }
 
+    @Test fun `giving up mid-clip eases to the plain crop, drops nothing twice and never jumps`() {
+        val focal = 13000.0
+        fun yaw(t: Double) = 0.05 * t + 0.002 * sin(9 * t)
+        val gyro = GyroTrack()
+        for (k in 0..1500) gyro.add(k * 5 * ms, (-(0.05 + 0.018 * kotlin.math.cos(9 * k * 0.005))).toFloat(), 0f, 0f)
+        val s = PanStabilizer(gyro)
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        val g = LoadGovernor()
+        val mid = (WarpGrid.POINTS * WarpGrid.POINTS / 2) * 2
+        val out = ArrayList<Pair<Long, Double>>() // time, where the picture's middle points (px)
+        var direct = 0
+        for (i in 0 until 200) {
+            val at = (100 + i * 1000L / 30) * ms
+            g.camera(at)
+            // From frame 60 on every other frame is lost.
+            if (i >= 60 && i % 2 == 1) continue
+            val before = g.phase
+            g.arrive(at)
+            if (g.phase != before) s.letGo()
+            if (g.phase == LoadGovernor.Phase.DIRECT) {
+                out += at to yaw((at / ms + 10) / 1000.0) * focal
+                direct++
+                continue
+            }
+            s.addView(FrameView(at, 10 * ms, 10 * ms, focal))
+            s.addFrame(i, at)
+            if (s.eased) g.eased()
+            val draining = g.phase == LoadGovernor.Phase.DRAINING
+            if (draining && s.stored > 1) s.drop()
+            if (s.due(draining)) {
+                val d = s.draw()
+                assertTrue("border", s.warp.source.all { it in -1e-6f..1.000001f })
+                out += d.nanos to yaw((d.nanos / ms + 10) / 1000.0) * focal + (s.warp.source[mid] - 0.5) * 1920
+            }
+            if (draining && s.stored == 0) g.drained()
+        }
+        assertEquals(LoadGovernor.Phase.DIRECT, g.phase)
+        assertTrue("direct $direct", direct > 5)
+        val speeds = out.zipWithNext { a, b ->
+            assertTrue("times go up", b.first > a.first)
+            assertTrue("no long gap: ${(b.first - a.first) / ms} ms", b.first - a.first < 170 * ms)
+            (b.second - a.second) / ((b.first - a.first) / 33.3e6)
+        }
+        // The camera itself changes speed by up to 2.4 px per frame each frame here.
+        assertTrue("jump ${speeds.zipWithNext { a, b -> abs(b - a) }.max()}", speeds.zipWithNext { a, b -> abs(b - a) }.max() < 12)
+    }
+
     @Test fun `losing the gyro does not jump the picture`() {
         val (drawn, _) = record(150, gyroOn = { it < 3.0 })
         assertTrue(drawn.last().let { !it.known && abs(it.shown[1] - it.camera[1]) < 1e-3 })
@@ -237,10 +284,10 @@ class PanStabilizerTest {
         assertNull(SmoothPanPolicy.refusal(ok.copy(fps = 30)))
         listOf(ok.copy(selected = false), ok.copy(frontCamera = true), ok.copy(fullHd = false), ok.copy(fps = 60), ok.copy(hdr = true))
             .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
-        val phone = SmoothPanPolicy.Device(gyro = true, sharedClock = true, opticalModes = intArrayOf(0, 1), lowMemory = false)
+        val phone = SmoothPanPolicy.Device(gyro = true, sharedClock = true, opticalModes = intArrayOf(0, 1))
         assertNull(SmoothPanPolicy.refusal(phone))
         assertNull(SmoothPanPolicy.refusal(phone.copy(opticalModes = null)))
-        listOf(phone.copy(gyro = false), phone.copy(sharedClock = false), phone.copy(opticalModes = intArrayOf(1)), phone.copy(lowMemory = true))
+        listOf(phone.copy(gyro = false), phone.copy(sharedClock = false), phone.copy(opticalModes = intArrayOf(1)))
             .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
     }
 }

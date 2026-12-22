@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.random.Random
 
 private const val W = 1920.0
+private val ALL_ERRORS = PanSimulation.Errors(gyroNoise = 0.015, biasDegS = 0.1, latencyMs = 5.0, focalScale = 0.95, ois = 0.05, lensPlayPx = 0.6)
 
 private class Setup(
     val lookAhead: Int = 15, val crop: Double = 0.12, val tuning: PathPlanner.Tuning = PathPlanner.Tuning(),
@@ -78,6 +79,13 @@ fun main(args: Array<String>) {
     }
     head("Look-ahead (pan 21 px/frame)")
     for (n in listOf(0, 5, 10, 15, 20, 30)) row("$n frames", run(PanSimulation.steady(21.0), shake, err, Setup(lookAhead = n)))
+    for (n in listOf(15, 10, 8, 5)) {
+        head("$n frames of look-ahead (${(n + 2) * 1920 * 1080 * 4 / 1_000_000} MB), nominal and every error source at once")
+        for ((v, name) in speeds) row(name, run(PanSimulation.steady(v), shake, err, Setup(lookAhead = n)))
+        for ((v, name) in speeds) row("all errors, $name", run(PanSimulation.steady(v), shake, ALL_ERRORS, Setup(lookAhead = n)))
+        row("hold, pan 30, hold", run(PanSimulation.holdPanHold(30.0), shake, err, Setup(lookAhead = n)))
+        row("pan 21, phone upright, shaky (2.4 deg/s)", run(PanSimulation.steady(21.0), shake.copy(tremorDegS = 2.4), err, Setup(lookAhead = n, frame = 1080.0)))
+    }
     head("Crop (pan 21 px/frame)")
     for (c in listOf(0.06, 0.08, 0.10, 0.12, 0.15, 0.20)) row("${(c * 100).toInt()}%", run(PanSimulation.steady(21.0), shake, err, Setup(crop = c)))
     head("How shaky the hand is (pan 21 px/frame)")
@@ -91,7 +99,7 @@ fun main(args: Array<String>) {
     for (n in listOf(0.02, 0.05)) row("gyro noise $n deg/s/rtHz", run(PanSimulation.steady(21.0), shake, err.copy(gyroNoise = n), Setup()))
     for (b in listOf(0.2, 1.0)) row("gyro bias $b deg/s", run(PanSimulation.steady(21.0), shake, err.copy(biasDegS = b), Setup()))
     for (o in listOf(0.1, 0.3, 0.6, 0.9)) row("optical stab. unseen, takes out ${(o * 100).toInt()}%", run(PanSimulation.steady(21.0), shake, err.copy(ois = o), Setup()))
-    val all = PanSimulation.Errors(gyroNoise = 0.015, biasDegS = 0.1, latencyMs = 5.0, focalScale = 0.95, ois = 0.05, lensPlayPx = 0.6)
+    val all = ALL_ERRORS
     for ((v, n) in speeds) row("all together (see README), $n", run(PanSimulation.steady(v), shake, all, Setup()))
     row("all together, phone upright, pan 21", run(PanSimulation.steady(21.0), shake, all, Setup(frame = 1080.0)))
     row("optical stab. 90% alone, no gyro", run(PanSimulation.steady(21.0), shake, err.copy(ois = 0.9), Setup(), stabilize = false))
@@ -110,7 +118,7 @@ private fun clips(args: Array<String>) {
         for (i in dx.indices) angle[i + 1] = angle[i] + (dx[i]?.takeIf { it.isFinite() } ?: 0.0)
         val n = File(f).nameWithoutExtension
         row("$n as recorded", PanSimulation.score(listOf(PanSimulation.motion(angle, 1.0))) to 0.0)
-        for (la in listOf(0, 15)) {
+        for (la in listOf(0, 10, 15)) {
             val p = PanSimulation.plan(angle, limit, la)
             row("$n, look-ahead $la", PanSimulation.score(listOf(PanSimulation.motion(p, 1 / 0.88))) to PanSimulation.used(angle, p, limit))
         }

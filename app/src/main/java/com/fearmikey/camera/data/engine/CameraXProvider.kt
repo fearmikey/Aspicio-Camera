@@ -81,8 +81,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
 import com.fearmikey.camera.data.engine.stabilizer.GyroSource
+import com.fearmikey.camera.data.engine.stabilizer.SmoothPanCheck
 import com.fearmikey.camera.data.engine.stabilizer.SmoothPanEffect
 import com.fearmikey.camera.data.engine.stabilizer.SmoothPanProcessor
+import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget
 import com.fearmikey.camera.domain.stabilizer.SmoothPanPolicy
 
 class CameraXProvider(
@@ -201,6 +203,10 @@ class CameraXProvider(
     private val isPanoramaActive: Boolean get() = panoramaSession != null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    init {
+        scope.launch { SmoothPanCheck.speed.collect { smoothPanMayHaveChanged() } }
+    }
 
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastSurfaceProvider: Preview.SurfaceProvider? = null
@@ -663,12 +669,20 @@ class CameraXProvider(
         if (smoothPan !== smoothBound) smoothPan?.release()
         if (smooth != null && smooth !== smoothBound && smooth !== smoothPan) smooth.release()
         smoothPan = smoothBound
+        if (currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN) {
+            smoothPanReady?.release()
+            smoothPanReady = null
+        }
         camera = bound
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = bound?.cameraInfo
         bound?.cameraInfo?.cameraState?.observe(lifecycleOwner, cameraOpenObserver)
         // A degraded (essentials-only) session never counts as matching, so the next change rebinds.
-        boundSpec = if (bound != null && !degraded) spec else null
+        // Without Smooth pan because it is still starting: bound again once it is ready.
+        boundSpec = if (bound != null && !degraded) spec.copy(smoothPan = spec.smoothPan && smoothPanStarting == null) else null
+        if (bound != null && currentPrefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN) {
+            SmoothPanCheck.request(context, delayMs = 2_000)
+        }
         boundPreview = if (bound != null) preview else null
         boundUseCases = useCases.toList()
         // Runs on the main thread: a slow bind is UI jank (e.g. restoring after a Camera2 recording).
@@ -714,8 +728,6 @@ class CameraXProvider(
     /** The app's own stabilizer on the bound recorder's stream (Smooth pan); null = not in use. */
     @Volatile private var smoothPan: SmoothPanProcessor? = null
 
-    /** Smooth pan failed on this phone: Standard until the setting is changed or the app restarts. */
-    private var smoothPanFailed = false
     private var loggedSmoothPan: String? = null
 
     private fun smoothPanWanted(prefs: UserPreferences, selector: CameraSelector?): Boolean {
@@ -727,7 +739,11 @@ class CameraXProvider(
                 fps = prefs.videoFrameRate.fps,
                 hdr = prefs.hdrVideo,
             )
-        ) ?: "it failed earlier".takeIf { smoothPanFailed }
+        ) ?: "its graphics setup is still running".takeIf { smoothPanStarting != null }
+            ?: SmoothPanCheck.speed.value.let { speed ->
+                val forced = SmoothPanCheck.forced(context) && speed != SmoothPanBudget.Speed.Unusable
+                SmoothPanBudget.refusal(speed).takeUnless { forced }
+            }
         if (prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN) logSmoothPan(refusal)
         return refusal == null
     }
@@ -748,21 +764,77 @@ class CameraXProvider(
                 sharedClock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
                     android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
                 opticalModes = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),
-                lowMemory = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice,
             )
         )
         val orientation = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         logSmoothPan(refusal)
-        when {
-            refusal != null -> null
-            smoothPan != null -> smoothPan!!.also { it.camera(info.cameraId, orientation) }
-            else -> SmoothPanProcessor(context, ::onSmoothPanFailure).also { releaseSmoothPanWith(lastLifecycleOwner) }
-                .takeIf { it.prepare(info.cameraId, orientation) }
-        }.also { if (it == null && refusal == null) smoothPanFailed = true }
+        val processor = if (refusal != null) null else smoothPan ?: smoothPanReady ?: newSmoothPan()
+        if (processor === smoothPanReady) smoothPanReady = null
+        when (processor?.startedSoon()) {
+            true -> processor.also { it.camera(info.cameraId, orientation) }
+            false -> {
+                SmoothPanCheck.failed()
+                processor.release()
+                null
+            }
+            null -> {
+                // Slow to start: Standard for now, and Smooth pan as soon as it is ready.
+                if (processor != null) awaitSmoothPan(processor)
+                null
+            }
+        }
     } catch (e: Exception) {
         Log.w(TAG, "Smooth pan: using Standard instead, setup failed", e)
-        smoothPanFailed = true
+        SmoothPanCheck.failed()
         null
+    }
+
+    /** Its GL setup is still running; the camera is bound without it meanwhile. */
+    private var smoothPanStarting: SmoothPanProcessor? = null
+    /** Set up, and not bound yet. */
+    private var smoothPanReady: SmoothPanProcessor? = null
+
+    private fun awaitSmoothPan(processor: SmoothPanProcessor) {
+        if (smoothPanStarting != null) return
+        smoothPanStarting = processor
+        processor.whenStarted(mainExecutor) { ok ->
+            if (smoothPanStarting !== processor) return@whenStarted // let go of meanwhile
+            smoothPanStarting = null
+            if (ok) smoothPanReady = processor else processor.release()
+            if (!ok) SmoothPanCheck.failed()
+            smoothPanMayHaveChanged()
+        }
+    }
+
+    /** With as much look-ahead as the free memory allows; null (logged) when it doesn't at all. */
+    private fun newSmoothPan(): SmoothPanProcessor? {
+        val manager = context.getSystemService(android.app.ActivityManager::class.java)
+        val memory = android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        val forced = SmoothPanCheck.forced(context)
+        val fits = SmoothPanBudget.lookAhead(manager.isLowRamDevice, memory.availMem, memory.threshold, 1920, 1080)
+        val lookAhead = fits ?: SmoothPanBudget.LOOK_AHEADS.last().takeIf { forced }
+        Log.i(TAG, "Smooth pan: ${memory.availMem / 1_000_000} MB free (Android's limit ${memory.threshold / 1_000_000}, low-RAM phone " +
+            "${manager.isLowRamDevice}) -> ${lookAhead?.let { "$it frames of look-ahead" } ?: "too little, using Standard"}${if (forced) ", forced" else ""}")
+        SmoothPanCheck.memoryShort(fits == null)
+        if (lookAhead == null) return null
+        releaseSmoothPanWith(lastLifecycleOwner)
+        return SmoothPanProcessor(context, lookAhead, ::onSmoothPanFailure, SmoothPanCheck::fellBehind)
+    }
+
+    /** The speed check, the GL setup or a clip changed whether Smooth pan can run: binds again if so. */
+    private fun smoothPanMayHaveChanged() {
+        if (activeRecording != null || camera == null) return
+        if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode) &&
+            currentPrefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN &&
+            smoothPanWanted(currentPrefs, lastCameraSelector) != (boundSpec?.smoothPan == true)
+        ) rebind()
+    }
+
+    private fun letGoOfSmoothPan() {
+        listOfNotNull(smoothPan, smoothPanStarting, smoothPanReady).distinct().forEach { it.release() }
+        smoothPan = null
+        smoothPanStarting = null
+        smoothPanReady = null
     }
 
     private var smoothPanOwner: LifecycleOwner? = null
@@ -773,8 +845,7 @@ class CameraXProvider(
         smoothPanOwner = owner
         owner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
-                smoothPan?.release()
-                smoothPan = null
+                letGoOfSmoothPan()
                 smoothPanOwner = null
             }
         })
@@ -783,9 +854,9 @@ class CameraXProvider(
     /** Any thread. Without a recording Standard takes over at once, else after it. */
     private fun onSmoothPanFailure(reason: String) {
         mainExecutor.execute {
-            smoothPanFailed = true
             Log.w(TAG, "Smooth pan: using Standard from now on, $reason")
-            if (activeRecording == null && smoothPan != null) rebind()
+            SmoothPanCheck.failed()
+            smoothPanMayHaveChanged()
         }
     }
 
@@ -1217,7 +1288,6 @@ class CameraXProvider(
         val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) || fpsChanged
         if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
         val underwaterChanged = prefs.underwater != currentPrefs.underwater
-        if (prefs.videoStabilization != currentPrefs.videoStabilization) smoothPanFailed = false
         // The app's own stabilizer sits in the recorder's stream (build time).
         val smoothPanChanged = smoothPanWanted(prefs, lastCameraSelector) != smoothPanWanted(currentPrefs, lastCameraSelector)
         currentPrefs = prefs
@@ -1385,6 +1455,7 @@ class CameraXProvider(
         if (withAudio) pending.withAudioEnabled()
         Log.i(TAG, "Recording: " + videoFormatNote())
         val stabilizer = smoothPan
+        SmoothPanCheck.recording(true)
         stabilizer?.startClip(videoValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty())
         pauseWanted = false
         Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${effectiveStabilization()}" +
@@ -1395,6 +1466,7 @@ class CameraXProvider(
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
                     stabilizer?.endClip()
+                    SmoothPanCheck.recording(false)
                     // The zoom may have changed during the clip, which kept its stabilization.
                     checkStabilizationSoon()
                     val callback = videoCompletedCallback
@@ -1417,7 +1489,7 @@ class CameraXProvider(
                         // Report once: to whoever stopped the recording, else to the starter.
                         if (stopError != null) stopError(error) else onError(error)
                     }
-                    if (smoothPanFailed && smoothPan != null && activeRecording == null) rebind()
+                    smoothPanMayHaveChanged()
                 }
             }
         }
@@ -2222,8 +2294,7 @@ class CameraXProvider(
 
     override fun unbind() {
         cameraProvider?.unbindAll()
-        smoothPan?.release()
-        smoothPan = null
+        letGoOfSmoothPan()
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = null
         camera = null

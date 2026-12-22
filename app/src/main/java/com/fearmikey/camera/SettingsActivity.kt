@@ -60,6 +60,8 @@ import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
 import com.fearmikey.camera.domain.model.VideoStabilization
+import com.fearmikey.camera.data.engine.stabilizer.SmoothPanCheck
+import com.fearmikey.camera.ui.settings.smoothPanNote
 import com.fearmikey.camera.domain.model.VideoResolution
 import com.fearmikey.camera.domain.model.VolumeKeyAction
 import com.fearmikey.camera.domain.model.ZoomEnhance
@@ -217,7 +219,7 @@ class SettingsActivity : ComponentActivity() {
                     onSaveMode = { scope.launch { repository.updateSaveMode(it) } },
                     onVideoResolution = { scope.launch { repository.updateVideoResolution(it) } },
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
-                    onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
+                    onVideoStabilization = { if (it == VideoStabilization.SMOOTH_PAN) SmoothPanCheck.recheck(this); scope.launch { repository.updateVideoStabilization(it) } },
                     onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
@@ -379,7 +381,8 @@ fun SettingsList(
             SettingsGroup("Video") {
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
-                SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
+                val panNote = smoothPanNote(prefs.videoStabilization)
+                SettingsItem(Icons.Outlined.Vibration, "Stabilization", listOfNotNull(prefs.videoStabilization.label, panNote).joinToString(". "), onClick = { dialog = SettingsDialog.STABILIZATION })
                 // Debuggable builds only, once Smooth pan has recorded something.
                 val panData = remember(prefs.videoStabilization) { SmoothPanShare.files(context) }
                 if (panData.isNotEmpty()) {

@@ -28,6 +28,12 @@ stabilization, when on, takes out a share of the shake above 0.5 Hz without the 
 "All together" = gyro noise 0.015 deg/s/rtHz, bias 0.1 deg/s, clock off by 5 ms, focal length x0.95,
 5% unseen lens movement, 0.6 px of lens play.
 
+## Look-ahead and memory
+
+15 frames of look-ahead need 141 MB at 1080p. With 10 (99 MB) or 8 (82 MB) the planner still has no
+jumps and stays under Strong's jitter with nominal errors, so phones with less free memory use those
+(`SmoothPanBudget`). At 5 a shaky upright phone is clearly worse; it isn't offered.
+
 ## Limits
 
 - Phone clips replayed as camera motion already went through a stabilizer, so they aren't raw shake,

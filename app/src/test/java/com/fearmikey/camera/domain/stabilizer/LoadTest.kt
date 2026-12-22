@@ -1,0 +1,142 @@
+package com.fearmikey.camera.domain.stabilizer
+
+import com.fearmikey.camera.domain.stabilizer.LoadGovernor.Phase
+import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget.Speed
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LoadTest {
+    private val mb = 1_000_000L
+
+    private fun lookAhead(availableMb: Long, thresholdMb: Long = 300, lowRam: Boolean = false) =
+        SmoothPanBudget.lookAhead(lowRam, availableMb * mb, thresholdMb * mb, 1920, 1080)
+
+    @Test fun `memory decides how far ahead it looks`() {
+        assertEquals(15, lookAhead(8000))
+        assertEquals(15, lookAhead(750))
+        assertEquals(10, lookAhead(720))
+        assertEquals(8, lookAhead(690))
+        assertNull(lookAhead(650))
+        assertNull(lookAhead(200))
+        assertNull("low-RAM phone", lookAhead(8000, lowRam = true))
+        assertEquals(141, SmoothPanBudget.bytes(15, 1920, 1080) / mb)
+    }
+
+    @Test fun `every look-ahead on offer meets the target`() {
+        val focal = PanSimulation.FOCAL_10X
+        val limit = PanStabilizer.CROP / 2 * 1920 / focal
+        for (n in SmoothPanBudget.LOOK_AHEADS) for ((speed, strong) in listOf(12.0 to 1.02, 21.0 to 2.69, 40.0 to 8.92)) {
+            val score = PanSimulation.score(List(5) {
+                val a = PanSimulation.axis(8.0, PanSimulation.steady(speed), PanSimulation.Shake(), PanSimulation.Errors(), focal, kotlin.random.Random(it))
+                val p = PanSimulation.plan(a.gyro, limit, n)
+                PanSimulation.motion(PanSimulation.shown(a, p, 1.0), focal / (1 - PanStabilizer.CROP))
+            })
+            assertEquals("$n at $speed", 0.0, score.jumpsPerSecond, 0.0)
+            assertTrue("$n at $speed: ${score.jitter}", score.jitter < strong)
+        }
+    }
+
+    @Test fun `the speed check ignores the warm-up and single slow frames`() {
+        assertEquals(3.0, SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 3.0, 25.0, 3.0, 2.0))!!, 0.0)
+        assertNull(SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0)))
+        assertTrue(SmoothPanBudget.fastEnough(11.0))
+        assertFalse(SmoothPanBudget.fastEnough(11.1))
+    }
+
+    @Test fun `settings say why Standard records`() {
+        assertNull(SmoothPanBudget.explanation(Speed.Enough(3.0), memoryShort = false))
+        assertNull(SmoothPanBudget.refusal(Speed.Enough(3.0)))
+        for (s in listOf(Speed.Unknown, Speed.TooSlow(40.0), Speed.Unusable, Speed.FellBehind)) {
+            assertNotNull(SmoothPanBudget.refusal(s))
+            assertTrue(SmoothPanBudget.explanation(s, false)!!.contains("Standard"))
+        }
+        assertTrue(SmoothPanBudget.explanation(Speed.Enough(3.0), memoryShort = true)!!.contains("memory"))
+    }
+
+    private val frame = 33_333_333L
+
+    /** The camera shoots every frame of [frames]; the ones [arrives] says get through, each costing [spentMs]. */
+    private fun LoadGovernor.run(frames: IntRange, step: Long = frame, spentMs: (Int) -> Double = { 6.0 }, arrives: (Int) -> Boolean = { true }) {
+        for (i in frames) {
+            camera(i * step + 1)
+            if (arrives(i)) {
+                arrive(i * step + 1)
+                spent((spentMs(i) * 1e6).toLong())
+            }
+        }
+    }
+
+    @Test fun `a phone that keeps up is left alone, hiccups included`() {
+        val g = LoadGovernor()
+        // Every three seconds a hiccup: 120 ms for one frame, and the three after it are lost.
+        g.run(0..900, spentMs = { if (it % 100 == 49) 120.0 else 12.0 }) { it % 100 !in 50..52 }
+        assertEquals(Phase.STEADY, g.phase)
+        assertEquals(27, g.missed)
+    }
+
+    @Test fun `a dark scene where the camera slows down is not falling behind`() {
+        val g = LoadGovernor()
+        g.run(0..100)
+        val h = LoadGovernor()
+        h.run(0..100, step = 66_666_666L, spentMs = { 12.0 })
+        assertEquals(Phase.STEADY, g.phase)
+        assertEquals(Phase.STEADY, h.phase)
+        assertEquals(0, h.missed)
+    }
+
+    @Test fun `losing every third frame for good gives up stabilizing`() {
+        val g = LoadGovernor()
+        g.run(0..300)
+        assertEquals(Phase.STEADY, g.phase)
+        g.run(301..420, spentMs = { 25.0 }) { it % 3 != 0 }
+        assertEquals(Phase.EASING, g.phase)
+        g.eased(); assertEquals(Phase.DRAINING, g.phase)
+        g.drained(); assertEquals(Phase.DIRECT, g.phase)
+        // Still behind (a slow encoder): nothing else changes.
+        g.run(421..600, spentMs = { 60.0 }) { it % 2 == 0 }
+        assertEquals(Phase.DIRECT, g.phase)
+    }
+
+    @Test fun `a thread that never rests gives up before frames get lost`() {
+        val g = LoadGovernor()
+        g.run(0..60, spentMs = { 32.0 })
+        assertEquals(Phase.EASING, g.phase)
+        assertEquals(0, g.missed)
+    }
+
+    @Test fun `a phone that manages one frame per second notices too`() {
+        val g = LoadGovernor()
+        g.run(0..150, spentMs = { 990.0 }) { it % 30 == 0 }
+        assertEquals(Phase.EASING, g.phase)
+        assertTrue(g.missed > 100)
+    }
+
+    @Test fun `results that come late are not missed frames`() {
+        val g = LoadGovernor()
+        for (i in 0..200) {
+            g.arrive(i * frame + 1)
+            g.spent(5_000_000L)
+            if (i >= 9) g.camera((i - 9) * frame + 1)
+        }
+        assertEquals(Phase.STEADY, g.phase)
+        assertEquals(0, g.missed)
+    }
+
+    @Test fun `a pause ends the easing`() {
+        val g = LoadGovernor()
+        g.run(0..60, spentMs = { 33.0 })
+        g.drained()
+        assertEquals(Phase.DIRECT, g.phase)
+    }
+
+    @Test fun `forced to go on it keeps stabilizing what arrives`() {
+        val g = LoadGovernor(mayGiveUp = false)
+        g.run(0..200, spentMs = { 60.0 }) { it % 2 == 0 }
+        assertEquals(Phase.STEADY, g.phase)
+        assertTrue(g.missed > 90)
+    }
+}

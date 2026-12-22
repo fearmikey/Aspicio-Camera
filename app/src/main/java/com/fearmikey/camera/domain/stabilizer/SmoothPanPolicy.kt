@@ -17,7 +17,6 @@ object SmoothPanPolicy {
         val sharedClock: Boolean,
         /** LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, null or empty without optical stabilization. */
         val opticalModes: IntArray?,
-        val lowMemory: Boolean,
     )
 
     /** Null when Smooth pan can run, else why not (for the log). */
@@ -37,7 +36,6 @@ object SmoothPanPolicy {
             // The lens would move the picture without the gyro knowing: correcting for shake it already
             // took out puts that shake back in.
             "optical stabilization can't be turned off"
-        d.lowMemory -> "low-memory phone"
         else -> null
     }
 
