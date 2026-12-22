@@ -442,6 +442,8 @@ class CameraXProvider(
         // a frame still in the works cannot reappear after the clear.
         portraitAnalyzer?.close()
         portraitAnalyzer = null
+        processor.setPortraitOpen(wantPortraitFaces)
+        if (!wantPortraitFaces) scope.launch(Dispatchers.Default) { processor.releasePortrait() }
         portraitFacesListener?.let { l -> mainExecutor.execute { l(PortraitFaceFrame.EMPTY) } }
         if (wantGesture || wantCodes || wantPortraitFaces || wantDocuments) {
             gestureAnalyzer?.close()
@@ -2030,12 +2032,15 @@ class CameraXProvider(
 
     /**
      * Captures in memory, decodes, and returns an upright bitmap (mirrored for selfies if
-     * requested), downscaled in the same pass to at most [maxPixels].
+     * requested), downscaled in the same pass to at most [maxPixels]. The frame stays open until
+     * the bitmap is ready, so that a shot without enough memory still has its JPEG.
      */
     private fun captureUprightBitmap(
         onBitmap: suspend (Bitmap) -> Unit,
         onError: (Exception) -> Unit,
         maxPixels: Long = Long.MAX_VALUE,
+        /** Memory ran out before the bitmap was ready: saves the camera's JPEG instead. Null = the shot fails. */
+        onOutOfMemory: (suspend (ImageProxy) -> Unit)? = null,
     ) {
         val capture = imageCapture ?: run {
             setShutterDone()
@@ -2047,10 +2052,9 @@ class CameraXProvider(
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
-                    try {
+                    val ready = try {
                         val raw = image.toBitmap()
                         val rotation = image.imageInfo.rotationDegrees
-                        image.close()
                         val pixels = raw.width.toLong() * raw.height
                         val scale = if (pixels > maxPixels) {
                             kotlin.math.sqrt(maxPixels.toDouble() / pixels).toFloat()
@@ -2064,9 +2068,21 @@ class CameraXProvider(
                             Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
                                 .also { if (it !== raw) raw.recycle() }
                         } else raw
-                        onBitmap(cropToViewfinder(upright))
+                        cropToViewfinder(upright)
                     } catch (e: Exception) {
+                        withContext(Dispatchers.Main) { onError(e) }
+                        null
+                    } catch (e: OutOfMemoryError) {
+                        Log.e(TAG, "No memory to decode the photo", e)
+                        if (onOutOfMemory != null) onOutOfMemory(image)
+                        else withContext(Dispatchers.Main) { onError(Exception("Not enough memory", e)) }
+                        null
+                    } finally {
                         image.close()
+                    }
+                    try {
+                        if (ready != null) onBitmap(ready)
+                    } catch (e: Exception) {
                         withContext(Dispatchers.Main) { onError(e) }
                     }
                 }
@@ -2118,7 +2134,14 @@ class CameraXProvider(
                     }
                     // "Save depth for other apps": the unblurred photo goes into the depth photo,
                     // so it is encoded before the blur (which works on the bitmap in place).
-                    val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
+                    val originalJpeg = if (saveDepth) {
+                        try {
+                            jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY)
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "Portrait depth: no memory for the photo without blur", e)
+                            null
+                        }
+                    } else null
                     val depthBuffer = if (saveDepth) {
                         val (w, h) = DynamicDepth.depthSize(bitmap.width, bitmap.height)
                         PortraitSegmenter.DepthBuffer(w, h)
@@ -2153,7 +2176,32 @@ class CameraXProvider(
             withContext(Dispatchers.Main) {
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
-        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS)
+        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
+            saveUnprocessed(image, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
+        })
+    }
+
+    /**
+     * The photo of a shot that ran out of memory: the camera's own JPEG from [image] (the caller
+     * closes it), full size and as the sensor delivered it, without the app's processing.
+     */
+    private suspend fun saveUnprocessed(
+        image: ImageProxy,
+        prefix: String,
+        location: Location?,
+        takenAt: Long,
+        onSuccess: (String) -> Unit,
+        onError: (Exception) -> Unit,
+        mirrored: Boolean = false,
+    ) {
+        val uri = if (!PhotoColor.isJpegFormat(image.format)) null else {
+            Log.w(TAG, "Saving the camera's JPEG as it is (${image.width}x${image.height})")
+            val jpeg = image.planes[0].buffer.duplicate().apply { rewind() }
+            mediaSaver.saveCameraJpeg(jpeg, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
+        }
+        withContext(Dispatchers.Main) {
+            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+        }
     }
 
     /** [bitmap] as JPEG bytes in memory. */
@@ -2227,12 +2275,15 @@ class CameraXProvider(
                         // The frame goes back to CameraX as soon as it is binned: an enhanced
                         // photo is finished long after the next shots.
                         val binned = try {
-                            processor.processPixelBinning(image)
-                                ?.let { cropToViewfinder(it, extra) }
-                                ?: throw Exception("Pixel binning failed")
+                            processor.processPixelBinning(image)?.let { cropToViewfinder(it, extra) }
+                                .also { if (it == null) saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError) }
+                        } catch (e: OutOfMemoryError) {
+                            Log.e(TAG, "No memory for the 12 MP photo", e)
+                            saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError)
+                            null
                         } finally {
                             image.close()
-                        }
+                        } ?: return@launch
                         val plan = lensStops?.let {
                             ZoomEnhance.plan(
                                 binned.width, binned.height, zoom, it,

@@ -26,6 +26,8 @@
 #include "ZoomBurst.hpp"
 #include "ZoomEnhanceNet.hpp"
 
+#include <malloc.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1006,21 +1008,30 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPo
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-// The depth model (ONNX Runtime, PortraitDepthNet.cpp): both the photo's and the viewfinder's
-// session from the one file; ONNX Runtime copies what it keeps, so the buffer can be dropped.
+// The depth model (ONNX Runtime, PortraitDepthNet.cpp): the viewfinder's session (`preview`) or
+// the photo's; ONNX Runtime copies what it keeps, so the buffer can be dropped.
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPortraitDepthModel(
-        JNIEnv* env, jobject, jobject model) {
+        JNIEnv* env, jobject, jobject model, jboolean preview) {
     const void* bytes = model ? env->GetDirectBufferAddress(model) : nullptr;
     const jlong size = bytes ? env->GetDirectBufferCapacity(model) : 0;
     const auto t0 = std::chrono::steady_clock::now();
-    const bool ok = size > 0 && portrait::loadDepthModel(static_cast<const char*>(bytes), static_cast<size_t>(size));
+    const auto load = preview ? portrait::loadPreviewDepthModel : portrait::loadCaptureDepthModel;
+    const bool ok = size > 0 && load(static_cast<const char*>(bytes), static_cast<size_t>(size));
     if (ok) {
-        LOGI("Portrait: depth model loaded in %.0f ms", millisSince(t0));
+        LOGI("Portrait: %s depth model loaded in %.0f ms", preview ? "viewfinder" : "photo", millisSince(t0));
     } else {
         LOGE("Portrait: depth model failed to load (%lld bytes)", static_cast<long long>(size));
     }
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// Frees Portrait's networks (waits for runs in progress) and hands the memory back to Android.
+JNIEXPORT void JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeUnloadPortraitModels(JNIEnv*, jobject) {
+    portrait::unloadDepthModel();
+    portrait::unloadSegmentationModel();
+    mallopt(M_PURGE, 0);
 }
 
 namespace {

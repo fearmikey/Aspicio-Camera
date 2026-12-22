@@ -34,6 +34,15 @@ internal fun readAssetDirect(context: Context, path: String): ByteBuffer =
     }
 
 /**
+ * An asset mapped into memory: Android reads its pages when they are touched and can drop them
+ * again, so parsing a 99 MB model doesn't need another 99 MB. Same condition as [readAssetDirect].
+ */
+internal fun mapAsset(context: Context, path: String): ByteBuffer =
+    context.assets.openFd(path).use { fd ->
+        fd.createInputStream().use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) }
+    }
+
+/**
  * Facade over the image processing pipelines:
  *  - GPU pixel binning (GLSL, [GpuImageProcessor])
  *  - Night mode stacking ([NightStacker], OpenCV)
@@ -46,7 +55,7 @@ class ImageProcessor(
     private val context: Context,
     private val portraitSegmenter: PortraitSegmenter = PortraitSegmenter(
         loadModel = { readAssetDirect(context, PortraitSegmenter.MODEL_ASSET) },
-        loadDepthModel = { readAssetDirect(context, PortraitSegmenter.DEPTH_MODEL_ASSET) },
+        loadDepthModel = { mapAsset(context, PortraitSegmenter.DEPTH_MODEL_ASSET) },
     ),
     private val gpuProcessor: GpuImageProcessor = GpuImageProcessor(),
     private val zoomEnhancer: ZoomEnhancer = ZoomEnhancer(
@@ -101,6 +110,14 @@ class ImageProcessor(
         }
         return out
     }
+
+    /** Whether Portrait is the current mode; when it no longer is, follow with [releasePortrait]. */
+    fun setPortraitOpen(open: Boolean) {
+        portraitSegmenter.open = open
+    }
+
+    /** Frees Portrait's networks once nothing needs them (off the main thread). */
+    fun releasePortrait() = portraitSegmenter.releaseIfUnused()
 
     /** Loads Portrait's segmentation model if it isn't yet (off the main thread). */
     fun preparePortrait() = portraitSegmenter.prepare()

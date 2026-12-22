@@ -1309,6 +1309,8 @@ class Camera2Provider(
         val location = locationProvider()
         // Frames by bracket index, so a missing one can't shift the order fusion expects.
         val frames = arrayOfNulls<Bitmap>(HDR_EV_STOPS.size)
+        // The JPEG of a frame there was no memory to decode, and its bracket index.
+        var spare: Pair<Int, ByteArray>? = null
         // Brackets accounted for: images that arrived plus frames reported lost.
         var received = 0
         // Merging runs once: when every bracket is accounted for, or from the watchdog with
@@ -1332,15 +1334,25 @@ class Camera2Provider(
             val got = frames.filterNotNull()
             Log.i(TAG, "HDR: merging ${got.size}/${HDR_EV_STOPS.size} frames ($why)")
             try {
-                val fused = when (HdrBracket.mergeFor(got.size)) {
-                    HdrBracket.Merge.FUSE -> fuseWithFallback(got)
-                    HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
-                    HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                val uri = if (HdrBracket.preferSpare(got.size, spare?.first, HDR_EV_STOPS.size)) {
+                    Log.w(TAG, "HDR: no memory to merge; saving one frame as the camera made it")
+                    mediaSaver.saveCameraJpeg(java.nio.ByteBuffer.wrap(spare!!.second), "HDR", location, rotation)
+                } else try {
+                    val fused = when (HdrBracket.mergeFor(got.size)) {
+                        HdrBracket.Merge.FUSE -> fuseWithFallback(got)
+                        HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
+                        HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                    }
+                    reportProgress(PROGRESS_MERGED)
+                    val upright = finishBitmap(rotate(fused, rotation), chars)
+                    mediaSaver.saveJpeg(upright, "HDR", location).also { upright.recycle() }
+                } catch (e: OutOfMemoryError) {
+                    // The normal exposure needs no more memory: it is turned by its EXIF tag.
+                    Log.e(TAG, "HDR: out of memory; saving the normal exposure only", e)
+                    val keep = got[HdrBracket.fallbackFrameIndex(got.size)]
+                    got.forEach { if (it !== keep) it.recycle() }
+                    mediaSaver.saveJpeg(keep, "HDR", location, rotationDegrees = rotation)
                 }
-                reportProgress(PROGRESS_MERGED)
-                val upright = finishBitmap(rotate(fused, rotation), chars)
-                val uri = mediaSaver.saveJpeg(upright, "HDR", location)
-                upright.recycle()
                 if (uri != null) {
                     reportProgress(1f)
                     onSuccess(uri.toString())
@@ -1362,7 +1374,17 @@ class Camera2Provider(
 
         reader.setOnImageAvailableListener({ r ->
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
-            val bitmap = image.use { decodeJpeg(it) }?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
+            val bitmap = image.use {
+                try {
+                    decodeJpeg(it)?.also { b -> if (p3) ImageTags.tag(b, ImageTags.displayP3) }
+                } catch (e: OutOfMemoryError) {
+                    Log.e(TAG, "HDR: no memory to decode frame $received", e)
+                    if (HdrBracket.keepAsSpare(received, spare?.first, HDR_EV_STOPS.size)) {
+                        spare = jpegBytes(it)?.let { jpeg -> received to jpeg }
+                    }
+                    null
+                }
+            }
             if (finished.get()) {
                 bitmap?.recycle()
                 return@setOnImageAvailableListener
@@ -1439,14 +1461,14 @@ class Camera2Provider(
      */
     private fun fuseWithFallback(frames: List<Bitmap>): Bitmap {
         val start = System.currentTimeMillis()
-        processor.fuseHdrFrames(frames)?.let {
+        fuseOrNull(frames)?.let {
             Log.i(TAG, "HDR: fused at full size in ${System.currentTimeMillis() - start} ms")
             return it
         }
         HdrBracket.fallbackSize(frames[0].width, frames[0].height)?.let { (w, h) ->
             val small = frames.map { Bitmap.createScaledBitmap(it, w, h, true) }
             try {
-                processor.fuseHdrFrames(small)?.let {
+                fuseOrNull(small)?.let {
                     Log.w(TAG, "HDR: full-size fusion failed; fused at ${w}x$h in ${System.currentTimeMillis() - start} ms")
                     return it
                 }
@@ -1456,6 +1478,13 @@ class Camera2Provider(
         }
         Log.w(TAG, "HDR: fusion failed; saving the normal exposure only")
         return frames[HdrBracket.fallbackFrameIndex(frames.size)].copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    private fun fuseOrNull(frames: List<Bitmap>): Bitmap? = try {
+        processor.fuseHdrFrames(frames)
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "HDR: no memory to fuse ${frames[0].width}x${frames[0].height}", e)
+        null
     }
 
     /** Sets a manual exposure [ev] stops away from the metered exposure. */
@@ -1684,6 +1713,14 @@ class Camera2Provider(
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inMutable = false
         })?.let { ImageTags.normalizeDecoded(it) }
+    }
+
+    /** A camera JPEG's bytes, or null when there isn't even room for those. */
+    private fun jpegBytes(image: Image): ByteArray? = try {
+        val buffer = image.planes[0].buffer.duplicate().apply { rewind() }
+        ByteArray(buffer.remaining()).also { buffer.get(it) }
+    } catch (e: OutOfMemoryError) {
+        null
     }
 
     private fun rotate(bitmap: Bitmap, degrees: Int): Bitmap {

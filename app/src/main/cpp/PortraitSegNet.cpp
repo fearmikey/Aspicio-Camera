@@ -34,6 +34,11 @@ bool loadSegmentationModel(const char* data, size_t size) {
     }
 }
 
+void unloadSegmentationModel() {
+    std::lock_guard<std::mutex> lock(gMutex);
+    gNet = cv::dnn::Net();
+}
+
 bool segmentationModelLoaded() {
     std::lock_guard<std::mutex> lock(gMutex);
     return !gNet.empty();

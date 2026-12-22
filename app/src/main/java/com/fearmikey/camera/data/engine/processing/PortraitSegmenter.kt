@@ -19,10 +19,13 @@ import java.util.Locale
  * snaps the matte to real edges, and the blur is a lens-style disc with highlight bloom and
  * matched grain. See `PortraitSegNet.cpp`, `PortraitDepthNet.cpp` and `PortraitEngine.cpp`.
  *
+ * The networks take several hundred MB, so they are loaded when first used and freed again once
+ * Portrait is left ([open]) and its last photo is finished ([releaseIfUnused]).
+ *
  * @param loadModel Returns the content of the [MODEL_ASSET] file in a direct buffer. Called
- *   once, before the first live-blur frame or shot.
- * @param loadDepthModel Likewise for [DEPTH_MODEL_ASSET]. Called once, by the first shot or the
- *   viewfinder's first depth run, whichever comes first.
+ *   before the first live-blur frame or shot.
+ * @param loadDepthModel Likewise for [DEPTH_MODEL_ASSET]. Called by the viewfinder's first depth
+ *   run and by the first shot: each has its own session, opened when it is needed.
  */
 class PortraitSegmenter(
     private val loadModel: () -> ByteBuffer,
@@ -61,11 +64,22 @@ class PortraitSegmenter(
             internal set
     }
 
+    /** Portrait is the current mode: the networks may be loaded and are kept. */
+    @Volatile var open = false
+
+    // Guarded by this object's lock, like everything that loads or frees a network.
+    private var shots = 0
     private var modelTried = false
     private var depthModelTried = false
+    private var previewDepthModelTried = false
 
     /** Head boxes (normalized, largest first) of the people [applyBokeh] will keep sharp. */
-    fun findFaces(source: Bitmap): List<RectF> = FaceLocator.findFaces(source)
+    fun findFaces(source: Bitmap): List<RectF> = try {
+        FaceLocator.findFaces(source)
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "No memory to look for faces", e)
+        emptyList()
+    }
 
     /**
      * Blurs the background of [source] (in place, or in an ARGB_8888 copy of it) around the
@@ -84,8 +98,21 @@ class PortraitSegmenter(
         focus: PointF? = null,
         depthOut: DepthBuffer? = null,
     ): Result {
-        prepare()
-        prepareDepth()
+        synchronized(this) { shots++ }
+        try {
+            prepare()
+            prepareDepth()
+            return blur(source, faces, strength, focus, depthOut)
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "No memory for the blur; saving the photo without it", e)
+            return Result(source, Segmentation.FAILED, graded = false)
+        } finally {
+            synchronized(this) { shots-- }
+            releaseIfUnused()
+        }
+    }
+
+    private fun blur(source: Bitmap, faces: List<RectF>, strength: Float, focus: PointF?, depthOut: DepthBuffer?): Result {
         val working = if (source.config == Bitmap.Config.ARGB_8888 && source.isMutable) {
             source
         } else {
@@ -114,14 +141,28 @@ class PortraitSegmenter(
         return Result(working, segmentation, graded = flags and FLAG_GRADED != 0)
     }
 
+    /** Frees the networks unless Portrait is open or a shot is using them. Not on the main thread. */
+    @Synchronized
+    fun releaseIfUnused() {
+        if (open || shots > 0 || !(modelTried || depthModelTried || previewDepthModelTried)) return
+        NativeVisionBridge.nativeUnloadPortraitModels()
+        modelTried = false
+        depthModelTried = false
+        previewDepthModelTried = false
+        Log.i(TAG, "Portrait's networks freed")
+    }
+
+    /** Nothing may load any more: a viewfinder frame that was still being worked on when Portrait was left. */
+    private fun unused() = !open && shots == 0
+
     /**
-     * Hands the segmentation model to native code once (a few MB to read and parse: not on the
+     * Hands the segmentation model to native code (a few MB to read and parse: not on the
      * main thread). Without it every shot uses GrabCut and there is no live blur. Also called by
      * the viewfinder analysis before its first frame.
      */
     @Synchronized
     fun prepare() {
-        if (modelTried) return
+        if (modelTried || unused()) return
         modelTried = true
         val loaded = try {
             NativeVisionBridge.nativeLoadPortraitModel(loadModel())
@@ -132,26 +173,31 @@ class PortraitSegmenter(
         if (!loaded) Log.w(TAG, "Portrait segmentation model unavailable; using GrabCut")
     }
 
-    /**
-     * Hands the depth model (99 MB) to native code once, as both the photo's and the viewfinder's
-     * session (not on the main thread): with the first shot, or first the viewfinder's graded
-     * live blur ([preparePreviewDepth]).
-     */
+    /** Hands the depth model (99 MB) to native code as the photos' session (not on the main thread). */
     @Synchronized
     fun prepareDepth() {
-        if (depthModelTried) return
+        if (depthModelTried || unused()) return
         depthModelTried = true
+        openDepthModel(preview = false)
+    }
+
+    /** Likewise as the smaller session of the viewfinder's graded live blur. */
+    @Synchronized
+    fun preparePreviewDepth() {
+        if (previewDepthModelTried || unused()) return
+        previewDepthModelTried = true
+        openDepthModel(preview = true)
+    }
+
+    private fun openDepthModel(preview: Boolean) {
         val loaded = try {
-            NativeVisionBridge.nativeLoadPortraitDepthModel(loadDepthModel())
+            NativeVisionBridge.nativeLoadPortraitDepthModel(loadDepthModel(), preview)
         } catch (e: Throwable) { // also OutOfMemoryError: the blur is then uniform
             Log.w(TAG, "Cannot read the Portrait depth model: ${e.message}")
             false
         }
         if (!loaded) Log.w(TAG, "Portrait depth model unavailable; the blur will be uniform")
     }
-
-    /** The viewfinder's graded live blur uses the same model ([prepareDepth]). */
-    fun preparePreviewDepth() = prepareDepth()
 
     companion object {
         private const val TAG = "PortraitSegmenter"

@@ -10,6 +10,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import com.fearmikey.camera.domain.model.DynamicDepth
+import com.fearmikey.camera.domain.model.exifOrientation
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,6 +39,8 @@ class MediaSaver(private val context: Context) {
         userComment: String? = null,
         takenAt: Long = System.currentTimeMillis(),
         depth: DepthAttachment? = null,
+        /** Clockwise turn left to the EXIF orientation: [bitmap] isn't upright (no memory to turn it). */
+        rotationDegrees: Int = 0,
     ): Uri? {
         val now = takenAt
         val name = "${prefix}_" + FILE_DATE.format(Date(now))
@@ -56,8 +59,45 @@ class MediaSaver(private val context: Context) {
                     throw IllegalStateException("JPEG compression failed")
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
-            writeExif(uri, now, location, userComment)
+            writeExif(uri, now, location, userComment, rotationDegrees)
             if (depth != null) embedDepth(uri, depth)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            uri
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save $name", e)
+            resolver.delete(uri, null, null)
+            null
+        }
+    }
+
+    /**
+     * Saves a camera's [jpeg] as it is, without decoding it: the photo of a shot whose processing
+     * ran out of memory. Its pixels stay as the sensor delivered them; the EXIF orientation turns
+     * them by [rotationDegrees] and mirrors them for [mirrored].
+     */
+    fun saveCameraJpeg(
+        jpeg: java.nio.ByteBuffer,
+        prefix: String,
+        location: Location?,
+        rotationDegrees: Int,
+        mirrored: Boolean = false,
+        takenAt: Long = System.currentTimeMillis(),
+    ): Uri? {
+        val name = "${prefix}_" + FILE_DATE.format(Date(takenAt))
+        val values = newPhotoValues(prefix).apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.jpg")
+            put(MediaStore.MediaColumns.DATE_TAKEN, takenAt)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        return try {
+            resolver.openOutputStream(uri, "wt")?.use { out ->
+                val source = jpeg.duplicate()
+                val channel = java.nio.channels.Channels.newChannel(out)
+                while (source.hasRemaining()) channel.write(source)
+            } ?: throw IllegalStateException("Unable to open output stream")
+            writeExif(uri, takenAt, location, userComment = null, rotationDegrees, mirrored)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
         } catch (e: Exception) {
@@ -114,7 +154,10 @@ class MediaSaver(private val context: Context) {
         put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
     }
 
-    private fun writeExif(uri: Uri, timestamp: Long, location: Location?, userComment: String?) {
+    private fun writeExif(
+        uri: Uri, timestamp: Long, location: Location?, userComment: String?,
+        rotationDegrees: Int = 0, mirrored: Boolean = false,
+    ) {
         try {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 val exif = ExifInterface(pfd.fileDescriptor)
@@ -130,7 +173,7 @@ class MediaSaver(private val context: Context) {
                 exif.setAttribute(ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, subSec)
                 exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
                 exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
-                exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotationDegrees, mirrored).toString())
                 if (userComment != null) exif.setAttribute(ExifInterface.TAG_USER_COMMENT, userComment)
                 if (location != null) writeGps(exif, location)
                 exif.saveAttributes()
