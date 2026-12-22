@@ -112,7 +112,7 @@ class PortraitFaceAnalyzer(
     private val prepareBlur: (() -> Unit)? = null,
     /** Blur strength of the shot that would be taken now (PortraitAperture.blurStrength). */
     private val blurStrength: () -> Float = { 1f },
-    /** Grades the live blur by distance; called once, on the depth thread, to load that model. Null = even blur. */
+    /** Grades the live blur by distance; called on the depth thread before every run, to load that model if it isn't. Null = even blur. */
     private val prepareDepth: (() -> Unit)? = null,
     /** Keeps the blur thread on a fast core (see the class comment); null = no hints. */
     private val performanceHints: PerformanceHintManager? = null,
@@ -221,11 +221,8 @@ class PortraitFaceAnalyzer(
     @Volatile
     private var nextDepthAtMs = 0L
 
-    // Depth thread only.
-    private var depthPrepared = false
-
     // Blur thread only.
-    private var blurPrepared = false
+    private var hintsAsked = false
     private var blurStateLogged = ""
     private var hintSession: PerformanceHintManager.Session? = null
     private var lastPublishMs = 0L
@@ -400,10 +397,7 @@ class PortraitFaceAnalyzer(
     ) {
         val started = SystemClock.elapsedRealtime()
         val values = try {
-            if (!depthPrepared) {
-                depthPrepared = true
-                prepareDepth?.invoke()
-            }
+            prepareDepth?.invoke()
             val boxes = if (heads.isEmpty()) null else FloatArray(heads.size * 4).also { b ->
                 heads.forEachIndexed { i, h ->
                     b[i * 4] = h.left; b[i * 4 + 1] = h.top; b[i * 4 + 2] = h.right; b[i * 4 + 3] = h.bottom
@@ -457,13 +451,13 @@ class PortraitFaceAnalyzer(
 
     /** Blur thread: the background-blur overlay for [small] (recycled here, the picture at [frameDrift]). */
     private fun renderBlur(small: Bitmap, extra: Int, frame: Geometry, frameTimeNs: Long, frameDrift: PictureDrift.Mark) {
-        if (!blurPrepared) {
-            blurPrepared = true
-            try {
-                prepareBlur?.invoke()
-            } catch (e: Exception) {
-                Log.w(TAG, "Live blur model: ${e.message}")
-            }
+        try {
+            prepareBlur?.invoke()
+        } catch (e: Exception) {
+            Log.w(TAG, "Live blur model: ${e.message}")
+        }
+        if (!hintsAsked) {
+            hintsAsked = true
             hintSession = openHintSession()
         }
         val started = SystemClock.elapsedRealtime()

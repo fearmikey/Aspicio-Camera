@@ -49,6 +49,18 @@ class DeviceLimitsTest {
     }
 
     @Test
+    fun portraitsNetworksStayLongerWithPlentyOfMemory() {
+        // 12 GB and more, as phones report it (16 GB: about 15.3).
+        for (gib in listOf(10.8, 11.2, 15.3)) assertEquals("$gib", DeviceLimits.KEEP_LONG_MS, limits(gib).portraitKeepMs)
+        // 6 and 8 GB: no phone sold with 8 GB reports all of it.
+        for (gib in listOf(5.3, 5.6, 7.3, 7.8)) assertEquals("$gib", DeviceLimits.KEEP_SHORT_MS, limits(gib).portraitKeepMs)
+        // Where the depth network is only loaded for each photo, nothing is kept.
+        for (gib in listOf(1.8, 2.8, 3.7)) assertEquals("$gib", 0L, limits(gib).portraitKeepMs)
+        assertEquals(0L, DeviceLimits.of(specs(11.2, lowRam = true)).portraitKeepMs)
+        assertEquals(0L, limits(11.2, cores = 4).portraitKeepMs)
+    }
+
+    @Test
     fun fewCoresOnlyTakeTheLiveDepth() {
         val l = limits(7.3, cores = 4)
         assertEquals(FeatureLevel.LIGHT, l.portraitDepth)

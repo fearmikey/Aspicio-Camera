@@ -35,6 +35,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.DocumentScanner
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
+import com.fearmikey.camera.data.engine.processing.PortraitNetworks
 import com.fearmikey.camera.data.engine.processing.PanoramaFrameAnalyzer
 import com.fearmikey.camera.data.engine.processing.PanoramaSession
 import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
@@ -443,12 +444,8 @@ class CameraXProvider(
         // a frame still in the works cannot reappear after the clear.
         portraitAnalyzer?.close()
         portraitAnalyzer = null
-        processor.setPortraitOpen(wantPortraitFaces)
-        if (!wantPortraitFaces) scope.launch(Dispatchers.Default) {
-            // With enough memory, going to Photo and straight back doesn't load them again.
-            if (currentPrefs.limits.portraitDepth == FeatureLevel.FULL) kotlinx.coroutines.delay(PORTRAIT_KEEP_MS)
-            processor.releasePortrait()
-        }
+        PortraitNetworks.setOpen(wantPortraitFaces, currentPrefs.limits.portraitKeepMs)
+        if (spec.video) PortraitNetworks.makeRoom()
         portraitFacesListener?.let { l -> mainExecutor.execute { l(PortraitFaceFrame.EMPTY) } }
         if (wantGesture || wantCodes || wantPortraitFaces || wantDocuments) {
             gestureAnalyzer?.close()
@@ -2126,6 +2123,8 @@ class CameraXProvider(
             // the app (or swiping it away) right after the shot doesn't lose it.
             val appContext = context.applicationContext
             com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
+            // Also while it waits for the photo before it.
+            PortraitNetworks.shotStarted()
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
             val uri = try {
                 portraitQueue.withLock {
@@ -2180,6 +2179,7 @@ class CameraXProvider(
                 }
             } finally {
                 pendingPortraits.decrementAndGet()
+                PortraitNetworks.shotDone()
                 com.fearmikey.camera.BackgroundSaveService.release(appContext)
             }
             withContext(Dispatchers.Main) {
@@ -2491,8 +2491,6 @@ class CameraXProvider(
         const val EXTENDED_ZOOM_MAX_PIXELS = 12_600_000.0
         // Portraits that may be waiting or in work behind the shutter (see capturePortrait).
         const val PORTRAIT_MAX_PENDING = 2
-        /** How long Portrait's networks stay loaded after leaving the mode, on phones with room for them. */
-        const val PORTRAIT_KEEP_MS = 30_000L
 
         /** JPEG quality of a depth photo's unblurred original and of its depth map (AOSP: the main JPEG's). */
         const val DEPTH_ORIGINAL_QUALITY = 95

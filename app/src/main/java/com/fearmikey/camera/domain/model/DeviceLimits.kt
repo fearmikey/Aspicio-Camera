@@ -27,6 +27,8 @@ data class DeviceLimits(
     val portraitDepth: FeatureLevel = FeatureLevel.FULL,
     /** Larger camera JPEGs are reduced while decoding a 12 MP photo ([PixelBinning]). */
     val maxDecodePixels: Long = Long.MAX_VALUE,
+    /** How long Portrait's networks stay loaded after leaving the mode, with the app on screen ([PortraitKeep]). */
+    val portraitKeepMs: Long = KEEP_SHORT_MS,
 ) {
     companion object {
         /**
@@ -45,8 +47,19 @@ data class DeviceLimits(
         const val HDR_MB_PER_MEGAPIXEL = 66
         const val HDR_FULL_MB = APP_MB + 554 // 8.4 MP
         const val HDR_LIGHT_MB = APP_MB + 264 // 4 MP
-        const val DEPTH_FULL_MB = APP_MB + 266 + 153 + 150 + 48
+        const val NETWORKS_MB = 266 + 153
+        const val DEPTH_FULL_MB = APP_MB + NETWORKS_MB + 150 + 48
         const val DEPTH_LIGHT_MB = APP_MB + 266 + 48 // the network is freed before the blur
+
+        /** Going to another mode and straight back doesn't load the networks again. */
+        const val KEEP_SHORT_MS = 30_000L
+
+        /**
+         * With plenty of memory: long enough for a session of switching between modes, where
+         * loading them again would leave the viewfinder without its blur for seconds (5.6 s on a
+         * Pixel 10 Pro XL). Not forever: someone who hasn't come back by then is done with Portrait.
+         */
+        const val KEEP_LONG_MS = 10 * 60_000L
 
         // Decoding takes 4 bytes per pixel, and the graphics chip as much again. The finished
         // 12.5 MP photo is held three times for a moment.
@@ -73,10 +86,19 @@ data class DeviceLimits(
                 else -> FeatureLevel.OFF
             }
             val decodeMb = budgetMb - APP_MB - PHOTO_MB
+            val portraitDepth = level(DEPTH_FULL_MB, DEPTH_LIGHT_MB, specs.cpuCores >= MIN_LIVE_DEPTH_CORES)
             return DeviceLimits(
                 hdr = level(HDR_FULL_MB, HDR_LIGHT_MB),
-                portraitDepth = level(DEPTH_FULL_MB, DEPTH_LIGHT_MB, specs.cpuCores >= MIN_LIVE_DEPTH_CORES),
+                portraitDepth = portraitDepth,
                 maxDecodePixels = (decodeMb * (1L shl 20) / DECODE_BYTES_PER_PIXEL).coerceAtLeast(MIN_DECODE_PIXELS),
+                portraitKeepMs = when {
+                    portraitDepth != FeatureLevel.FULL -> 0
+                    // What sits there unused, with the app itself, takes at most half of its share.
+                    // That needs just under 8 GiB as the phone reports it: more than one sold
+                    // with 8 GB has, and well below one with 12 GB.
+                    budgetMb >= 2 * (APP_MB + NETWORKS_MB) -> KEEP_LONG_MS
+                    else -> KEEP_SHORT_MS
+                },
             )
         }
     }

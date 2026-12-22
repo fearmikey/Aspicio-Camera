@@ -112,14 +112,6 @@ class ImageProcessor(
         return out
     }
 
-    /** Whether Portrait is the current mode; when it no longer is, follow with [releasePortrait]. */
-    fun setPortraitOpen(open: Boolean) {
-        portraitSegmenter.open = open
-    }
-
-    /** Frees Portrait's networks once nothing needs them (off the main thread). */
-    fun releasePortrait() = portraitSegmenter.releaseIfUnused()
-
     /** Loads Portrait's segmentation model if it isn't yet (off the main thread). */
     fun preparePortrait() = portraitSegmenter.prepare()
 

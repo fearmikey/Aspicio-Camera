@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - The app checks how much memory the phone has and adjusts. With about 4 GB, HDR photos are merged at 4 MP and Portrait's viewfinder shows a simpler blur (photos still blur by distance). With about 3 GB or less, HDR is turned off and Portrait blurs evenly. Settings and the setup's test page say so. Phones with 6 GB or more keep everything, and your settings are not changed.
-- Portrait gives its memory back after you leave the mode (several hundred MB).
+- Portrait gives its memory back after you leave the mode (several hundred MB): right away with 4 GB or less, after 30 seconds with 6 or 8 GB, and after 10 minutes with 12 GB or more, so switching back and forth stays quick. It is freed earlier when you leave the app or memory runs short.
 
 ### Fixed
 
