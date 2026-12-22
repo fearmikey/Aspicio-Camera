@@ -41,7 +41,7 @@ internal class SmoothPanEffect(val processor: SmoothPanProcessor) :
  */
 internal class SmoothPanProcessor(
     private val context: Context,
-    private val lookAhead: Int,
+    val lookAhead: Int,
     private val onFailure: (String) -> Unit,
     /** Any thread: the phone was too slow for a clip ([LoadGovernor.fellBehind]). */
     private val onFellBehind: () -> Unit,
@@ -118,6 +118,9 @@ internal class SmoothPanProcessor(
         started.whenCompleteAsync({ ok, _ -> then(ok == true) }, executor)
     }
 
+    /** Nothing has failed so far: can be bound (again). */
+    val usable: Boolean get() = !failed
+
     /** Points at a camera (the same GL setup is kept across binds). */
     fun camera(cameraId: String, sensorOrientation: Int) {
         this.sensorOrientation = sensorOrientation
@@ -160,9 +163,19 @@ internal class SmoothPanProcessor(
      */
     fun flush(then: () -> Unit = {}) {
         handler.post {
-            guarded("flush") { if (output != null) pipeline.flush() }
-            then()
+            pipeline.startFlush()
+            flushStep(then)
         }
+    }
+
+    /**
+     * One waiting frame at a time, so the frames the camera shot just before the stop get their turn
+     * in between: all at once would keep this thread from picking them up, and they'd be lost.
+     */
+    private fun flushStep(then: () -> Unit) {
+        var more = false
+        guarded("flush") { if (output != null) more = pipeline.flushStep() }
+        if (more) handler.post { flushStep(then) } else then()
     }
 
     /** The recording's file is done. */

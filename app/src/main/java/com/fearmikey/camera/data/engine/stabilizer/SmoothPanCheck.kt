@@ -49,6 +49,12 @@ object SmoothPanCheck {
     /** Forced, and not to give up either. */
     fun forcedThroughout(context: Context): Boolean = ClipTrace.enabled(context) && Log.isLoggable(FORCE_TAG, Log.VERBOSE)
 
+    /** Background thread, at app start: the remembered answer, so the first Video bind already knows it. */
+    fun preload(context: Context) {
+        val stored = remembered(context.applicationContext) ?: return
+        if (_speed.compareAndSet(Speed.Unknown, stored)) Log.i(TAG, "Speed check (remembered): ${SmoothPanBudget.refusal(stored) ?: "fast enough"}")
+    }
+
     /** Main thread. Reads the remembered answer, or measures after [delayMs] when there is none. Returns at once. */
     fun request(context: Context, delayMs: Long) {
         if (_speed.value != Speed.Unknown || running) return

@@ -93,10 +93,16 @@ class PanPipeline(
         drawDue(MAX_DRAWS)
     }
 
-    /** No more look-ahead: the waiting frames go out now, later ones go straight through. */
-    fun flush() {
+    /** No more look-ahead: the waiting frames go out with [flushStep], later ones as they come. */
+    fun startFlush() {
         flushing = true
-        drawDue(Int.MAX_VALUE)
+    }
+
+    /** Draws one waiting frame. False when none is left, or something new began meanwhile. */
+    fun flushStep(): Boolean {
+        if (!flushing) return false
+        drawDue(1)
+        return stabilizer.stored > 0
     }
 
     /** Draws what is due, at most [pace] frames: a frame that has to wait goes with the next one. */

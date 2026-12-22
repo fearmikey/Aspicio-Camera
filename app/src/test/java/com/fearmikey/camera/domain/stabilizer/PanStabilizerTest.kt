@@ -205,6 +205,38 @@ class PanStabilizerTest {
         assertEquals(60, drawn)
     }
 
+    /** Frames get through while the waiting ones are handed over: [between] steps per camera frame. */
+    private fun stop(between: Int): List<Long> {
+        val out = ArrayList<Long>()
+        val s = PanStabilizer(GyroTrack())
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        val p = PanPipeline(s, 17, object : PanPipeline.Output {
+            override fun store(slot: Int) = Unit
+            override fun draw(frame: PanStabilizer.Drawn, source: FloatArray) { out += frame.nanos }
+            override fun drawDirect(nanos: Long) { out += nanos }
+            override fun phase(phase: LoadGovernor.Phase, nanos: Long) = Unit
+            override fun failed(error: Exception) = throw error
+            override fun now() = 0L
+        })
+        p.start(mayGiveUp = false)
+        for (i in 1..60) p.frame(i * 33 * ms)
+        assertEquals("half a second waits", 45, out.size)
+        p.startFlush()
+        var more = true
+        for (i in 61..70) {
+            repeat(between) { if (more) more = p.flushStep() }
+            p.frame(i * 33 * ms)
+        }
+        while (more) more = p.flushStep()
+        assertEquals(0, s.stored)
+        assertEquals(0, p.dropped)
+        return out
+    }
+
+    @Test fun `stopping loses no frame, waiting or just shot`() {
+        for (between in 0..3) assertEquals("$between steps", (1L..70L).map { it * 33 * ms }, stop(between))
+    }
+
     @Test fun `a short clip comes out whole`() = assertEquals(5, record(5).first.size)
 
     @Test fun `the shaky pan moves evenly in the finished video`() {

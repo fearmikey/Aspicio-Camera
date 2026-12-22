@@ -173,7 +173,8 @@ class ZoomTrip(
             i++
         }
         late?.let(stabilizer::addView)
-        pipeline.flush()
+        pipeline.startFlush()
+        while (pipeline.flushStep()) Unit
 
         // Per 1/30 s, so a missing frame doesn't look like a jump.
         fun steps(of: List<Pair<Double, DoubleArray>>, axis: Int, scale: Double) = of.zipWithNext { a, b ->
