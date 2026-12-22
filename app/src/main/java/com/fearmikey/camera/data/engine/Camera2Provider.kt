@@ -98,7 +98,7 @@ class Camera2Provider(
     @Volatile private var isProMode = false
     private var currentPrefs: UserPreferences = UserPreferences()
     private var currentCameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-    private var currentZoomRatio: Float = 1.0f
+    @Volatile private var currentZoomRatio: Float = 1.0f
     private var targetRotation: Int = Surface.ROTATION_0
     private var exposureIndex: Int = 0
     /** Visible viewfinder width / height (setViewfinderAspectRatio); null until measured. */

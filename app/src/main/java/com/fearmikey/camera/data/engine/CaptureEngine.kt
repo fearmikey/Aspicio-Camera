@@ -68,7 +68,10 @@ interface CaptureEngine {
      */
     fun underwaterInCamera(): Boolean
     fun setProMode(enabled: Boolean)
+    /** Any thread. */
     fun setZoom(ratio: Float)
+    /** A zoom move of a recording begins or ends (its [setZoom] calls come in between): logs what the camera made of it. */
+    fun setZoomMoving(moving: Boolean) {}
     /**
      * Focuses and meters at a normalized (0..1) viewfinder position and holds both there until
      * [cancelFocus], another call, or a restart of the camera session

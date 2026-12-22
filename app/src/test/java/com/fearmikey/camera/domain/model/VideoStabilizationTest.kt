@@ -44,29 +44,18 @@ class VideoStabilizationTest {
     }
 
     @Test
-    fun standardIsOpticalOnlyWhenTheLensHasIt() {
-        for (modes in listOf(withPreview, legacyOnly, offOnly, null)) {
-            assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.OPTICAL_ON), choose(VideoStabilization.STANDARD, modes))
+    fun standardIsPreviewStabilizationWhenListedOnAndroid13Plus() {
+        // Whether the lens has optical stabilization makes no difference.
+        for (ois in listOf(withOis, withoutOis, null)) {
+            for (sdk in listOf(33, 37)) {
+                assertEquals(choice(VideoStabilizationPolicy.MODE_PREVIEW_STABILIZATION, null), choose(VideoStabilization.STANDARD, withPreview, ois, sdk))
+            }
+            // Camera without preview stabilization, or Android 12: legacy stabilization.
+            assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STANDARD, legacyOnly, ois))
+            assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STANDARD, withPreview, ois, sdk = 32))
+            assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STANDARD, null, ois))
+            assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), choose(VideoStabilization.STANDARD, offOnly, ois))
         }
-    }
-
-    @Test
-    fun standardWithoutOpticalIsSteady() {
-        for (ois in listOf(withoutOis, null)) for (modes in listOf(withPreview, legacyOnly, offOnly, null)) for (sdk in listOf(32, 33, 37)) {
-            assertEquals(choose(VideoStabilization.STEADY, modes, ois, sdk), choose(VideoStabilization.STANDARD, modes, ois, sdk))
-        }
-    }
-
-    @Test
-    fun steadyIsPreviewStabilizationWhenListedOnAndroid13Plus() {
-        for (sdk in listOf(33, 37)) {
-            assertEquals(choice(VideoStabilizationPolicy.MODE_PREVIEW_STABILIZATION, null), choose(VideoStabilization.STEADY, withPreview, sdk = sdk))
-        }
-        // Camera without preview stabilization, or Android 12: legacy stabilization.
-        assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STEADY, legacyOnly))
-        assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STEADY, withPreview, sdk = 32))
-        assertEquals(choice(VideoStabilizationPolicy.MODE_ON, null), choose(VideoStabilization.STEADY, null))
-        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), choose(VideoStabilization.STEADY, offOnly))
     }
 
     @Test
@@ -79,15 +68,17 @@ class VideoStabilizationTest {
 
     @Test
     fun everySettingDiffersOnACameraWithEverything() {
-        assertEquals(4, VideoStabilization.entries.map { choose(it, withPreview) }.toSet().size)
+        assertEquals(3, VideoStabilization.entries.map { choose(it, withPreview) }.toSet().size)
     }
 
     @Test
     fun logLineNamesTheChoice() {
         assertEquals(
-            "Video stabilization: STANDARD -> electronic OFF, optical ON (camera lists electronic [OFF, ON], optical [OFF, ON])",
+            "Video stabilization: STANDARD -> electronic ON, optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])",
             VideoStabilizationPolicy.describe(VideoStabilization.STANDARD, legacyOnly, withOis, choose(VideoStabilization.STANDARD, legacyOnly)),
         )
+        assertEquals("electronic PREVIEW_STABILIZATION, optical ON", VideoStabilizationPolicy.describeReported(2, 1))
+        assertEquals("electronic OFF, optical not reported", VideoStabilizationPolicy.describeReported(0, null))
         assertEquals(
             "Video stabilization: STRONG -> electronic ON, optical camera's choice (camera lists electronic nothing, optical nothing)",
             VideoStabilizationPolicy.describe(VideoStabilization.STRONG, null, null, choose(VideoStabilization.STRONG, null)),
@@ -106,7 +97,8 @@ class VideoStabilizationTest {
     @Test
     fun storedModeWinsOverLegacyBoolean() {
         assertEquals(VideoStabilization.STRONG, VideoStabilization.fromStored("STRONG", false))
-        assertEquals(VideoStabilization.STEADY, VideoStabilization.fromStored("STEADY", false))
+        // Test builds after 1.4.0 stored today's Standard as STEADY.
+        assertEquals(VideoStabilization.STANDARD, VideoStabilization.fromStored("STEADY", false))
         assertEquals(VideoStabilization.OFF, VideoStabilization.fromStored("OFF", true))
         assertEquals(VideoStabilization.STANDARD, VideoStabilization.fromStored("STANDARD", false))
     }

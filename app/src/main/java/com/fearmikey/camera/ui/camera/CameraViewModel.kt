@@ -287,8 +287,7 @@ class CameraViewModel(
         VolumeKeyAction.SHUTTER -> { toggleCapture(); true }
         VolumeKeyAction.ZOOM -> {
             // Step from where a running glide is heading so repeated presses accumulate.
-            val zoom = _zoomState.value
-            animateZoomTo(ZoomMotion.keyTarget(zoom.level, zoom.target, up, held = held && recordsLiveZoom()))
+            animateZoomTo(ZoomMotion.keyTarget(liveZoom(), _zoomState.value.target, up, held = held && recordsLiveZoom()))
             true
         }
         VolumeKeyAction.VOLUME -> false
@@ -1454,11 +1453,13 @@ class CameraViewModel(
         // Zooming mid-sweep would break panorama tracking.
         if (_uiState.value.isPanoramaCapturing) return
         if (recordsLiveZoom()) {
-            _zoomState.update { it.copy(target = null) }
-            moveRecordingZoom { it.follow(clampZoom(ratio)) }
+            moveRecordingZoom { motion ->
+                motion.follow(clampZoom(ratio))
+                _zoomState.update { it.copy(target = null) }
+            }
             return
         }
-        if (zoomJob != null) {
+        if (zoomJob != null || recordingZoom.read { true } == true) {
             cancelZoomMove()
             _zoomState.update { it.copy(target = null) }
         }
@@ -1470,17 +1471,28 @@ class CameraViewModel(
      * the smoothed zoom of a recording is still catching up with them.
      */
     val pinchZoomBase: Float
-        get() = zoomMotion?.takeIf { it.glide == null && !it.settled }?.targetRatio ?: _zoomState.value.level
+        get() = recordingZoom.read { if (it.glide == null) it.targetRatio else it.ratio } ?: _zoomState.value.level
 
-    /** The running zoom move: a preset glide, or [zoomMotion] while recording. */
+    /** The running preset glide outside a recording. */
     private var zoomJob: Job? = null
-    /** Position and speed of the zoom while a video records; null when it stands still. */
-    private var zoomMotion: ZoomMotion? = null
+
+    /** Moves the zoom while a video records. The zoom row's value follows ten times a second. */
+    private val recordingZoom = RecordingZoom(
+        setZoom = captureEngine::setZoom,
+        show = { ratio -> _zoomState.update { it.copy(level = ratio) } },
+        onMove = { moving ->
+            captureEngine.setZoomMoving(moving)
+            if (!moving) _zoomState.update { it.copy(target = null) }
+        },
+    )
+
+    /** The zoom right now ([ZoomUiState.level] lags a little behind it during a [recordingZoom] move). */
+    private fun liveZoom(): Float = recordingZoom.read { it.ratio } ?: _zoomState.value.level
 
     private fun cancelZoomMove() {
         zoomJob?.cancel()
         zoomJob = null
-        zoomMotion = null
+        recordingZoom.stop()
     }
 
     /** Zoom moves end up in a video right now (not paused, and not fixed for the recording). */
@@ -1493,66 +1505,22 @@ class CameraViewModel(
      * gliding to gets there quickly.
      */
     fun selectZoomPreset(ratio: Float) {
-        val motion = zoomMotion
-        val again = motion != null && motion.glide != null && !motion.settled &&
-            ZoomMotion.doublings(motion.targetRatio, clampZoom(ratio)) < 0.01
+        val again = recordingZoom.read {
+            it.glide != null && ZoomMotion.doublings(it.targetRatio, clampZoom(ratio)) < 0.01
+        } == true
         val glide = if (again) ZoomMotion.Glide.QUICK else ZoomMotion.Glide.CINEMATIC
         if (recordsLiveZoom()) {
-            android.util.Log.i(ZOOM_TAG, "Preset ${ratio}x tapped while recording: $glide glide from ${_zoomState.value.level}x")
+            android.util.Log.i(ZOOM_TAG, "Preset ${ratio}x tapped while recording: $glide glide from ${liveZoom()}x")
         }
         animateZoomTo(ratio, glide)
     }
 
-    /**
-     * Gives the recording's zoom a new target and steps it once per display frame until it
-     * arrives. A move that is already running keeps its position and speed. Every display frame,
-     * not every 30 fps camera frame: the camera uses the newest repeating request for each frame
-     * it takes (CameraX just cancels the future of a superseded setZoomRatio), so frequent updates
-     * keep the steps between recorded frames even, while a separate 30 Hz clock would skip and
-     * repeat against the sensor's.
-     */
+    /** Gives the recording's zoom a new target; [steer] runs with the motion locked. */
     private fun moveRecordingZoom(steer: (ZoomMotion) -> Unit) {
-        zoomMotion?.let { running ->
-            steer(running)
-            return
-        }
-        cancelZoomMove()
+        zoomJob?.cancel()
+        zoomJob = null
         val policy = zoomPolicy()
-        val from = _zoomState.value.level
-        val motion = ZoomMotion(from, policy.min, policy.max)
-        zoomMotion = motion
-        steer(motion)
-        zoomJob = viewModelScope.launch {
-            val choreographer = android.view.Choreographer.getInstance()
-            val trace = android.util.Log.isLoggable(ZOOM_TAG, android.util.Log.VERBOSE)
-            val startNanos = awaitFrame(choreographer)
-            var last = startNanos
-            var updates = 0
-            var topSpeed = 0.0
-            var largestStep = 0.0
-            while (!motion.settled) {
-                val now = awaitFrame(choreographer)
-                val before = motion.ratio
-                val ratio = motion.step((now - last) / 1e9)
-                last = now
-                applyZoom(ratio)
-                updates++
-                topSpeed = maxOf(topSpeed, abs(motion.velocity))
-                largestStep = maxOf(largestStep, ZoomMotion.doublings(before, ratio))
-                if (trace) android.util.Log.v(ZOOM_TAG, "t=${(now - startNanos) / 1_000_000} ms zoom=$ratio speed=${motion.velocity}")
-            }
-            android.util.Log.i(
-                ZOOM_TAG,
-                String.format(
-                    java.util.Locale.US,
-                    "Zoomed while recording %.2fx -> %.2fx in %d ms: %d updates, top speed %.1f doublings/s, largest step %.3f doublings",
-                    from, motion.ratio, (last - startNanos) / 1_000_000, updates, topSpeed, largestStep,
-                ),
-            )
-            _zoomState.update { it.copy(target = null) }
-            zoomMotion = null
-            zoomJob = null
-        }
+        recordingZoom.steer(_zoomState.value.level, policy.min, policy.max, steer)
     }
 
     /** Material standard easing (same curve as Compose's FastOutSlowInEasing). */
@@ -1569,11 +1537,13 @@ class CameraViewModel(
     fun animateZoomTo(ratio: Float, recordingGlide: ZoomMotion.Glide = ZoomMotion.Glide.CINEMATIC) {
         if (_uiState.value.isPanoramaCapturing) return
         val target = clampZoom(ratio)
-        val start = _zoomState.value.level
+        val start = liveZoom()
         if (recordsLiveZoom() && start > 0f) {
-            if (zoomJob == null && abs(target - start) < 0.001f) return
-            _zoomState.update { it.copy(target = target) }
-            moveRecordingZoom { it.glideTo(target, recordingGlide) }
+            if (zoomJob == null && recordingZoom.read { true } == null && abs(target - start) < 0.001f) return
+            moveRecordingZoom { motion ->
+                motion.glideTo(target, recordingGlide)
+                _zoomState.update { it.copy(target = target) }
+            }
             return
         }
         cancelZoomMove()
@@ -1920,6 +1890,7 @@ class CameraViewModel(
     override fun onCleared() {
         super.onCleared()
         sensorManager?.unregisterListener(this)
+        recordingZoom.close()
     }
 
     private companion object {
@@ -1936,7 +1907,7 @@ class CameraViewModel(
         const val FOCUS_RING_MS = 4000L
         /** A scan with no result after this long is given up (CameraX times out at 5 s). */
         const val FOCUS_SCAN_TIMEOUT_MS = 6000L
-        /** Zoom moves of a recording; `adb shell setprop log.tag.RecordingZoom VERBOSE` logs every step. */
+        /** Zoom moves of a recording (CameraXProvider logs a summary of each under the same tag). */
         const val ZOOM_TAG = "RecordingZoom"
     }
 }

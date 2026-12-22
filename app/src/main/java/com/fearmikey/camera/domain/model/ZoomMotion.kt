@@ -10,7 +10,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 
 /**
- * How the zoom moves while a video records (CameraViewModel steps it once per display frame).
+ * How the zoom moves while a video records (RecordingZoom steps it on its own thread).
  * Everything is in log2 of the zoom ratio, "doublings", so equal speed looks equal at every zoom.
  *
  * The state is a position and a velocity, and a new target only changes where it is heading, so a
@@ -22,7 +22,7 @@ import kotlin.math.sqrt
  * - [follow] (pinch): a critically damped follower about 80 ms behind the fingers, which rounds
  *   off uneven finger steps and never overshoots a resting target.
  *
- * Pure Kotlin (ZoomMotionTest). Not thread-safe: main thread only.
+ * Pure Kotlin (ZoomMotionTest). Not thread-safe: RecordingZoom guards it.
  */
 class ZoomMotion(startRatio: Float, minRatio: Float, maxRatio: Float) {
 
@@ -71,7 +71,7 @@ class ZoomMotion(startRatio: Float, minRatio: Float, maxRatio: Float) {
     }
 
     /**
-     * Moves on by [dtSeconds] and returns the new ratio. A late frame counts as at most
+     * Moves on by [dtSeconds] and returns the new ratio. A late step counts as at most
      * [MAX_STEP_SECONDS], so a stutter makes the move a little longer instead of making it jump.
      */
     fun step(dtSeconds: Double): Float {
@@ -122,7 +122,7 @@ class ZoomMotion(startRatio: Float, minRatio: Float, maxRatio: Float) {
     }
 
     companion object {
-        /** Longest time one display frame may move the zoom by. */
+        /** Longest time one step may move the zoom by. */
         const val MAX_STEP_SECONDS = 0.05
         private const val INTEGRATION_SECONDS = 0.001
 

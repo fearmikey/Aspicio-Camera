@@ -119,18 +119,13 @@ enum class VideoFrameRate(val label: String, val fps: Int?) {
  * Video stabilization (Settings > Video > Stabilization). Persisted by name in the string key
  * video_stabilization_mode; builds up to 1.2.10 stored an on/off boolean (video_stabilization),
  * which [fromStored] still reads: on (or never set) -> STANDARD, off -> OFF.
- * Up to 1.4.0 STANDARD did what STEADY does now; a stored STANDARD stays valid and gets the
- * gentler behavior. [VideoStabilizationPolicy] turns it into the Camera2 modes each camera supports.
+ * [VideoStabilizationPolicy] turns it into the Camera2 mode each camera supports.
  */
 enum class VideoStabilization(val label: String, val description: String) {
     OFF("Off", "No stabilization: the widest view, every movement shows"),
     STANDARD(
         "Standard",
-        "The lens itself steadies small shakes: natural, no crop, nothing that can jump. Phones whose lens can't do that use Steady",
-    ),
-    STEADY(
-        "Steady",
-        "Also steadies the picture electronically, for walking or far zoom; the viewfinder shows it too. Crops a little and can jump when you move a lot",
+        "Natural and quick to follow your movements; the viewfinder shows it too. Falls back to Strong on phones without it",
     ),
     STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
 
@@ -138,6 +133,8 @@ enum class VideoStabilization(val label: String, val description: String) {
         /** The stored value, or the migrated legacy boolean when only that exists. */
         fun fromStored(stored: String?, legacyEnabled: Boolean?): VideoStabilization =
             stored?.let { s -> entries.firstOrNull { it.name == s } }
+                // A test build after 1.4.0 called today's Standard "Steady".
+                ?: STANDARD.takeIf { stored == "STEADY" }
                 ?: if (legacyEnabled == false) OFF else STANDARD
     }
 }

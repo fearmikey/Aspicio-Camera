@@ -207,18 +207,4 @@ class ZoomMotionTest {
         assertTrue(path.speeds[59] < -2.8)
         assertSmooth(path, ZoomMotion.Glide.CINEMATIC.acceleration)
     }
-
-    /** Why the zoom is updated every display frame although the camera runs at 30 fps. */
-    @Test
-    fun stepsBetweenRecordedFramesAreMostEvenAtTheDisplayRate() {
-        fun spread(updateHz: Double): Double {
-            // Cruising at 3 doublings/s; every camera frame (29.97 fps) takes the newest update.
-            val seen = (0 until 3000).map { Math.floor(it / 29.97 * updateHz) / updateHz * 3.0 }
-            return seen.zipWithNext { a, b -> b - a }.let { it.max() - it.min() }
-        }
-        println("Step spread between recorded frames: 30 Hz updates %.3f, 60 Hz %.3f, 120 Hz %.3f doublings"
-            .format(spread(30.0), spread(60.0), spread(120.0)))
-        assertTrue(spread(120.0) < spread(60.0))
-        assertTrue(spread(60.0) < spread(30.0))
-    }
 }

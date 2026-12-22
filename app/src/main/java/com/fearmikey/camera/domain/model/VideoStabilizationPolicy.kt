@@ -6,16 +6,17 @@ package com.fearmikey.camera.domain.model
  * Android has no strength control, only which stabilizers run. Pure so it is unit-tested.
  *
  * - OFF -> no electronic stabilization, and the optical one off too where the camera lets it be
- *   switched (the recording template may leave it on, which would make OFF the same as STANDARD).
- * - STANDARD -> optical only, when the camera lists it: nothing crops or warps the picture, so
- *   there is no crop window that can run into its limit and recenter. Without it, like STEADY.
- * - STEADY -> PREVIEW_STABILIZATION (Android 13+, when the camera lists it): the same low-latency
- *   stabilization on the viewfinder and the recording (STANDARD up to 1.4.0). Otherwise like STRONG.
+ *   switched (the recording template may leave it on).
+ * - STANDARD -> PREVIEW_STABILIZATION (Android 13+, when the camera lists it): the same low-latency
+ *   stabilization on the viewfinder and the recording. Otherwise like STRONG.
  * - STRONG -> ON, the vendor's legacy video stabilization (strongest, with look-ahead; the
  *   viewfinder is often not stabilized). OFF when the camera lists modes without ON.
  *
  * With electronic stabilization the optical mode isn't set: PREVIEW_STABILIZATION overrides it
  * and the camera picks what fits (CaptureRequest docs), and ON keeps what it always used.
+ *
+ * Optical stabilization alone is not offered: it is meant to take the blur out of single frames,
+ * and a test build that recorded with it jittered more in slow pans at 10x than STANDARD does.
  */
 object VideoStabilizationPolicy {
     // Same values as CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_* (checked in the test).
@@ -42,9 +43,7 @@ object VideoStabilizationPolicy {
         VideoStabilization.OFF ->
             Choice(MODE_OFF, OPTICAL_OFF.takeIf { opticalModes?.contains(OPTICAL_OFF) == true })
         VideoStabilization.STANDARD ->
-            if (opticalModes?.contains(OPTICAL_ON) == true) Choice(MODE_OFF, OPTICAL_ON)
-            else Choice(previewOrLegacy(videoModes, sdkInt), null)
-        VideoStabilization.STEADY -> Choice(previewOrLegacy(videoModes, sdkInt), null)
+            Choice(previewOrLegacy(videoModes, sdkInt), null)
         VideoStabilization.STRONG -> Choice(legacyOn(videoModes), null)
     }
 
@@ -72,9 +71,14 @@ object VideoStabilizationPolicy {
         else -> "UNKNOWN($mode)"
     }
 
+    /** What a CaptureResult reports, for the log. */
+    fun describeReported(videoMode: Int?, opticalMode: Int?): String =
+        "electronic ${videoMode?.let(::modeName) ?: "not reported"}, " +
+            "optical ${opticalMode?.let(::opticalName) ?: "not reported"}"
+
     /**
-     * Log line shared by both providers, e.g. "Video stabilization: STANDARD -> electronic OFF,
-     * optical ON (camera lists electronic [OFF, ON], optical [OFF, ON])".
+     * Log line shared by both providers, e.g. "Video stabilization: STANDARD -> electronic ON,
+     * optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])".
      */
     fun describe(setting: VideoStabilization, videoModes: IntArray?, opticalModes: IntArray?, choice: Choice): String {
         val video = videoModes?.joinToString(prefix = "[", postfix = "]") { modeName(it) } ?: "nothing"
