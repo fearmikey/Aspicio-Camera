@@ -28,25 +28,47 @@ class ZoomTrace(private val startNanos: Long) {
     private val requests = ArrayList<Pair<Long, Float>>()
     private val frames = ArrayList<Frame>()
     private var endNanos: Long? = null
+    private var target = 0f
+    private var stillFrames = 0
+
+    /** How the trace ended, for the log; "incomplete" also while nothing has ended it. */
+    private var ending = "incomplete (cut off by the next zoom move or a camera change)"
 
     @Synchronized
     fun requested(atNanos: Long, ratio: Float) {
         requests += atNanos to ratio
     }
 
-    /** The move is over: the last request was sent. */
+    /**
+     * The move is over and ends at [target]. That is not always the last [requested] ratio yet: on
+     * a slow camera it may still be waiting for its turn (LatestOnlyQueue).
+     */
     @Synchronized
-    fun end(atNanos: Long) {
+    fun end(atNanos: Long, target: Float) {
         endNanos = atNanos
+        this.target = target
     }
 
-    /** Adds a frame; true once the last request has come out of the camera (or never will). */
+    /**
+     * Adds a frame; true once the trace is complete: a frame shows the target, or the camera has
+     * the target's request and stays at another ratio for [SETTLED_FRAMES] frames. Counted in
+     * frames, not time, so a slow camera gets the time it needs, up to [GIVE_UP_NANOS].
+     */
     @Synchronized
     fun frame(frame: Frame): Boolean {
+        val previous = frames.lastOrNull()
         if (frame.sensorNanos >= startNanos) frames += frame
         val end = endNanos ?: return false
-        val last = requests.lastOrNull()?.second ?: return true
-        return moved(frame.applied, last) < STILL || frame.sensorNanos - end > GIVE_UP_NANOS
+        val stuck = previous != null && moved(previous.applied, frame.applied) < STILL && moved(frame.requested, target) < STILL
+        stillFrames = if (stuck) stillFrames + 1 else 0
+        ending = when {
+            moved(frame.applied, target) < STILL -> "complete"
+            stillFrames >= SETTLED_FRAMES -> "complete, but the camera stopped short of %.2fx".format(java.util.Locale.US, target)
+            frame.sensorNanos - end > GIVE_UP_NANOS ->
+                "incomplete (%.2fx not reached %d s after the move)".format(java.util.Locale.US, target, GIVE_UP_NANOS / 1_000_000_000)
+            else -> return false
+        }
+        return true
     }
 
     data class Stats(
@@ -99,7 +121,7 @@ class ZoomTrace(private val startNanos: Long) {
     @Synchronized
     fun summary(): String {
         val s = stats()
-        if (s.frames == 0) return "no zoom change in ${frames.size} frames, ${s.requests} requests"
+        if (s.frames == 0) return "$ending, no zoom change in ${frames.size} frames, ${s.requests} requests"
         val latency = s.latencyMs.let {
             if (it.isEmpty()) "unknown" else "${it[it.size / 2]} ms (${it.first()}..${it.last()})"
         }
@@ -113,7 +135,7 @@ class ZoomTrace(private val startNanos: Long) {
         val gaps = if (s.gaps.isEmpty()) "none" else s.gaps.take(MAX_LISTED).joinToString { (at, ms) ->
             "%d ms at %.2f s".format(java.util.Locale.US, ms, at)
         }
-        return "%.2fx -> %.2fx, %d frames: %d frozen (%d%%; %d still had the previous request), largest step %.3f doublings, "
+        return "$ending, " + "%.2fx -> %.2fx, %d frames: %d frozen (%d%%; %d still had the previous request), largest step %.3f doublings, "
             .format(
                 java.util.Locale.US, frames.first().applied, frames.last().applied, s.frames,
                 s.frozen, 100 * s.frozen / s.frames, s.frozenSameRequest, s.largestStep,
@@ -129,7 +151,9 @@ class ZoomTrace(private val startNanos: Long) {
         const val STILL = 0.0005
         /** How closely a frame's ratio must match a request to count as its result. */
         const val MATCH = 0.01
-        const val GIVE_UP_NANOS = 1_500_000_000L
+        const val SETTLED_FRAMES = 5
+        /** Only for a camera that never gets there; also the longest latency that is looked for. */
+        const val GIVE_UP_NANOS = 10_000_000_000L
         const val MAX_LISTED = 6
 
         fun moved(a: Float, b: Float): Double = abs(log2(b.toDouble() / a))
