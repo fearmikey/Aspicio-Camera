@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
 
+### Fixed
+
+- Videos could lose much of their sound before the end on slow or busy phones. The sound no longer waits for the screen while recording. Applies to Video mode and to videos recorded by holding the shutter.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
