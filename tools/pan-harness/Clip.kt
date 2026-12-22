@@ -51,16 +51,28 @@ fun clip(data: File, csv: File?) {
     }
     if (csv == null) return
     // Picture down/right in terms of device axes: fitted, since the video may be upright or not.
-    val motion = csv.readLines().drop(1).map { l -> l.split(",").let { it[2].toDoubleOrNull() to it[3].toDoubleOrNull() } }
-    val first = c.shown.size - motion.size
-    if (first < 0) { println("The video has more frames than the test data: not the same clip?"); return }
+    val rows = csv.readLines().drop(1).map { it.split(",") }
+    val motion = rows.map { it[2].toDoubleOrNull() to it[3].toDoubleOrNull() }
+    val times = rows.map { it[1].toDouble() }
+    // The recorder drops frames before its start and after its stop: line the two up by their times.
+    val nanos = c.shown.map { it.nanos }
+    fun match(start: Int) = times.map { t ->
+        val at = nanos[start] + ((t - times[0]) * 1e9).toLong()
+        val i = nanos.binarySearch(at).let { if (it >= 0) it else -it - 1 }
+        listOf(i - 1, i).filter { it in nanos.indices }.minBy { kotlin.math.abs(nanos[it] - at) }
+    }
+    fun miss(start: Int, m: List<Int>) = m.indices.maxOf { kotlin.math.abs(nanos[m[it]] - nanos[start] - (times[it] - times[0]) * 1e9) } / 1e6
+    val start = nanos.indices.minBy { miss(it, match(it)) }
+    val frames = match(start)
+    println("Video frame 0 is drawn frame $start; times agree within %.1f ms".format(miss(start, frames)))
+    if (miss(start, frames) > 10) { println("Not the same clip?"); return }
     var best = Triple(Double.MAX_VALUE, 0.0, 0.0)
     val r0 = DoubleArray(3); val r1 = DoubleArray(3)
     for (tenth in -400..400) {
         val shift = tenth * 100_000L
         var gg = 0.0; var gm = 0.0; var mm = 0.0; var n = 0
         for (k in 1 until motion.size) {
-            val s1 = c.shown[first + k]; val s0 = c.shown[first + k - 1]
+            val s1 = c.shown[frames[k]]; val s0 = c.shown[frames[k - 1]]
             val v1 = byTime[s1.nanos] ?: continue; val v0 = byTime[s0.nanos] ?: continue
             val dx = motion[k].first?.takeIf { it.isFinite() } ?: continue
             val dy = motion[k].second?.takeIf { it.isFinite() } ?: continue

@@ -749,12 +749,28 @@ class CameraXProvider(
         when {
             refusal != null -> null
             smoothPan != null -> smoothPan!!.also { it.camera(info.cameraId, orientation) }
-            else -> SmoothPanProcessor(context, ::onSmoothPanFailure).takeIf { it.prepare(info.cameraId, orientation) }
+            else -> SmoothPanProcessor(context, ::onSmoothPanFailure).also { releaseSmoothPanWith(lastLifecycleOwner) }
+                .takeIf { it.prepare(info.cameraId, orientation) }
         }.also { if (it == null && refusal == null) smoothPanFailed = true }
     } catch (e: Exception) {
         Log.w(TAG, "Smooth pan: using Standard instead, setup failed", e)
         smoothPanFailed = true
         null
+    }
+
+    private var smoothPanOwner: LifecycleOwner? = null
+
+    /** The activity is gone for good: nothing else would let go of the stabilizer's threads and GL context. */
+    private fun releaseSmoothPanWith(owner: LifecycleOwner?) {
+        if (owner == null || owner === smoothPanOwner) return
+        smoothPanOwner = owner
+        owner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                smoothPan?.release()
+                smoothPan = null
+                smoothPanOwner = null
+            }
+        })
     }
 
     /** Any thread. Without a recording Standard takes over at once, else after it. */

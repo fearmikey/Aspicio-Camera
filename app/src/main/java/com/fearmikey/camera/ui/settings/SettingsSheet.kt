@@ -395,7 +395,8 @@ fun VideoSettings(
             )
             SettingRowWithIcons(
                 label = "Stabilization",
-                value = userPreferences.videoStabilization.label,
+                value = userPreferences.videoStabilization.label.substringBefore(" ("),
+                caption = if (userPreferences.videoStabilization == VideoStabilization.SMOOTH_PAN) "Experimental, 1080p at 30 fps" else null,
                 currentValue = userPreferences.videoStabilization,
                 options = VideoStabilization.entries,
                 onOptionSelected = onVideoStabilizationChange,
