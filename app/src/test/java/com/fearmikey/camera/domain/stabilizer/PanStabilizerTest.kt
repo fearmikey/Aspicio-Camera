@@ -228,20 +228,21 @@ class PanStabilizerTest {
         val focal = 13000.0
         fun yaw(t: Double) = 0.05 * t + 0.002 * sin(9 * t)
         val gyro = GyroTrack()
-        for (k in 0..1500) gyro.add(k * 5 * ms, (-(0.05 + 0.018 * kotlin.math.cos(9 * k * 0.005))).toFloat(), 0f, 0f)
+        for (k in 0..1900) gyro.add(k * 5 * ms, (-(0.05 + 0.018 * kotlin.math.cos(9 * k * 0.005))).toFloat(), 0f, 0f)
         val s = PanStabilizer(gyro)
         s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
         val g = LoadGovernor()
         val mid = (WarpGrid.POINTS * WarpGrid.POINTS / 2) * 2
         val out = ArrayList<Pair<Long, Double>>() // time, where the picture's middle points (px)
         var direct = 0
-        for (i in 0 until 200) {
+        for (i in 0 until 260) {
             val at = (100 + i * 1000L / 30) * ms
             g.camera(at)
-            // From frame 60 on every other frame is lost.
+            // From frame 60 on every other frame is lost to a busy thread.
             if (i >= 60 && i % 2 == 1) continue
             val before = g.phase
             g.arrive(at)
+            g.spent(if (i >= 60) 66 * ms else 8 * ms)
             if (g.phase != before) s.letGo()
             if (g.phase == LoadGovernor.Phase.DIRECT) {
                 out += at to yaw((at / ms + 10) / 1000.0) * focal

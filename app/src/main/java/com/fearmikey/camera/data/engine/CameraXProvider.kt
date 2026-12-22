@@ -81,6 +81,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
 import com.fearmikey.camera.data.engine.stabilizer.GyroSource
+import com.fearmikey.camera.data.engine.stabilizer.ClipDataRecorder
 import com.fearmikey.camera.data.engine.stabilizer.SmoothPanCheck
 import com.fearmikey.camera.data.engine.stabilizer.SmoothPanEffect
 import com.fearmikey.camera.data.engine.stabilizer.SmoothPanProcessor
@@ -837,6 +838,15 @@ class CameraXProvider(
         smoothPanReady = null
     }
 
+    /** Test data of the running clip in debuggable builds, when Smooth pan doesn't write it. */
+    @Volatile private var clipData: ClipDataRecorder? = null
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun startClipData(name: String): ClipDataRecorder? = camera?.let {
+        val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(it.cameraInfo).cameraId
+        ClipDataRecorder.start(context, id, name, "${currentPrefs.videoStabilization} running as ${effectiveStabilization()}")
+    }
+
     private var smoothPanOwner: LifecycleOwner? = null
 
     /** The activity is gone for good: nothing else would let go of the stabilizer's threads and GL context. */
@@ -1456,7 +1466,10 @@ class CameraXProvider(
         Log.i(TAG, "Recording: " + videoFormatNote())
         val stabilizer = smoothPan
         SmoothPanCheck.recording(true)
-        stabilizer?.startClip(videoValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty())
+        val clipName = videoValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty()
+        stabilizer?.startClip(clipName)
+        val data = if (stabilizer == null) startClipData(clipName) else null
+        clipData = data
         pauseWanted = false
         Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${effectiveStabilization()}" +
             (if (strongForZoom) " (set to Standard, Strong because of the zoom)" else "") + ", kept for the whole clip: camera reports ${reportedStabilizationNote()}")
@@ -1466,6 +1479,8 @@ class CameraXProvider(
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
                     stabilizer?.endClip()
+                    data?.stop()
+                    if (clipData === data) clipData = null
                     SmoothPanCheck.recording(false)
                     // The zoom may have changed during the clip, which kept its stabilization.
                     checkStabilizationSoon()
@@ -1940,7 +1955,8 @@ class CameraXProvider(
                     val gain = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
                     previewIso = iso * gain.coerceAtLeast(100) / 100
                 }
-                smoothPan?.onResult(result)
+                smoothPan?.onResult(request, result)
+                clipData?.onResult(request, result)
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return

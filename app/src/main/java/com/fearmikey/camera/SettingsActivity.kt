@@ -383,10 +383,10 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
                 val panNote = smoothPanNote(prefs.videoStabilization)
                 SettingsItem(Icons.Outlined.Vibration, "Stabilization", listOfNotNull(prefs.videoStabilization.label, panNote).joinToString(". "), onClick = { dialog = SettingsDialog.STABILIZATION })
-                // Debuggable builds only, once Smooth pan has recorded something.
+                // Debuggable builds only, once a video was recorded.
                 val panData = remember(prefs.videoStabilization) { SmoothPanShare.files(context) }
                 if (panData.isNotEmpty()) {
-                    SettingsItem(Icons.Outlined.BugReport, "Share Smooth pan test data", "Motion and lens data of the last ${panData.size} Smooth pan clips, to tune it. No location, picture or sound.", onClick = { SmoothPanShare.share(context) })
+                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${panData.size} videos. No location, picture or sound.", onClick = { SmoothPanShare.share(context) })
                 }
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })

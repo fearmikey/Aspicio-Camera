@@ -12,13 +12,16 @@ import java.util.Locale
 import java.util.zip.GZIPOutputStream
 
 /**
- * What the stabilizer saw and did in one clip, for tuning it offline (tools/pan-harness). Written
- * only by debuggable builds, into the app's private cache (never backed up); nothing leaves the phone unless the
+ * How the phone moved and what its camera reported during one video clip, and with Smooth pan what
+ * that did, to look into stabilization offline (tools/pan-harness). Written for every clip, but only by debuggable builds, into the app's private cache (never backed up); nothing leaves the phone unless the
  * user shares it (Settings, debug builds). Holds motion, timing and lens data, the phone model and
  * Android version, and the clip's file name: no location, picture or sound.
  *
  * Lines: G nanos x y z (rad/s, device axes) | F nanos exposure skew focalPx firstRow rowSpan zoom
- * lens lensStill | P nanos camera(3) shown(3) applied known (radians; picture right, down, forward).
+ * lens lensStill, then what focalPx was chosen from: focalActive focalNominal focalMain source
+ * focalMm opticalMode electronicMode opticalAsked electronicAsked | P nanos camera(3) shown(3) applied known (radians; picture
+ * right, down, forward) estimated hold | D nanos (sent straight through) | # phase NAME nanos.
+ * tools/pan-harness/verdict.py reads it.
  */
 internal class ClipTrace private constructor(private val out: Writer, val file: File) {
     private var open = true
@@ -26,11 +29,20 @@ internal class ClipTrace private constructor(private val out: Writer, val file: 
     fun gyro(nanos: Long, x: Float, y: Float, z: Float) = line { "G $nanos $x $y $z" }
 
     fun frame(v: FrameView) = line {
-        "F ${v.startNanos} ${v.exposureNanos} ${v.skewNanos} ${n(v.focalPx)} ${n(v.firstRow)} ${n(v.rowSpan)} ${v.zoom} ${v.lens ?: "-"} ${v.lensStill}"
+        "F ${v.startNanos} ${v.exposureNanos} ${v.skewNanos} ${n(v.focalPx)} ${n(v.firstRow)} ${n(v.rowSpan)} ${v.zoom} ${v.lens ?: "-"} ${v.lensStill}" +
+            (v.report?.let { r -> " ${n(r.focalActive)} ${n(r.focalNominal)} ${n(r.focalMain)} ${r.source} ${r.focalMm ?: "-"} ${r.opticalMode ?: "-"} ${r.electronicMode ?: "-"} ${r.opticalAsked ?: "-"} ${r.electronicAsked ?: "-"}" } ?: "")
     }
 
     fun drawn(d: PanStabilizer.Drawn) = line {
-        "P ${d.nanos} ${d.camera.joinToString(" ", transform = ::n)} ${d.shown.joinToString(" ", transform = ::n)} ${n(d.applied)} ${d.known}"
+        "P ${d.nanos} ${d.camera.joinToString(" ", transform = ::n)} ${d.shown.joinToString(" ", transform = ::n)} ${n(d.applied)} ${d.known} ${d.view?.estimated ?: true} ${n(d.hold)}"
+    }
+
+    fun direct(nanos: Long) = line { "D $nanos" }
+
+    /** The phone's lenses, and how late its gyro is taken to be. */
+    fun phone(lenses: List<String>, gyroLateNanos: Long) {
+        lenses.forEach(::note)
+        note("gyro late ${gyroLateNanos / 1e6} ms")
     }
 
     fun note(text: String) = line { "# $text" }
@@ -70,14 +82,14 @@ internal class ClipTrace private constructor(private val out: Writer, val file: 
             folder(context).listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
 
         /** A trace for the clip [name], or null in release builds and when the file can't be made. */
-        fun start(context: Context, name: String): ClipTrace? {
+        fun start(context: Context, name: String, setting: String): ClipTrace? {
             if (!enabled(context)) return null
             return try {
                 val dir = folder(context).apply { mkdirs() }
                 files(context).drop(KEEP - 1).forEach { it.delete() }
                 val file = File(dir, name.substringBeforeLast('.') + ".smoothpan.gz")
                 ClipTrace(GZIPOutputStream(file.outputStream()).bufferedWriter(), file).apply {
-                    note("smooth pan 1, ${Build.MODEL}, Android ${Build.VERSION.SDK_INT}, clip $name")
+                    note("smooth pan 2, ${Build.MODEL}, Android ${Build.VERSION.SDK_INT}, clip $name, setting $setting")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "No test data for this clip: ${e.message}")

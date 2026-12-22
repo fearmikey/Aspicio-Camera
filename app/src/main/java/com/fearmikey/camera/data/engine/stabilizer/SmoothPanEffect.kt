@@ -2,6 +2,7 @@ package com.fearmikey.camera.data.engine.stabilizer
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.TotalCaptureResult
 import android.opengl.Matrix
 import android.os.Handler
@@ -13,8 +14,11 @@ import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
+import com.fearmikey.camera.domain.stabilizer.FocalChoice
+import com.fearmikey.camera.domain.stabilizer.GyroClock
 import com.fearmikey.camera.domain.stabilizer.GyroTrack
 import com.fearmikey.camera.domain.stabilizer.LoadGovernor
+import com.fearmikey.camera.domain.stabilizer.PanPipeline
 import com.fearmikey.camera.domain.stabilizer.PanStabilizer
 import com.fearmikey.camera.domain.stabilizer.PictureAxes
 import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget
@@ -39,7 +43,7 @@ internal class SmoothPanProcessor(
     private val context: Context,
     private val lookAhead: Int,
     private val onFailure: (String) -> Unit,
-    /** Any thread: a clip had to give up stabilizing because the phone couldn't keep up. */
+    /** Any thread: the phone was too slow for a clip ([LoadGovernor.fellBehind]). */
     private val onFellBehind: () -> Unit,
 ) : SurfaceProcessor {
     private val thread = HandlerThread("SmoothPanGL", android.os.Process.THREAD_PRIORITY_VIDEO).apply { start() }
@@ -49,10 +53,12 @@ internal class SmoothPanProcessor(
 
     private val gl = StabilizerGl()
     private val gyro = GyroTrack()
+    private val gyroLate = GyroClock.lateNanos(android.os.Build.MODEL)
     private val stabilizer = PanStabilizer(gyro, lookAhead)
     private val slots = SmoothPanBudget.slots(lookAhead)
+    private val pipeline = PanPipeline(stabilizer, slots, Frames())
     private val source = GyroSource(context) { t, x, y, z ->
-        gyro.add(t, x, y, z)
+        gyro.add(t - gyroLate, x, y, z)
         trace?.gyro(t, x, y, z)
     }
 
@@ -68,19 +74,17 @@ internal class SmoothPanProcessor(
     private var output: SurfaceOutput? = null
     private var releasing = false
     private var released = false
-    private var flushing = false
     private val textureMatrix = FloatArray(16)
     private val outputMatrix = FloatArray(16)
-    private var freeSlots = ArrayDeque<Int>()
     private var stats = Stats()
-    @Volatile private var governor = LoadGovernor()
     private val directMatrix = FloatArray(16)
 
     private class Stats {
-        var frames = 0; var unknown = 0; var cut = 0; var dropped = 0; var direct = 0
+        var frames = 0; var unknown = 0; var cut = 0; var direct = 0; var estimated = 0; var optical = 0
         /** Time on the GL thread: all of it, taking a frame in, planning, drawing it into the recorder. */
-        var allNanos = 0L; var worstNanos = 0L; var storeNanos = 0L; var planNanos = 0L; var drawNanos = 0L
+        var allNanos = 0L; var worstNanos = 0L; var drawNanos = 0L
         var lenses = LinkedHashSet<String>()
+        var sources = LinkedHashMap<FocalChoice.Source, Int>()
     }
 
     private val started = CompletableFuture<Boolean>()
@@ -121,41 +125,33 @@ internal class SmoothPanProcessor(
     }
 
     /** Camera thread: the results of the frames being recorded (also those of the viewfinder only). */
-    fun onResult(result: TotalCaptureResult) {
+    fun onResult(request: CaptureRequest, result: TotalCaptureResult) {
         if (streamLong == 0) return
         val view = try {
-            reader?.read(result, streamLong, streamShort)
+            reader?.read(request, result, streamLong, streamShort)
         } catch (e: Exception) {
             null
         } ?: return
         stabilizer.addView(view)
-        governor.camera(view.startNanos)
+        pipeline.governor.camera(view.startNanos)
         trace?.frame(view)
     }
 
     /** A recording begins: the next frame is its first. */
     fun startClip(name: String) {
-        val t = ClipTrace.start(context, name)
+        val t = ClipTrace.start(context, name, "SMOOTH_PAN")
+        t?.phone(reader?.describe().orEmpty() + "speed check: ${SmoothPanCheck.speed.value}, look-ahead $lookAhead", gyroLate)
         handler.post {
             trace?.close()
             trace = t
             stats = Stats()
-            governor = LoadGovernor(mayGiveUp = !SmoothPanCheck.forcedThroughout(context))
-            newStretch()
+            pipeline.start(mayGiveUp = !SmoothPanCheck.forcedThroughout(context))
         }
     }
 
     /** After a pause: frames from before it don't matter for the ones to come. */
     fun resumeClip() {
-        handler.post(::newStretch)
-    }
-
-    private fun newStretch() {
-        flushing = false
-        stabilizer.reset()
-        freeSlots = ArrayDeque((0 until slots).toList())
-        // Giving up lasts for the clip; after a pause there is nothing left to ease out of.
-        governor.drained()
+        handler.post(pipeline::newStretch)
     }
 
     /**
@@ -164,8 +160,7 @@ internal class SmoothPanProcessor(
      */
     fun flush(then: () -> Unit = {}) {
         handler.post {
-            flushing = true
-            guarded("flush") { drawDue(pace = Int.MAX_VALUE) }
+            guarded("flush") { if (output != null) pipeline.flush() }
             then()
         }
     }
@@ -175,16 +170,18 @@ internal class SmoothPanProcessor(
         handler.post {
             val s = stats
             val t = trace
+            val governor = pipeline.governor
             trace = null
             if (s.frames > 0) {
                 val text = "Clip: ${s.frames} frames, ${s.unknown} without motion data, ${s.cut} held back at the crop limit, " +
-                    "${s.dropped + governor.missed} missed (too slow), ${s.direct} not stabilized (gave up: ${governor.phase != LoadGovernor.Phase.STEADY}), lens ${s.lenses}, GL thread %.1f ms per frame (store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
-                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, s.storeNanos / 1e6 / s.frames,
-                        s.planNanos / 1e6 / s.frames, s.drawNanos / 1e6 / s.frames, s.worstNanos / 1e6,
+                    "${pipeline.dropped + governor.missed} missed, ${s.direct} not stabilized (paused ${governor.giveUps} times, too slow: ${governor.fellBehind}), " +
+                    "${s.estimated} without a matching result, ${s.optical} with optical stabilization on, focal length from ${s.sources}, lens ${s.lenses}, GL thread %.1f ms per frame (store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
+                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, pipeline.storeNanos / 1e6 / s.frames,
+                        pipeline.planNanos / 1e6 / s.frames, s.drawNanos / 1e6 / s.frames, s.worstNanos / 1e6,
                     )
                 Log.i(TAG, text)
                 t?.note(text)
-                if (governor.phase != LoadGovernor.Phase.STEADY) onFellBehind()
+                if (governor.fellBehind) onFellBehind()
             }
             t?.close()
             t?.let { Log.i(TAG, "Test data: ${it.file.name}, ${it.file.length() / 1024} KB") }
@@ -229,7 +226,7 @@ internal class SmoothPanProcessor(
         try {
             val size = surfaceOutput.size
             gl.open(surface, size.width, size.height, slots)
-            newStretch()
+            pipeline.newStretch()
             Log.i(TAG, "Output $size, $lookAhead frames of look-ahead (${SmoothPanBudget.bytes(lookAhead, size.width, size.height) / 1_000_000} MB)")
         } catch (e: Throwable) {
             fail("output", e)
@@ -254,42 +251,56 @@ internal class SmoothPanProcessor(
             // GL in asynchronous mode, where a new frame replaces one that wasn't picked up in time.
             texture.updateTexImage()
             val out = output ?: return
-            val before = governor.phase
-            governor.arrive(texture.timestamp)
-            if (governor.phase != before) {
-                Log.w(TAG, "Can't keep up (${governor.missed} frames missed so far): easing out of stabilizing this clip")
-                trace?.note("gave up at ${texture.timestamp}")
-                stabilizer.letGo()
-            }
             texture.getTransformMatrix(textureMatrix)
             out.updateTransformMatrix(outputMatrix, textureMatrix)
             stabilizer.configure(out.size.width, out.size.height, PictureAxes.of(outputMatrix, sensorOrientation).also(::logAxes))
-            if (governor.phase == LoadGovernor.Phase.DIRECT) {
-                Matrix.multiplyMM(directMatrix, 0, outputMatrix, 0, CENTER_CROP, 0)
-                gl.drawDirect(directMatrix, texture.timestamp)
-                stats.frames++
-                stats.direct++
-                return@guarded
-            }
-            val slot = freeSlots.removeFirstOrNull()
-            if (slot == null) {
-                stats.dropped++
-                return
-            }
-            try {
-                gl.store(slot, outputMatrix)
-            } catch (e: Exception) {
-                freeSlots.addLast(slot)
-                throw e
-            }
-            stabilizer.addFrame(slot, texture.timestamp)
-            stats.storeNanos += SystemClock.elapsedRealtimeNanos() - begin
-            drawDue(pace = MAX_DRAWS)
+            pipeline.frame(texture.timestamp)
         }
         val took = SystemClock.elapsedRealtimeNanos() - begin
         stats.allNanos += took
         stats.worstNanos = maxOf(stats.worstNanos, took)
-        governor.spent(took)
+        pipeline.governor.spent(took)
+    }
+
+    private inner class Frames : PanPipeline.Output {
+        override fun store(slot: Int) = gl.store(slot, outputMatrix)
+
+        override fun draw(frame: PanStabilizer.Drawn, source: FloatArray) {
+            val begin = now()
+            gl.draw(frame.slot, source, frame.nanos)
+            stats.drawNanos += now() - begin
+            stats.frames++
+            if (!frame.known) stats.unknown++
+            if (frame.applied < 1) stats.cut++
+            val view = frame.view
+            if (view == null || view.estimated) stats.estimated++
+            if (view?.lensStill == false) stats.optical++
+            view?.lens?.let { stats.lenses.add(it) }
+            view?.report?.let { stats.sources.merge(it.source, 1, Int::plus) }
+            trace?.drawn(frame)
+        }
+
+        override fun drawDirect(nanos: Long) {
+            Matrix.multiplyMM(directMatrix, 0, outputMatrix, 0, CENTER_CROP, 0)
+            gl.drawDirect(directMatrix, nanos)
+            stats.frames++
+            stats.direct++
+            trace?.direct(nanos)
+        }
+
+        override fun phase(phase: LoadGovernor.Phase, nanos: Long) {
+            when (phase) {
+                LoadGovernor.Phase.EASING ->
+                    Log.w(TAG, "Can't keep up (${pipeline.governor.missed} frames missed so far): easing out of stabilizing, time ${pipeline.governor.giveUps}")
+                LoadGovernor.Phase.STEADY -> Log.i(TAG, "Keeps up again: stabilizing")
+                else -> Unit
+            }
+            trace?.note("phase $phase $nanos")
+        }
+
+        override fun failed(error: Exception) = fail("path", error)
+
+        override fun now() = SystemClock.elapsedRealtimeNanos()
     }
 
     private var loggedAxes = ""
@@ -300,42 +311,12 @@ internal class SmoothPanProcessor(
         loggedAxes = text
     }
 
-    /** Draws what is due, at most [pace] frames: a frame that has to wait goes with the next one. */
-    private fun drawDue(pace: Int) {
-        if (stabilizer.eased) governor.eased()
-        val draining = governor.phase == LoadGovernor.Phase.DRAINING
-        // Using up the waiting frames two for one: half the frame rate for half a second, no jump.
-        if (draining && !flushing && stabilizer.stored > 1) freeSlots.addLast(stabilizer.drop())
-        var drawn = 0
-        while (output != null && drawn < (if (draining && !flushing) 1 else pace) && stabilizer.due(flushing || draining)) {
-            drawn++
-            val begin = SystemClock.elapsedRealtimeNanos()
-            val d = try {
-                stabilizer.draw()
-            } catch (e: Exception) {
-                fail("path", e)
-                stabilizer.drawPlain()
-            }
-            freeSlots.addLast(d.slot)
-            val planned = SystemClock.elapsedRealtimeNanos()
-            gl.draw(d.slot, stabilizer.warp.source, d.nanos)
-            stats.planNanos += planned - begin
-            stats.drawNanos += SystemClock.elapsedRealtimeNanos() - planned
-            stats.frames++
-            if (!d.known) stats.unknown++
-            if (d.applied < 1) stats.cut++
-            d.view?.lens?.let { stats.lenses.add(it) }
-            trace?.drawn(d)
-        }
-        if (draining && stabilizer.stored == 0) governor.drained()
-    }
-
     private inline fun guarded(what: String, block: () -> Unit) {
         try {
             block()
         } catch (e: Exception) {
             // While stopping, the recorder may already have let go of its surface.
-            if (flushing) Log.w(TAG, "Last frames ($what): ${e.message}") else fail(what, e)
+            if (pipeline.flushing) Log.w(TAG, "Last frames ($what): ${e.message}") else fail(what, e)
         }
     }
 
@@ -372,7 +353,6 @@ internal class SmoothPanProcessor(
     companion object {
         const val TAG = "SmoothPan"
         private const val START_WAIT_MS = 100L
-        private const val MAX_DRAWS = 2
 
         /** The stabilizer's crop without a correction, for texture coordinates. */
         private val CENTER_CROP = FloatArray(16).also {

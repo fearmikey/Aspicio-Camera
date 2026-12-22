@@ -9,7 +9,7 @@ import com.fearmikey.camera.data.engine.stabilizer.ClipTrace
 import java.io.File
 
 /**
- * Hands the Smooth pan test data (ClipTrace) to an app the user picks. Debuggable builds only:
+ * Hands the stabilization test data (ClipTrace) to an app the user picks. Debuggable builds only:
  * release builds write no data, and the FileProvider is declared in the debug manifest.
  */
 object SmoothPanShare {
@@ -23,7 +23,7 @@ object SmoothPanShare {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         try {
-            context.startActivity(Intent.createChooser(send, "Share Smooth pan test data"))
+            context.startActivity(Intent.createChooser(send, "Share stabilization test data"))
         } catch (_: ActivityNotFoundException) {
         }
     }

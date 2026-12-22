@@ -91,22 +91,76 @@ class LoadTest {
         assertEquals(0, h.missed)
     }
 
-    @Test fun `losing every third frame for good gives up stabilizing`() {
+    @Test fun `losing every third frame for good pauses stabilizing`() {
         val g = LoadGovernor()
         g.run(0..300)
         assertEquals(Phase.STEADY, g.phase)
-        g.run(301..420, spentMs = { 25.0 }) { it % 3 != 0 }
+        g.run(301..450, spentMs = { 48.0 }) { it % 3 != 0 }
         assertEquals(Phase.EASING, g.phase)
         g.eased(); assertEquals(Phase.DRAINING, g.phase)
         g.drained(); assertEquals(Phase.DIRECT, g.phase)
-        // Still behind (a slow encoder): nothing else changes.
-        g.run(421..600, spentMs = { 60.0 }) { it % 2 == 0 }
+        // Still busy (a slow encoder): it stays that way.
+        g.run(451..1200, spentMs = { 60.0 }) { it % 2 == 0 }
         assertEquals(Phase.DIRECT, g.phase)
+        assertEquals(1, g.giveUps)
+        assertTrue(g.fellBehind)
     }
 
-    @Test fun `a thread that never rests gives up before frames get lost`() {
+    @Test fun `a stall of a second and a half pauses nothing`() {
         val g = LoadGovernor()
-        g.run(0..60, spentMs = { 32.0 })
+        g.run(0..600, spentMs = { if (it == 200) 1500.0 else 8.0 }) { it !in 201..245 }
+        assertEquals(0, g.giveUps)
+        assertEquals(Phase.STEADY, g.phase)
+        assertFalse(g.fellBehind)
+    }
+
+    @Test fun `frames the camera leaves out are not the phone's fault`() {
+        val g = LoadGovernor()
+        g.run(0..600) { it % 3 != 0 }
+        assertEquals(Phase.STEADY, g.phase)
+    }
+
+    /** Eases and drains at once, as the pipeline does over about two seconds. */
+    private fun LoadGovernor.settle() { eased(); drained() }
+
+    @Test fun `stabilizing comes back once the phone has time to spare`() {
+        val g = LoadGovernor()
+        g.run(0..150)
+        g.run(151..300, spentMs = { 64.0 }) { it % 2 == 0 }
+        assertEquals(Phase.EASING, g.phase)
+        g.settle()
+        g.run(301..360)
+        assertEquals("not at once", Phase.DIRECT, g.phase)
+        g.run(361..400)
+        assertEquals(Phase.STEADY, g.phase)
+        g.run(401..1200)
+        assertEquals(1, g.giveUps)
+        assertFalse("one busy stretch in a long clip", g.fellBehind)
+    }
+
+    @Test fun `no flapping on a phone that is always too slow to stabilize`() {
+        val g = LoadGovernor()
+        // Quick enough only while frames go straight through.
+        val changes = ArrayList<Int>()
+        for (i in 0..3600) {
+            g.camera(i * frame + 1)
+            val slow = g.phase != Phase.DIRECT
+            if (slow && i % 2 == 1) continue
+            val before = g.phase
+            g.arrive(i * frame + 1)
+            g.spent(if (slow) 64_000_000L else 9_000_000L)
+            if (g.phase != before) changes += i
+            if (g.phase == Phase.EASING) g.settle()
+        }
+        assertEquals(LoadGovernor.MAX_GIVE_UPS, g.giveUps)
+        assertEquals(Phase.DIRECT, g.phase)
+        assertTrue(g.fellBehind)
+        assertTrue("last change after ${changes.last() / 30} s", changes.last() < 30 * 30)
+    }
+
+    @Test fun `a thread that never rests pauses before frames get lost`() {
+        val g = LoadGovernor()
+        g.run(0..120, spentMs = { 32.0 })
         assertEquals(Phase.EASING, g.phase)
         assertEquals(0, g.missed)
     }
@@ -131,7 +185,8 @@ class LoadTest {
 
     @Test fun `a pause ends the easing`() {
         val g = LoadGovernor()
-        g.run(0..60, spentMs = { 33.0 })
+        g.run(0..120, spentMs = { 33.0 })
+        assertEquals(Phase.EASING, g.phase)
         g.drained()
         assertEquals(Phase.DIRECT, g.phase)
     }

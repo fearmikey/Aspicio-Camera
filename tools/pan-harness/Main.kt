@@ -46,6 +46,8 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.firstOrNull() == "trip") return trip()
+    if (args.firstOrNull() == "shake") return shake(args.getOrNull(1)?.let(::File))
     if (args.firstOrNull() == "clip") return clip(File(args[1]), args.getOrNull(2)?.let(::File))
     if (args.firstOrNull() == "export") {
         val e = err.copy(latencyMs = 4.0, focalScale = 0.97)

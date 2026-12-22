@@ -12,6 +12,9 @@ windows; one-frame speed changes over 12 px, 1920-wide video).
     python3 render.py path.csv stab stab.mp4         # ... drawn as a real video,
     python3 motion.py stab.mp4 stab.csv              # measured from its pixels
     python3 steady.py stab=stab.csv
+    tools/pan-harness/run.sh trip                    # 10x -> 0.5x -> 10x: lens changes, wrong lens data, stalls
+    tools/pan-harness/run.sh shake [x.smoothpan.gz]  # how much shake the crop takes; a clip's gyro as the hand
+    python3 verdict.py x.smoothpan.gz [x.csv]        # what went wrong in a phone clip (csv: motion.py of its video)
     tools/pan-harness/run.sh clip x.smoothpan.gz x.csv   # a clip's test data from the phone
 
 Needs a JDK 17+ and the Kotlin compiler Gradle brings along (run `./gradlew` once); the Python
@@ -33,6 +36,17 @@ stabilization, when on, takes out a share of the shake above 0.5 Hz without the 
 15 frames of look-ahead need 141 MB at 1080p. With 10 (99 MB) or 8 (82 MB) the planner still has no
 jumps and stays under Strong's jitter with nominal errors, so phones with less free memory use those
 (`SmoothPanBudget`). At 5 a shaky upright phone is clearly worse; it isn't offered.
+
+## What a phone clip taught (Pixel 10 Pro XL, Smooth pan, 2026-12-22)
+
+- The picture follows the plan; the main lens x zoom ratio is right to 1-2% on the telephoto. The camera
+  doesn't report the active lens's crop, so that is what the app uses there (`FocalChoice`).
+- Its gyro is stamped 2.6 ms late (95%: 2.4-2.8; +2.8 ms on the main lens, which has another exposure and
+  readout time, so neither explains it). Fitted on one half of the clip and checked on the other, the
+  leftover fell from 1.02 to about 0.42 px. `GyroClock` holds it for this model only.
+- 6.6 ms of the telephoto's readout went uncorrected: fast changes of speed leaned the picture. The rows now
+  come from the lens in use (`LensView.withRowsOf`), on every phone.
+- Hand at 10x: about 1.3 degrees per second above 3 Hz. Test data of phone clips isn't in this repository.
 
 ## Limits
 

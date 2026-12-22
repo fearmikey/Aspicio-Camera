@@ -1,5 +1,6 @@
 package com.fearmikey.camera.domain.stabilizer
 
+import java.util.TreeMap
 import kotlin.math.abs
 
 /**
@@ -27,10 +28,12 @@ class PanStabilizer(
         val applied: Double,
         /** The camera's data and the gyro covered this frame. */
         val known: Boolean,
+        /** Share of the correction allowed: below 1 while easing out or in. */
+        val hold: Double,
     )
 
     private val pending = ArrayDeque<Pending>()
-    private val views = LinkedHashMap<Long, FrameView>()
+    private val views = TreeMap<Long, FrameView>()
     private val planners = Array(3) { PathPlanner() }
     private var lastView: FrameView? = null
     private var lastNanos = 0L
@@ -42,12 +45,29 @@ class PanStabilizer(
     val warp: WarpGrid get() = grid!!
     val stored: Int get() = pending.size
 
-    private var lettingGo = false
-    private var lettingGoSince = 0L
+    // How much of the correction is allowed goes from one share to another over EASE_NS of video.
+    private var fadeFrom = 1.0
+    private var fadeTo = 1.0
+    private var fadeSince = 0L
+    private var lastHold = 1.0
 
-    /** Eases the correction out over [EASE_NS] of video: from [eased] on, frames are the plain center crop. */
-    fun letGo() {
-        lettingGo = true
+    /** Eases the correction out: from [eased] on, frames are the plain center crop. */
+    fun letGo() = fade(0.0)
+
+    /** After frames that went straight through: stabilizes again, easing the correction in. */
+    fun takeHold() {
+        planners.forEach { it.reset() }
+        lastLimit.fill(0.0)
+        lastNanos = 0L
+        lastHold = 0.0
+        eased = false
+        fade(1.0)
+    }
+
+    private fun fade(to: Double) {
+        fadeFrom = lastHold
+        fadeTo = to
+        fadeSince = 0L
     }
 
     /** The correction is gone, down to the last drawn frame. */
@@ -59,9 +79,9 @@ class PanStabilizer(
      * keep up draws fewer of them. The path planner sees it coming in the look-ahead.
      */
     private fun hold(nanos: Long): Double {
-        if (!lettingGo) return 1.0
-        val x = ((nanos - lettingGoSince).toDouble() / EASE_NS).coerceIn(0.0, 1.0)
-        return 1 - x * x * (3 - 2 * x)
+        if (fadeFrom == fadeTo) return fadeTo
+        val x = ((nanos - fadeSince).toDouble() / EASE_NS).coerceIn(0.0, 1.0)
+        return fadeFrom + (fadeTo - fadeFrom) * x * x * (3 - 2 * x)
     }
 
     /** Leaves the oldest frame out; returns its slot. */
@@ -70,8 +90,9 @@ class PanStabilizer(
     /** Starts over (a new recording, or after a pause): nothing before it matters. */
     fun reset() {
         pending.clear()
-        lettingGo = false
-        lettingGoSince = 0L
+        fadeFrom = 1.0
+        fadeTo = 1.0
+        lastHold = 1.0
         eased = false
         planners.forEach { it.reset() }
         lastLimit.fill(0.0)
@@ -88,7 +109,7 @@ class PanStabilizer(
     /** What the camera reports about the frame exposed from [FrameView.startNanos]. Any thread. */
     fun addView(view: FrameView) = synchronized(views) {
         views[view.startNanos] = view
-        while (views.size > MAX_VIEWS) views.remove(views.keys.first())
+        while (views.size > MAX_VIEWS) views.pollFirstEntry()
     }
 
     /** A new frame, stamped [nanos] in the gyro's clock, is stored in [slot]. */
@@ -119,14 +140,15 @@ class PanStabilizer(
             val before = if (i == 0) lastNanos else pending[i - 1].nanos
             if (before == 0L) 1.0 else (pending[i].nanos - before) / FRAME_NS
         }
-        if (lettingGo && lettingGoSince == 0L) lettingGoSince = frame.nanos
+        if (fadeSince == 0L) fadeSince = frame.nanos
         val hold = hold(frame.nanos)
-        eased = hold == 0.0
+        lastHold = hold
+        eased = hold == 0.0 && fadeTo == 0.0
         val shown = DoubleArray(3)
         var rollOff = 0.0
         for (axis in intArrayOf(2, 1, 0)) {
-            val limits = DoubleArray(n) { i ->
-                if (!pending[i].known) return@DoubleArray 0.0
+            // The crop's room for each frame, at that frame's own zoom.
+            val room = DoubleArray(n) { i ->
                 val share = hold(pending[i].nanos)
                 val focal = (pending[i].view ?: view).focalPx
                 // A turned picture needs some of the sideways and up/down room for its corners.
@@ -136,9 +158,10 @@ class PanStabilizer(
                     else -> (grid.marginY - rollOff * grid.width / 2 - SHUTTER_ROOM * grid.marginY).coerceAtLeast(0.0) / focal * share
                 }
             }
-            // Data lost from one frame to the next: let go of the correction gradually.
-            limits[0] = maxOf(limits[0], lastLimit[axis] * LET_GO)
-            if (eased) limits[0] = 0.0
+            val limits = DoubleArray(n) { if (pending[it].known) room[it] else 0.0 }
+            // Data lost from one frame to the next: let go of the correction gradually. Never beyond
+            // the room there is, which shrinks 20 times from 0.5x to 10x.
+            limits[0] = maxOf(limits[0], minOf(lastLimit[axis] * LET_GO, room[0]))
             lastLimit[axis] = limits[0]
             shown[axis] = planners[axis].next(DoubleArray(n) { pending[it].angle[axis] }, limits, step)
             if (axis == 2) rollOff = abs(shown[2] - frame.angle[2])
@@ -152,7 +175,7 @@ class PanStabilizer(
         pending.removeFirst()
         lastNanos = frame.nanos
         lastView = view
-        return Drawn(frame.slot, frame.nanos, frame.view, base.copyOf(), shown, applied, frame.known)
+        return Drawn(frame.slot, frame.nanos, frame.view, base.copyOf(), shown, applied, frame.known, hold)
     }
 
     /** The oldest frame as the plain center crop: the way out when [draw] failed on it. */
@@ -161,11 +184,11 @@ class PanStabilizer(
         grid!!.fill(1000.0, 0, 1) { _, out -> out.fill(0.0) }
         planners.forEach { it.reset() }
         lastNanos = frame.nanos
-        return Drawn(frame.slot, frame.nanos, frame.view, frame.angle, frame.angle, 0.0, known = false)
+        return Drawn(frame.slot, frame.nanos, frame.view, frame.angle, frame.angle, 0.0, known = false, hold = lastHold)
     }
 
     private fun locate(p: Pending, axes: PictureAxes) {
-        if (p.view == null) p.view = synchronized(views) { views.remove(p.nanos) ?: nearest(p.nanos) }
+        if (p.view?.estimated != false) p.view = synchronized(views) { viewOf(p.nanos) }
         val view = p.view
         // Without the camera's word on this frame: the usual exposure is close enough to follow it.
         val nanos = view?.middleNanos ?: (p.nanos + (lastView?.let { it.middleNanos - it.startNanos } ?: 0L))
@@ -174,10 +197,21 @@ class PanStabilizer(
         p.known = covered && (view ?: lastView)?.lensStill == true
     }
 
-    /** SurfaceTexture and CaptureResult give the same time; a few microseconds are let through. */
-    private fun nearest(nanos: Long): FrameView? {
-        val key = views.keys.firstOrNull { abs(it - nanos) < MATCH_NS } ?: return null
-        return views.remove(key)
+    /**
+     * The result of the frame shot at [nanos]. SurfaceTexture and CaptureResult give the same time (a
+     * few microseconds are let through). While it is missing the closest frame's stands in: lens and
+     * zoom may have changed completely since the last one that matched.
+     */
+    private fun viewOf(nanos: Long): FrameView? {
+        val before = views.floorEntry(nanos)?.value
+        val after = views.ceilingEntry(nanos)?.value
+        val closest = listOfNotNull(before, after).minByOrNull { abs(it.startNanos - nanos) } ?: return null
+        val off = abs(closest.startNanos - nanos)
+        return when {
+            off < MATCH_NS -> closest
+            off < NEIGHBOR_NS -> closest.copy(startNanos = nanos, estimated = true)
+            else -> null
+        }
     }
 
     companion object {
@@ -190,6 +224,7 @@ class PanStabilizer(
         const val FRAME_NS = 1e9 / 30
         const val MAX_WAIT_NS = 550_000_000L
         private const val MATCH_NS = 1_000_000L
+        private const val NEIGHBOR_NS = 500_000_000L
         private const val MAX_VIEWS = 90
 
         /** Largest turn taken out, radians (1 degree), and the share of the margin it may take (1/2). */
