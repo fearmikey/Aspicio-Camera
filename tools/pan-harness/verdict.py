@@ -128,9 +128,10 @@ def main():
                     a = a + np.array([np.subtract(x["shown"], x["cam"])[:2] if x else [0, 0] for x in fr])
                 d = np.diff(a, axis=0) * main_px[at][1:, None]
                 q = np.corrcoef(np.r_[-d[good, 1], d[good, 0]], np.r_[m[1:][good, 0], m[1:][good, 1]])[0, 1]
-                fits.append((q, s, i, at, h, miss))
+                if np.isfinite(q):
+                    fits.append((q, s, i, at, h, miss))
         if not fits:
-            print("\nThe video doesn't fit this test data: not the same clip?")
+            print("\nThe video can't be lined up with this test data: another clip, or a phone that didn't move.")
         else:
             top = max(x[0] for x in fits)
             # Neighbors fit nearly as well in slow motion: the frames' own times decide between them.
