@@ -9,24 +9,38 @@ import org.junit.Test
 class ZoomBurstTest {
 
     private val on = UserPreferences(zoomEnhance = true)
+    private val stops = LensStops(listOf(1f, 2f, 5f))
 
     @Test
     fun appliesOnlyWhereZoomEnhanceWould() {
-        assertTrue(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, digitalZoom = 2f))
-        assertTrue(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, digitalZoom = 6f))
+        assertTrue(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, 10f, stops))
+        assertTrue(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, 30f, stops))
         // Not far enough past the lens, switch off, front camera, other pipelines, full resolution.
-        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, digitalZoom = 1.9f))
-        assertFalse(ZoomBurst.applies(UserPreferences(zoomEnhance = false), false, CapturePipeline.PHOTO, 6f))
-        assertFalse(ZoomBurst.applies(on.copy(zoomEnhanceSupport = FeatureSupport.UNAVAILABLE), false, CapturePipeline.PHOTO, 6f))
-        assertFalse(ZoomBurst.applies(on, isFrontCamera = true, CapturePipeline.PHOTO, digitalZoom = 6f))
-        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.HDR, digitalZoom = 6f))
-        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.NIGHT, digitalZoom = 6f))
-        assertFalse(ZoomBurst.applies(on.copy(resolution = ResolutionMode.MP_50), false, CapturePipeline.PHOTO, 6f))
+        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.PHOTO, 9.5f, stops))
+        assertFalse(ZoomBurst.applies(UserPreferences(zoomEnhance = false), false, CapturePipeline.PHOTO, 30f, stops))
+        assertFalse(ZoomBurst.applies(on.copy(zoomEnhanceSupport = FeatureSupport.UNAVAILABLE), false, CapturePipeline.PHOTO, 30f, stops))
+        assertFalse(ZoomBurst.applies(on, isFrontCamera = true, CapturePipeline.PHOTO, 30f, stops))
+        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.HDR, 30f, stops))
+        assertFalse(ZoomBurst.applies(on, isFrontCamera = false, CapturePipeline.NIGHT, 30f, stops))
+        assertFalse(ZoomBurst.applies(on.copy(resolution = ResolutionMode.MP_50), false, CapturePipeline.PHOTO, 30f, stops))
         // The flash may fire (CameraX only) or manual controls are open: a single photo.
-        assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.FLASH), false, CapturePipeline.PHOTO, 6f))
-        assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.AUTO_FLASH), false, CapturePipeline.PHOTO, 6f))
-        assertTrue(ZoomBurst.applies(on.copy(lightMode = LightMode.NONE), false, CapturePipeline.PHOTO, 6f))
-        assertFalse(ZoomBurst.applies(on, false, CapturePipeline.PHOTO, 6f, manualControls = true))
+        assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.FLASH), false, CapturePipeline.PHOTO, 30f, stops))
+        assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.AUTO_FLASH), false, CapturePipeline.PHOTO, 30f, stops))
+        assertTrue(ZoomBurst.applies(on.copy(lightMode = LightMode.NONE), false, CapturePipeline.PHOTO, 30f, stops))
+        assertFalse(ZoomBurst.applies(on, false, CapturePipeline.PHOTO, 30f, stops, manualControls = true))
+        // 10x on a telephoto that may have a sharp 2x sensor crop: a single full-size photo.
+        assertFalse(ZoomBurst.applies(on, false, CapturePipeline.PHOTO, 10f, stops.copy(unsure = setOf(5f))))
+        assertFalse(ZoomBurst.applies(on, false, CapturePipeline.PHOTO, 10f, LensStops(listOf(1f, 2f, 5f, 10f))))
+    }
+
+    @Test
+    fun aMergeIsOnlyUsedWhenTheFramesFitTogether() {
+        assertTrue(ZoomBurst.mergeIsUsable(mergedFrames = 8, matchedPercent = 95))
+        // A large moving subject still leaves most of the picture merged.
+        assertTrue(ZoomBurst.mergeIsUsable(mergedFrames = 6, matchedPercent = 60))
+        assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 1, matchedPercent = 0))
+        assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 2, matchedPercent = 95))
+        assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 8, matchedPercent = 35))
     }
 
     @Test
@@ -89,7 +103,7 @@ class ZoomBurstTest {
     fun mergedBurstGetsALargerNetworkInputAndLessDenoise() {
         val specs = DeviceSpecs(12_000_000_000L, 8, 33, false)
         val base = ZoomEnhance.plan(
-            4000, 3000, zoomRatio = 20f, lensStops = listOf(1f, 5f), ZoomEnhanceDetail.MAX, ZoomEnhanceDenoise.AUTO, iso = 1600, specs,
+            4000, 3000, zoomRatio = 20f, lensStops = LensStops(listOf(1f, 5f)), ZoomEnhanceDetail.MAX, ZoomEnhanceDenoise.AUTO, iso = 1600, specs,
         )!!
         assertEquals(1000, base.inputWidth)
         assertEquals(ZoomEnhance.autoDenoise(1600), base.denoise)

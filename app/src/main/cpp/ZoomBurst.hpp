@@ -5,9 +5,11 @@
 // handheld burst samples the scene at slightly different sub-pixel offsets in every frame
 // (hand tremor), so frames aligned to sub-pixel precision and averaged on a finer grid hold
 // more real detail than one, with a fraction of the noise (the idea behind Pixel's Super Res
-// Zoom). The merge reuses the Night merge's robustness (NightMerge.hpp): the sharpest of the
-// first frames is the reference, much blurrier frames are left out and every region of a frame
-// is weighted by how well it matches the reference, so moving things don't ghost.
+// Zoom). A sharp early frame is the reference and much blurrier ones are left out. Tiles across
+// the frame vote on each frame's motion (shift, roll, rolling-shutter shear), so a subject that
+// moves on its own can't pull the background out of place. Every region is then weighted by how
+// well it matches the reference, against a tolerance that comes from the reference itself, so
+// what doesn't line up keeps the reference's content: at worst the result is that single frame.
 //
 // addFrame() only keeps a copy of each frame (the camera's stream is about the merge grid's
 // size, at most ~2 MP), so the camera is free as soon as the burst is in; finish() aligns
@@ -36,6 +38,39 @@ constexpr double kMaxShiftShare = 0.15;
 constexpr int kMaxFrames = 16;
 /** A frame with less than this share of the reference's sharpness is left out. */
 constexpr double kMinSharpness = 0.6;
+/** A frame after the first night::kReferenceCandidates must be this much sharper to be the reference. */
+constexpr double kLateReferenceGain = 1.5;
+/** Tiles that vote on a frame's motion, and their side at the reduced and the full scale. */
+constexpr int kTilesX = 10;
+constexpr int kTilesY = 8;
+constexpr int kCoarseTile = 96;
+constexpr int kFineTile = 128;
+/** A tile flatter than this (standard deviation, 8-bit levels) or with a weaker peak doesn't vote. */
+constexpr double kMinTileContrast = 2.0;
+constexpr double kMinTileResponse = 0.05;
+/** Tiles agree on a motion within this many pixels (reduced scale, full scale). */
+constexpr double kCoarseTolerance = 1.5;
+constexpr double kFineTolerance = 1.0;
+/** At least this many tiles and this share of the voting ones must agree, or the frame is left out. */
+constexpr size_t kMinTiles = 6;
+constexpr double kMinTileShare = 0.3;
+/** Largest roll, scale or shear between two frames of a burst (0.03 = 1.7 degrees). */
+constexpr double kMaxDeform = 0.03;
+/** Side of the regions compared with the reference, in half-scale pixels. */
+constexpr int kRegion = 9;
+/** The flattest share of the regions shows the noise. */
+constexpr double kFlatShare = 0.1;
+/** Noise is never taken for more than this (8-bit levels): a picture full of leaves has no flat region. */
+constexpr double kMaxNoise = 2.0;
+/** Difference allowed to a region: x the noise, plus x the region's own texture. */
+constexpr double kNoiseTolerance = 2.0;
+constexpr double kTextureTolerance = 0.5;
+/** A frame that matches less of the reference than this is left out. */
+constexpr double kMinMatched = 0.3;
+/** A merge below this share of its reference's sharpness is dropped for the reference. */
+constexpr double kMinMergedSharpness = 0.9;
+/** matchTone's knots are at least this many levels apart. */
+constexpr double kToneKnotGap = 8.0;
 /** Unsharp mask after the merge: the average of interpolated frames is a little soft. */
 constexpr double kSharpenSigma = 1.0;
 constexpr double kSharpenAmount = 0.6;
@@ -44,8 +79,9 @@ struct Stats {
     int received = 0;
     int merged = 0;
     int leftOut = 0;
+    double matched = 0;    // mean share of the picture the merged frames matched, 0..1
     double prepareMs = 0;  // copies, resize to the grid, luma
-    double alignMs = 0;    // whole-frame + refined shift, region weights
+    double alignMs = 0;    // motion from tiles, region weights
     double mergeMs = 0;    // warps and sums
     double finishMs = 0;   // mean and sharpening
 };
@@ -73,15 +109,19 @@ private:
     struct Frame {
         cv::Mat rgb;    // CV_8UC3 at the grid size
         cv::Mat luma;   // CV_32F at the grid size
-        cv::Mat align;  // CV_32F at alignSize_ (whole-frame shift)
+        cv::Mat align;  // CV_32F at scaledSize_ (reduced: coarse motion)
         cv::Mat cmp;    // CV_8UC1 at 1/2 (region weights)
-        double sharpness = 0;
     };
 
     Frame prepare(const cv::Mat& src) const;
     void setReference(const Frame& ref);
     void mergeFrame(const Frame& f);
-    bool alignShift(const Frame& f, cv::Point2d& shift) const;
+    double frameSharpness(const cv::Mat& src) const;
+    // [motion]: the reference's pixels -> the frame's. False when too little agrees on one.
+    bool align(const Frame& f, cv::Matx23d& motion) const;
+    // Per-region weights (0..night::kWeightOne) of a half-scale luma aligned to the
+    // reference; returns the share that matched.
+    double weights(const cv::Mat& aligned, cv::Mat& out) const;
 
     cv::Size grid_;
     double crop_;
@@ -92,10 +132,19 @@ private:
     cv::Size scaledSize_;  // the grid at alignScale_
     cv::Size alignSize_;   // its middle, of DFT-friendly size
     cv::Mat hannAlign_;
-    cv::Point2f refineCenter_;
-    cv::Mat refRefine_;  // CV_32F: the middle of the reference at full resolution (big grids)
+    int coarseTile_ = 0;
+    int fineTile_ = 0;
+    cv::Mat hannCoarse_;
+    cv::Mat hannFine_;
+    cv::Mat tolerance_;  // CV_32F at 1/2: the difference to the reference allowed per region
     night::RobustSum robust_;
     Stats stats_;
 };
+
+// Gives [rgb] (CV_8UC3, the merge) the brightness and color of [photo] (CV_8UC4, the still
+// taken with the burst: same scene, same framing). The burst has a manual exposure and the
+// still the camera's own, and cameras develop the two differently. One smooth, rising curve per
+// channel through matching percentiles, so no detail is added or lost.
+void matchTone(cv::Mat& rgb, const cv::Mat& photo);
 
 }  // namespace zoomsr

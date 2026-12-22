@@ -8,6 +8,12 @@ All notable changes to this project will be documented in this file.
 
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
 
+### Fixed
+
+- Soft, smeared photos at 10x with Zoom Enhance on. On phones with a high-resolution 5x telephoto (such as Pixel Pros), 10x is sharp without upscaling, but the app could take the lens for an ordinary one and save a merged low-resolution burst instead, also as the original. 10x is now a normal full-size photo there, and Zoom Enhance starts further in.
+- With Zoom Enhance on, the original photo is always the camera's own full-size shot now, never the merged burst.
+- Zoom Enhance no longer smears the background when something large moves in the picture or the hand turns a little between frames, and it keeps the detail the photo already has instead of redrawing it.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added

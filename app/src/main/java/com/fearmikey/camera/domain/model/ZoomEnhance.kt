@@ -60,7 +60,23 @@ data class ZoomEnhancePlan(
     val digitalZoom: Float,
     /** The detail level used ([ZoomEnhanceDetail.AUTO] resolved). */
     val detail: ZoomEnhanceDetail,
-)
+) {
+    /**
+     * What is coarser than this many output pixels (Gaussian sigma) stays the photo's own; the
+     * network only adds the finer detail that the photo can't hold at this zoom
+     * (ZoomEnhanceNet.cpp keepDetail). The network redraws its whole input, right or wrong;
+     * keeping the photo's part brought the copy closer to the truth at the same or a better LPIPS
+     * from 2x to 4x digital zoom (tools/zoom-burst-harness).
+     */
+    val keepSigma: Float get() = digitalZoom
+}
+
+/**
+ * The lens stops digital zoom is measured from (ZoomPresets.enhanceStops). [unsure]: telephoto
+ * stops whose sensor may or may not have a sharp 2x crop (the camera doesn't say): past them
+ * enhancement starts at [ZoomEnhance.MIN_DIGITAL_ZOOM_UNSURE].
+ */
+data class LensStops(val stops: List<Float>, val unsure: Set<Float> = emptySet())
 
 /**
  * When and how a photo is upscaled (Zoom Enhance). Pure Kotlin so ZoomEnhanceTest runs on the JVM.
@@ -70,11 +86,18 @@ data class ZoomEnhancePlan(
  * [MIN_DIGITAL_ZOOM] past the nearest lens stop (ZoomPresets.enhanceStops: the zoom presets at
  * or above 1x, i.e. 1x, the 2x main-sensor crop and each telephoto, plus 2x a telephoto with a
  * high-resolution sensor), e.g. from 4x on the main camera, and on a Pixel Pro's 48 MP 5x
- * telephoto from 20x. The network gets the photo resized to that real detail, or to the
+ * telephoto from 20x. Past a telephoto that doesn't say whether its sensor has such a sharp crop
+ * it starts at [MIN_DIGITAL_ZOOM_UNSURE]. The network gets the photo resized to that real detail, or to the
  * detail level's pixel budget when that is smaller.
  */
 object ZoomEnhance {
     const val MIN_DIGITAL_ZOOM = 2f
+    /**
+     * The start past an unsure stop ([LensStops.unsure]). If its 2x crop is sharp after all, a 2x
+     * photo is full of real detail and both the burst's small frames and the network's input
+     * throw most of it away: the soft, streaky 10x photos of a Pixel 10 Pro XL.
+     */
+    const val MIN_DIGITAL_ZOOM_UNSURE = 3f
     /** The network upscales 4x. */
     const val SCALE = 4
     private const val MIN_INPUT_SIDE = 8
@@ -90,9 +113,16 @@ object ZoomEnhance {
     private const val PERFORMANCE_CLASS_T = 33
 
     /** Zoom past the nearest lens stop at or below [zoomRatio] (stops below 1x are ignored). */
-    fun digitalZoom(zoomRatio: Float, lensStops: List<Float>): Float {
-        val base = lensStops.filter { it >= 1f && it <= zoomRatio + STOP_TOLERANCE }.maxOrNull() ?: 1f
-        return zoomRatio / base
+    fun digitalZoom(zoomRatio: Float, lensStops: List<Float>): Float = zoomRatio / base(zoomRatio, lensStops)
+
+    private fun base(zoomRatio: Float, lensStops: List<Float>): Float =
+        lensStops.filter { it >= 1f && it <= zoomRatio + STOP_TOLERANCE }.maxOrNull() ?: 1f
+
+    /** Whether a photo at [zoomRatio] is far enough past its lens to be enhanced. */
+    fun applies(zoomRatio: Float, lensStops: LensStops): Boolean {
+        val base = base(zoomRatio, lensStops.stops)
+        val min = if (base in lensStops.unsure) MIN_DIGITAL_ZOOM_UNSURE else MIN_DIGITAL_ZOOM
+        return zoomRatio / base >= min - STOP_TOLERANCE
     }
 
     fun autoDetail(specs: DeviceSpecs): ZoomEnhanceDetail = when {
@@ -118,21 +148,21 @@ object ZoomEnhance {
 
     /**
      * The enhancement for a [photoWidth] x [photoHeight] photo taken at [zoomRatio], or null when
-     * the zoom is not far enough past a lens. [lensStops] are the camera's zoom presets.
+     * the zoom is not far enough past a lens. [lensStops]: see [LensStops].
      */
     fun plan(
         photoWidth: Int,
         photoHeight: Int,
         zoomRatio: Float,
-        lensStops: List<Float>,
+        lensStops: LensStops,
         detail: ZoomEnhanceDetail,
         denoise: ZoomEnhanceDenoise,
         iso: Int?,
         specs: DeviceSpecs,
     ): ZoomEnhancePlan? {
         if (photoWidth < MIN_INPUT_SIDE || photoHeight < MIN_INPUT_SIDE) return null
-        val digital = digitalZoom(zoomRatio, lensStops)
-        if (digital < MIN_DIGITAL_ZOOM - STOP_TOLERANCE) return null
+        if (!applies(zoomRatio, lensStops)) return null
+        val digital = digitalZoom(zoomRatio, lensStops.stops)
         val resolved = if (detail == ZoomEnhanceDetail.AUTO) autoDetail(specs) else detail
         val pixels = photoWidth.toDouble() * photoHeight
         val budgetScale = sqrt(resolved.inputPixels / pixels)

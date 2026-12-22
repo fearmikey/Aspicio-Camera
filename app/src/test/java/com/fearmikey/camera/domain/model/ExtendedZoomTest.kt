@@ -64,7 +64,7 @@ class ExtendedZoomTest {
     @Test
     fun zoomEnhanceSeesTheWholeRatioSoItsInputShrinksToTheCrop() {
         // Pixel 10 Pro: 48 MP 5x telephoto, so the sensor-crop stop is 10x.
-        val stops = listOf(1f, 2f, 5f, 10f)
+        val stops = LensStops(listOf(1f, 2f, 5f, 10f))
         val specs = DeviceSpecs(12_000_000_000L, 8, 34, false)
         val plan = ZoomEnhance.plan(
             4000, 3000, 100f, stops, ZoomEnhanceDetail.MAX, ZoomEnhanceDenoise.MEDIUM, 100, specs,

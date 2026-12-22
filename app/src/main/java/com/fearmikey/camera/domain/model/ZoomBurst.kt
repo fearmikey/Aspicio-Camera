@@ -29,8 +29,9 @@ data class ZoomBurstExposure(val exposureNs: Long, val iso: Int)
  * zoomed crop is merged (ZoomBurst.cpp: sub-pixel alignment, robust merge onto a finer grid)
  * and the merge is what Zoom Enhance upscales. Pure Kotlin so ZoomBurstTest runs on the JVM.
  *
- * Used for the same shots as Zoom Enhance (rear camera, Photo, 12 MP, at least
- * [ZoomEnhance.MIN_DIGITAL_ZOOM] past a lens stop).
+ * Used for the same shots as Zoom Enhance (rear camera, Photo, 12 MP, far enough past a lens
+ * stop: [ZoomEnhance.applies]). The merge is only ever the network's input: the photo that is
+ * saved as the original is a full-size still taken with the burst.
  */
 object ZoomBurst {
     /** Frames per burst: about 8x less noise variance; ~0.3 s of shooting at 30 fps. */
@@ -50,6 +51,18 @@ object ZoomBurst {
      */
     const val DETAIL_GAIN = 1f
 
+    /** Fewer merged frames than this, or less of the picture matched, and the photo is upscaled instead. */
+    const val MIN_MERGED_FRAMES = 3
+    const val MIN_MATCHED_PERCENT = 50
+
+    /**
+     * The merge beats a single photo as Zoom Enhance's input: enough frames line up over enough
+     * of the picture. Otherwise it is mostly one frame of the small burst stream, and the
+     * full-size photo is the better source.
+     */
+    fun mergeIsUsable(mergedFrames: Int, matchedPercent: Int): Boolean =
+        mergedFrames >= MIN_MERGED_FRAMES && matchedPercent >= MIN_MATCHED_PERCENT
+
     /** Longest frame time at 1x with OIS (shorter frames when zoomed, see [maxExposureNs]). */
     const val MAX_EXPOSURE_1X_OIS_NS = 66_000_000L
     const val MAX_EXPOSURE_1X_NO_OIS_NS = 33_000_000L
@@ -58,22 +71,21 @@ object ZoomBurst {
 
     /**
      * A shot gets a burst: Zoom Enhance is on and would enhance it (rear camera, Photo through
-     * the CameraX 12 MP path, i.e. [pipeline] PHOTO, at least [ZoomEnhance.MIN_DIGITAL_ZOOM] past
-     * a lens stop), and nothing the burst can't do is asked for: no flash (only CameraX fires
+     * the CameraX 12 MP path, i.e. [pipeline] PHOTO, far enough past a lens
+     * stop, [ZoomEnhance.applies]), and nothing the burst can't do is asked for: no flash (only CameraX fires
      * it) and no manual controls ([manualControls]: the adjustments panel is open).
      */
     fun applies(
         prefs: UserPreferences,
         isFrontCamera: Boolean,
         pipeline: CapturePipeline,
-        digitalZoom: Float,
+        zoomRatio: Float,
+        lensStops: LensStops,
         manualControls: Boolean = false,
     ): Boolean =
         prefs.zoomEnhanceActive && !isFrontCamera && pipeline == CapturePipeline.PHOTO && !manualControls &&
             prefs.resolution == ResolutionMode.MP_12 && prefs.effectiveFlashMode == FlashMode.OFF &&
-            digitalZoom >= ZoomEnhance.MIN_DIGITAL_ZOOM - STOP_TOLERANCE
-
-    private const val STOP_TOLERANCE = 0.01f
+            ZoomEnhance.applies(zoomRatio, lensStops)
 
     /**
      * The burst for a [photoWidth] x [photoHeight] photo (the size Camera2 would save, sensor

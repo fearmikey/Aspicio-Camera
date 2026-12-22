@@ -31,6 +31,8 @@ constexpr int kScale = 4;
 // without visible seams (measured on a desktop: 0.26 mean absolute difference from a
 // whole-image run inside the frame, about 1 within 8 px of a seam).
 constexpr int kPad = 16;
+// Rows keepDetail() works on at a time.
+constexpr int kKeepStrip = 128;
 // CPU: tiles of at most 384 px, split evenly. Bigger tiles waste less work on the kPad
 // context (desktop, 4 threads: 14.4 s per input megapixel at 384 vs 16.5 s at 256) for about
 // 45 MB per 64-channel activation instead of 21 MB.
@@ -297,6 +299,34 @@ void limitHalos(const cv::Mat& guide, const Finish& finish, cv::Mat& out) {
     cv::min(out, hiUp(inner), out);
 }
 
+void keepDetail(const cv::Mat& photo, float sigma, cv::Mat& out) {
+    if (sigma <= 0.f || out.empty() || out.type() != CV_8UC3 || photo.type() != CV_8UC4) return;
+    cv::Mat ref;
+    cv::cvtColor(photo, ref, cv::COLOR_RGBA2RGB);
+    if (ref.size() != out.size()) {
+        const bool shrink = out.cols <= ref.cols && out.rows <= ref.rows;
+        cv::Mat sized;
+        cv::resize(ref, sized, out.size(), 0, 0, shrink ? cv::INTER_AREA : cv::INTER_CUBIC);
+        ref = sized;
+    }
+    // In strips with enough context around each, so a 12 MP difference never exists at once.
+    const int border = std::max(1, static_cast<int>(std::ceil(4 * sigma)));
+    const int strips = (out.rows + kKeepStrip - 1) / kKeepStrip;
+    const cv::Mat before = out;  // strips read their neighbors' rows as they were
+    cv::Mat result(out.size(), CV_8UC3);
+    cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range& range) {
+        for (int i = range.start; i < range.end; ++i) {
+            const int y0 = i * kKeepStrip, y1 = std::min(out.rows, y0 + kKeepStrip);
+            const int top = std::max(0, y0 - border), bottom = std::min(out.rows, y1 + border);
+            cv::Mat diff;
+            cv::subtract(ref.rowRange(top, bottom), before.rowRange(top, bottom), diff, cv::noArray(), CV_32F);
+            cv::GaussianBlur(diff, diff, cv::Size(2 * border + 1, 2 * border + 1), sigma, sigma, cv::BORDER_REFLECT_101);
+            cv::add(before.rowRange(y0, y1), diff.rowRange(y0 - top, y1 - top), result.rowRange(y0, y1), cv::noArray(), CV_8U);
+        }
+    });
+    out = result;
+}
+
 bool loadEnhanceModel(const char* data, size_t size) {
     if (!data || size == 0) return false;
     try {
@@ -453,6 +483,8 @@ bool enhance(const cv::Mat& rgba, cv::Size input, float denoise, const Finish& f
         const bool shrink = dst.cols <= big.cols && dst.rows <= big.rows;
         cv::Mat sized;
         cv::resize(big, sized, dst.size(), 0, 0, shrink ? cv::INTER_AREA : cv::INTER_CUBIC);
+        big.release();
+        keepDetail(rgba, finish.keepSigma, sized);
         cv::cvtColor(sized, dst, cv::COLOR_RGB2RGBA);
         if (stats) {
             stats->tiles = tiles;
