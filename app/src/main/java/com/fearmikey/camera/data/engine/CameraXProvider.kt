@@ -1485,7 +1485,7 @@ class CameraXProvider(
             zoomTrace?.let(::logZoomTrace)
             zoomTrace = ZoomTrace(sensorClockNanos())
         } else {
-            zoomTrace?.end(sensorClockNanos())
+            zoomTrace?.end(sensorClockNanos(), hardwareZoom())
         }
     }
 

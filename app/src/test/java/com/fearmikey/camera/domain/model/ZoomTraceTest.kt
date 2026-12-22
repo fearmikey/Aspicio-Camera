@@ -22,7 +22,7 @@ class ZoomTraceTest {
             frame(165, 1.2f, lens = "3", exposureMs = 8), // 55 ms after the last: lens switch
         )
         for (f in shown) assertFalse(trace.frame(f))
-        trace.end(140 * ms)
+        trace.end(140 * ms, 1.3f)
         assertTrue(trace.frame(frame(198, 1.3f, lens = "3")))
         // Still frames after the end don't count as frozen.
         trace.frame(frame(231, 1.3f, lens = "3"))
@@ -35,17 +35,68 @@ class ZoomTraceTest {
         assertEquals(listOf(55L), s.gaps.map { it.second })
         val text = trace.summary()
         println(text)
+        assertTrue(text, text.startsWith("complete, 1.00x -> 1.30x"))
         assertTrue(text, "2 frozen (40%; 1 still had the previous request)" in text)
         assertTrue(text, "0.17 s 2->3 at 1.20x, exposure 20.0->8.0 ms" in text || "0.16 s 2->3 at 1.20x, exposure 20.0->8.0 ms" in text)
+    }
+
+    /** 1x -> 2x in 0.7 s on a camera that takes 600 ms per frame and is over 2 s behind. */
+    @Test
+    fun waitsForASlowCamera() {
+        val trace = ZoomTrace(0)
+        for (i in 0..7) trace.requested(i * 100 * ms, 1f + i * 0.1f)
+        trace.end(710 * ms, 2f)
+        val shown = listOf(1f, 1f, 1f, 1f, 1.1f, 1.3f, 1.5f, 1.8f, 1.8f)
+        shown.forEachIndexed { i, ratio -> assertFalse("frame $i", trace.frame(frame(100 + i * 600L, ratio))) }
+        trace.requested(4_000 * ms, 2f)
+        assertTrue(trace.frame(frame(5_500, 2f)))
+        val text = trace.summary()
+        println(text)
+        assertTrue(text, text.startsWith("complete, 1.00x -> 2.00x"))
+    }
+
+    /** The final ratio still waits behind older requests when the move ends. */
+    @Test
+    fun theLastSentRequestIsNotTheTarget() {
+        val trace = ZoomTrace(0)
+        trace.requested(0, 1f)
+        trace.requested(10 * ms, 1.04f)
+        trace.end(700 * ms, 2f)
+        assertFalse(trace.frame(frame(720, 1f)))
+        assertFalse(trace.frame(frame(800, 1.04f)))
+        trace.requested(810 * ms, 2f)
+        assertTrue(trace.frame(frame(900, 2f)))
+        assertTrue(trace.summary().startsWith("complete, 1.00x -> 2.00x"))
+    }
+
+    @Test
+    fun aCameraThatStopsShortIsCompleteAfterAFewFrames() {
+        val trace = ZoomTrace(0)
+        trace.requested(0, 2f)
+        trace.end(10 * ms, 2f)
+        assertFalse(trace.frame(frame(33, 1f, requested = 1f)))
+        val done = (1..6).map { trace.frame(frame(33 + it * 33L, 1.99f, requested = 2f)) }
+        assertEquals(listOf(false, false, false, false, false, true), done)
+        assertTrue(trace.summary(), trace.summary().startsWith("complete, but the camera stopped short of 2.00x"))
     }
 
     @Test
     fun givesUpOnACameraThatNeverGetsThere() {
         val trace = ZoomTrace(0)
         trace.requested(0, 2f)
-        trace.end(10 * ms)
-        assertFalse(trace.frame(frame(100, 1f)))
-        assertTrue(trace.frame(frame(1600, 1f)))
-        assertEquals("no zoom change in 2 frames, 1 requests", trace.summary())
+        trace.end(10 * ms, 2f)
+        assertFalse(trace.frame(frame(9_900, 1f, requested = 1f)))
+        assertTrue(trace.frame(frame(10_100, 1f, requested = 1f)))
+        assertEquals("incomplete (2.00x not reached 10 s after the move), no zoom change in 2 frames, 1 requests", trace.summary())
+    }
+
+    @Test
+    fun aTraceCutOffByTheNextMoveSaysSo() {
+        val trace = ZoomTrace(0)
+        trace.requested(0, 2f)
+        trace.frame(frame(33, 1f))
+        trace.end(40 * ms, 2f)
+        trace.frame(frame(66, 1.5f))
+        assertTrue(trace.summary(), trace.summary().startsWith("incomplete (cut off by the next zoom move"))
     }
 }
