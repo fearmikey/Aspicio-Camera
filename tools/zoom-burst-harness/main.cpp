@@ -167,6 +167,15 @@ int selftest() {
     zoomsr::matchTone(dark, photo);
     const double after = cv::norm(dark, bright, cv::NORM_L1) / (size.area() * 3.0);
     check(before > 15 && after < 2, "tone matched to the still: mean error", after);
+    // A burst that is blown out over a third of the picture: reported, and brought to the
+    // still's level rather than left white.
+    cv::Mat blown(300, 400, CV_8UC3, cv::Scalar(120, 90, 80)), still2(300, 400, CV_8UC4, cv::Scalar(100, 80, 70, 255));
+    blown(cv::Rect(0, 0, 133, 300)).setTo(cv::Scalar(255, 160, 140));
+    still2(cv::Rect(0, 0, 133, 300)).setTo(cv::Scalar(180, 140, 120, 255));
+    const double share = zoomsr::matchTone(blown, still2);
+    check(std::abs(share - 0.33) < 0.02, "blown-out share of the burst", share);
+    const double left = std::abs(blown.at<cv::Vec3b>(150, 50)[0] - 180.0);
+    check(left <= 3, "blown-out area takes the still's level: error", left);
     return failed ? 4 : 0;
 }
 

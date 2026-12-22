@@ -71,6 +71,8 @@ constexpr double kMinMatched = 0.3;
 constexpr double kMinMergedSharpness = 0.9;
 /** matchTone's knots are at least this many levels apart. */
 constexpr double kToneKnotGap = 8.0;
+/** A channel from this level on is blown out. */
+constexpr int kClipLevel = 250;
 /** Unsharp mask after the merge: the average of interpolated frames is a little soft. */
 constexpr double kSharpenSigma = 1.0;
 constexpr double kSharpenAmount = 0.6;
@@ -144,7 +146,9 @@ private:
 // Gives [rgb] (CV_8UC3, the merge) the brightness and color of [photo] (CV_8UC4, the still
 // taken with the burst: same scene, same framing). The burst has a manual exposure and the
 // still the camera's own, and cameras develop the two differently. One smooth, rising curve per
-// channel through matching percentiles, so no detail is added or lost.
-void matchTone(cv::Mat& rgb, const cv::Mat& photo);
+// channel through matching percentiles, so no detail is added or lost. Returns the share
+// (0..1, the worst channel) of the picture that is blown out in the merge but not in the photo:
+// a curve can't bring that back.
+double matchTone(cv::Mat& rgb, const cv::Mat& photo);
 
 }  // namespace zoomsr

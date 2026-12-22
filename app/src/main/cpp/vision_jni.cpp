@@ -1762,7 +1762,8 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
  * Finishes the merge: [gridOut] gets the merged image at the grid size, turned upright by
  * [rotationDegrees] (its size is the rotated one) and in the tone of [photo], the upright
  * still taken with the burst. Writes {frames received, frames merged, share
- * of the picture the merged frames matched in percent} to [counts].
+ * of the picture the merged frames matched, share blown out in the merge only; both in
+ * percent} to [counts].
  */
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBurstFinish(
@@ -1791,10 +1792,14 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
             return JNI_FALSE;
         }
         const cv::Scalar before = cv::mean(rgb);
-        zoomsr::matchTone(rgb, still.mat());
+        const double blown = zoomsr::matchTone(rgb, still.mat());
         const cv::Scalar after = cv::mean(rgb);
-        LOGI("Zoom burst: tone matched to the photo, mean RGB %.0f %.0f %.0f -> %.0f %.0f %.0f", before[0], before[1],
-             before[2], after[0], after[1], after[2]);
+        LOGI("Zoom burst: tone matched to the photo, mean RGB %.0f %.0f %.0f -> %.0f %.0f %.0f, %.0f%% blown out",
+             before[0], before[1], before[2], after[0], after[1], after[2], blown * 100);
+        if (counts && env->GetArrayLength(counts) >= 4) {
+            const jint percent = static_cast<jint>(std::lround(blown * 100));
+            env->SetIntArrayRegion(counts, 3, 1, &percent);
+        }
         writeRgbToRgba(rgb, grid.mat());
         return JNI_TRUE;
     } catch (const std::exception& e) {

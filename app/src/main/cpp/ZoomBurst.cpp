@@ -370,8 +370,8 @@ bool BurstMerger::finish(cv::Mat& out) {
     return true;
 }
 
-void matchTone(cv::Mat& rgb, const cv::Mat& photo) {
-    if (rgb.empty() || rgb.type() != CV_8UC3 || photo.empty() || photo.type() != CV_8UC4) return;
+double matchTone(cv::Mat& rgb, const cv::Mat& photo) {
+    if (rgb.empty() || rgb.type() != CV_8UC3 || photo.empty() || photo.type() != CV_8UC4) return 0.0;
     // The merge may still have more around the edges than the photo (cropped to the viewfinder).
     const double aspect = static_cast<double>(photo.cols) / photo.rows;
     const cv::Size view(std::min(rgb.cols, static_cast<int>(std::lround(rgb.rows * aspect))),
@@ -383,6 +383,7 @@ void matchTone(cv::Mat& rgb, const cv::Mat& photo) {
     cv::resize(middle(rgb, view), a, size, 0, 0, cv::INTER_AREA);
     cv::resize(photo, b, size, 0, 0, cv::INTER_AREA);
     cv::Mat lut(1, 256, CV_8UC3);
+    double blown = 0.0;
     for (int c = 0; c < 3; ++c) {
         std::vector<uchar> va, vb;
         for (int y = 0; y < size.height; ++y) {
@@ -393,14 +394,30 @@ void matchTone(cv::Mat& rgb, const cv::Mat& photo) {
         }
         std::sort(va.begin(), va.end());
         std::sort(vb.begin(), vb.end());
-        // Knots at rising input levels, black and white fixed.
-        std::vector<cv::Point2d> knots{{0, 0}};
+        const auto n = static_cast<double>(va.size());
+        auto clipped = [&](const std::vector<uchar>& v) {
+            return static_cast<double>(v.end() - std::lower_bound(v.begin(), v.end(), static_cast<uchar>(kClipLevel))) / n;
+        };
+        blown = std::max(blown, clipped(va) - clipped(vb));
+        // The photo's mean level where the merge's is within [lo, hi] (the same ranks), or
+        // [otherwise] when next to nothing is.
+        auto level = [&](double lo, double hi, double otherwise) {
+            const auto from = std::lower_bound(va.begin(), va.end(), cv::saturate_cast<uchar>(lo)) - va.begin();
+            const auto to = std::upper_bound(va.begin(), va.end(), cv::saturate_cast<uchar>(hi)) - va.begin();
+            if (static_cast<double>(to - from) < 0.02 * n) return otherwise;
+            double sum = 0;
+            for (auto q = from; q < to; ++q) sum += vb[static_cast<size_t>(q)];
+            return sum / static_cast<double>(to - from);
+        };
+        // Knots at rising input levels; black and white stay where the picture has none.
+        const double half = kToneKnotGap / 2;
+        std::vector<cv::Point2d> knots{{0, level(0, half, 0)}};
         for (const double p : {0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98}) {
-            const auto at = static_cast<size_t>(p * static_cast<double>(va.size() - 1));
-            const cv::Point2d k(va[at], std::max<double>(vb[at], knots.back().y));
-            if (k.x >= knots.back().x + kToneKnotGap && k.x <= 255 - kToneKnotGap) knots.push_back(k);
+            const double x = va[static_cast<size_t>(p * (n - 1))];
+            if (x < knots.back().x + kToneKnotGap || x > 255 - kToneKnotGap) continue;
+            knots.emplace_back(x, std::max(level(x - half, x + half, vb[static_cast<size_t>(p * (n - 1))]), knots.back().y));
         }
-        knots.emplace_back(255, 255);
+        knots.emplace_back(255, std::max(level(255 - half, 255, 255), knots.back().y));
         size_t k = 1;
         for (int v = 0; v < 256; ++v) {
             while (v > knots[k].x) ++k;
@@ -409,6 +426,7 @@ void matchTone(cv::Mat& rgb, const cv::Mat& photo) {
         }
     }
     cv::LUT(rgb, lut, rgb);
+    return std::max(blown, 0.0);
 }
 
 }  // namespace zoomsr

@@ -54,12 +54,12 @@ class ZoomBurstMerger(
             grid = Bitmap.createBitmap(
                 if (swap) plan.gridHeight else plan.gridWidth, if (swap) plan.gridWidth else plan.gridHeight, Bitmap.Config.ARGB_8888,
             )
-            val counts = IntArray(3)
+            val counts = IntArray(4)
             if (!NativeVisionBridge.nativeZoomBurstFinish(ptr, rotationDegrees, photo, grid, counts)) {
                 grid.recycle()
                 return null
             }
-            return Result(cropToView(grid), received = counts[0], merged = counts[1], matchedPercent = counts[2])
+            return Result(cropToView(grid), received = counts[0], merged = counts[1], matchedPercent = counts[2], blownPercent = counts[3])
         } catch (e: OutOfMemoryError) {
             Log.e(TAG, "No memory for the merged burst", e)
             grid?.recycle()
@@ -113,7 +113,7 @@ class ZoomBurstMerger(
         }
     }
 
-    class Result(val grid: Bitmap, val received: Int, val merged: Int, val matchedPercent: Int)
+    class Result(val grid: Bitmap, val received: Int, val merged: Int, val matchedPercent: Int, val blownPercent: Int)
 
     private companion object {
         const val TAG = "ZoomBurstMerger"

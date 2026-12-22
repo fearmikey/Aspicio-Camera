@@ -2398,10 +2398,10 @@ class CameraXProvider(
     /** The merged burst as Zoom Enhance's source, or null (use the photo) when too little of it fits together. */
     private fun mergedSource(merger: ZoomBurstMerger, plan: ZoomEnhancePlan, photo: Bitmap, shot: ZoomShot): EnhanceSource? {
         val merged = merger.finish(photo)
-        val use = merged != null && ZoomBurst.mergeIsUsable(merged.merged, merged.matchedPercent)
+        val use = merged != null && ZoomBurst.mergeIsUsable(merged.merged, merged.matchedPercent, merged.blownPercent)
         Log.i(
             TAG, "Zoom burst: ${merged?.merged ?: 0} of ${merged?.received ?: 0} frames merged, " +
-                "${merged?.matchedPercent ?: 0}% matched -> enhancing the ${if (use) "merge" else "single photo"}"
+                "${merged?.matchedPercent ?: 0}% matched, ${merged?.blownPercent ?: 0}% blown out -> enhancing the ${if (use) "merge" else "single photo"}"
         )
         if (merged == null || !use) {
             merged?.grid?.recycle()

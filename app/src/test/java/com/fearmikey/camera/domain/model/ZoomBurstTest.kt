@@ -41,6 +41,9 @@ class ZoomBurstTest {
         assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 1, matchedPercent = 0))
         assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 2, matchedPercent = 95))
         assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 8, matchedPercent = 35))
+        // The burst's own exposure lost highlights that the photo has.
+        assertTrue(ZoomBurst.mergeIsUsable(mergedFrames = 8, matchedPercent = 95, blownPercent = 1))
+        assertFalse(ZoomBurst.mergeIsUsable(mergedFrames = 8, matchedPercent = 95, blownPercent = 20))
     }
 
     @Test

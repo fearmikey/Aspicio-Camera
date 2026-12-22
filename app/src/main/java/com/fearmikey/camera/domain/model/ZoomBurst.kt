@@ -54,14 +54,16 @@ object ZoomBurst {
     /** Fewer merged frames than this, or less of the picture matched, and the photo is upscaled instead. */
     const val MIN_MERGED_FRAMES = 3
     const val MIN_MATCHED_PERCENT = 50
+    /** More of the picture than this blown out in the burst but not in the photo: the photo too. */
+    const val MAX_BLOWN_PERCENT = 3
 
     /**
      * The merge beats a single photo as Zoom Enhance's input: enough frames line up over enough
-     * of the picture. Otherwise it is mostly one frame of the small burst stream, and the
+     * of the picture, and its manual exposure didn't blow out what the photo holds. Otherwise it is mostly one frame of the small burst stream, and the
      * full-size photo is the better source.
      */
-    fun mergeIsUsable(mergedFrames: Int, matchedPercent: Int): Boolean =
-        mergedFrames >= MIN_MERGED_FRAMES && matchedPercent >= MIN_MATCHED_PERCENT
+    fun mergeIsUsable(mergedFrames: Int, matchedPercent: Int, blownPercent: Int = 0): Boolean =
+        mergedFrames >= MIN_MERGED_FRAMES && matchedPercent >= MIN_MATCHED_PERCENT && blownPercent <= MAX_BLOWN_PERCENT
 
     /** Longest frame time at 1x with OIS (shorter frames when zoomed, see [maxExposureNs]). */
     const val MAX_EXPOSURE_1X_OIS_NS = 66_000_000L

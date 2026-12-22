@@ -52,7 +52,8 @@ object NativeVisionBridge {
     ): Boolean
     // Merged image into [gridOut] (grid size), turned upright by rotationDegrees and with the
     // brightness and color of [photo] (the upright still taken with the burst); [counts]
-    // gets frames received, frames merged, percent of the picture the merged frames matched.
+    // gets frames received, frames merged, percent of the picture the merged frames matched,
+    // percent blown out in the merge but not in [photo].
     external fun nativeZoomBurstFinish(ptr: Long, rotationDegrees: Int, photo: Bitmap, gridOut: Bitmap, counts: IntArray): Boolean
     external fun nativeZoomBurstRelease(ptr: Long)
 
