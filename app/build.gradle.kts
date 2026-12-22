@@ -24,6 +24,8 @@ android {
         versionName = "1.4.0"
 
         abiFilter?.let { ndk { abiFilters += it } }
+        // The release without the ABI digit (WhatsNew.baseOf; checked by WhatsNewTest).
+        buildConfigField("int", "BASE_VERSION_CODE", baseVersionCode.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -124,6 +126,39 @@ tasks.configureEach {
         (name.startsWith("merge") && name.endsWith("JniLibFolders"))
     ) {
         dependsOn(unpackOnnxRuntime)
+    }
+}
+
+// "What's new" notification (WhatsNewNotifier): this version's fastlane changelog,
+// fastlane/metadata/android/en-US/changelogs/<baseVersionCode>.txt, ships as the asset
+// whatsnew/changelog.txt (WhatsNew.NOTES_ASSET) without a manual copy. Reproducible: the file's
+// bytes are copied unchanged under a fixed name (no timestamps or paths), and AGP packages assets
+// with fixed zip entry times. No file for this version = no asset (the app shows a generic line).
+abstract class WhatsNewAssetTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val changelog: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val source = changelog.files.firstOrNull { it.isFile } ?: return
+        val target = File(out, "whatsnew/changelog.txt")
+        target.parentFile.mkdirs()
+        target.writeBytes(source.readBytes())
+    }
+}
+val whatsNewAsset by tasks.registering(WhatsNewAssetTask::class) {
+    changelog.from(rootProject.file("fastlane/metadata/android/en-US/changelogs/$baseVersionCode.txt"))
+    outputDir.set(layout.buildDirectory.dir("generated/whatsnew"))
+}
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(whatsNewAsset, WhatsNewAssetTask::outputDir)
     }
 }
 

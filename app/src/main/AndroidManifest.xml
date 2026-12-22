@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- BackgroundSaveService: a photo still being finished survives leaving the app. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!--
+        Android 13+: the quiet "What's new" notification after an update (WhatsNewNotifier).
+        Asked for only in the setup's permissions page and by Settings > Advanced > "What's new
+        notifications", never at camera launch; without it the notification is skipped.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -194,6 +200,12 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
+            android:theme="@style/Theme.Camera" />
+
+        <!-- This version's release notes: the "What's new" notification and Settings > About open it. -->
+        <activity
+            android:name=".WhatsNewActivity"
+            android:exported="false"
             android:theme="@style/Theme.Camera" />
 
         <!-- Holds the process for the few seconds a Portrait is blurred and saved behind the shutter. -->

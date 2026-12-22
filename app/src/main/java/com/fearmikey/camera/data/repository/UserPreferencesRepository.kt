@@ -8,6 +8,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.fearmikey.camera.domain.model.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -72,6 +73,10 @@ class UserPreferencesRepository(private val context: Context) {
         val ZOOM_ENHANCE_SUPPORT = stringPreferencesKey("zoom_enhance_support")
         /** [deviceKey] of the phone [ZOOM_ENHANCE_SUPPORT] was measured on. */
         val DEVICE_CHECK_DEVICE = stringPreferencesKey("device_check_device")
+        /** Settings > Advanced > "What's new notifications" (see WhatsNewNotifier). */
+        val WHATS_NEW_NOTIFICATIONS = booleanPreferencesKey("whats_new_notifications")
+        /** Base versionCode of the last version that ran here (WhatsNew.decide); unset on a fresh install. */
+        val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
     }
 
     /**
@@ -167,6 +172,7 @@ class UserPreferencesRepository(private val context: Context) {
                 } else {
                     FeatureSupport.UNKNOWN
                 },
+                whatsNewNotifications = preferences[PreferencesKeys.WHATS_NEW_NOTIFICATIONS] ?: true,
             )
         }
 
@@ -317,4 +323,13 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateVideoStabilization(mode: VideoStabilization) = put(PreferencesKeys.VIDEO_STABILIZATION_MODE, mode.name)
+
+    suspend fun updateWhatsNewNotifications(enabled: Boolean) = put(PreferencesKeys.WHATS_NEW_NOTIFICATIONS, enabled)
+
+    /** The stored base versionCode of the last version that ran here; null on a fresh install. */
+    suspend fun lastSeenVersionCode(): Int? = context.dataStore.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .first()[PreferencesKeys.LAST_SEEN_VERSION_CODE]
+
+    suspend fun updateLastSeenVersionCode(baseVersionCode: Int) = put(PreferencesKeys.LAST_SEEN_VERSION_CODE, baseVersionCode)
 }

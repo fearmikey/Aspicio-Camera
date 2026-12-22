@@ -1,14 +1,20 @@
 package com.fearmikey.camera
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.os.Environment
 import android.os.StatFs
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -65,6 +71,9 @@ import kotlinx.coroutines.launch
 
 import com.fearmikey.camera.ui.theme.CameraAppTheme
 
+/** A permission refusal that comes back faster than this was Android's own (no dialog shown). */
+private const val INSTANT_DENIAL_MS = 400L
+
 /** External links shown in Settings → About / Support. Opened in the user's browser; the app itself has no network access. */
 object AppLinks {
     const val SOURCE_CODE = "https://github.com/fearmikey/Aspicio-Camera"
@@ -79,7 +88,7 @@ object AppLinks {
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER,
     SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL,
-    PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE,
+    PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
@@ -114,10 +123,50 @@ data class SettingsActions(
     val onOpenUrl: (String) -> Unit = {},
     /** Shows the first-launch setup again (permissions, power button, device check). */
     val onRunSetup: () -> Unit = {},
+    /** This version's release notes (WhatsNewActivity, in the app). */
+    val onOpenWhatsNew: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 class SettingsActivity : ComponentActivity() {
+    /** Whether the "What's new" notification can show (WhatsNewNotifier.canPost); re-read on resume. */
+    private var notificationsAllowed by mutableStateOf(true)
+    private var notificationRequestedAt = 0L
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsAllowed = WhatsNewNotifier.canPost(this)
+        // Refused at once, without a dialog: Android no longer asks, so open where it can be changed.
+        if (!granted && SystemClock.elapsedRealtime() - notificationRequestedAt < INSTANT_DENIAL_MS) openNotificationSettings()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        notificationsAllowed = WhatsNewNotifier.canPost(this)
+    }
+
+    /**
+     * Settings > Advanced > "What's new notifications" turned on: asks for POST_NOTIFICATIONS
+     * (Android 13+) when it is missing, or opens the app's notification settings when the user
+     * switched them off there. The only places the app asks are here and the setup.
+     */
+    private fun allowWhatsNewNotifications() {
+        if (WhatsNewNotifier.canPost(this)) return
+        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            notificationRequestedAt = SystemClock.elapsedRealtime()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    private fun openNotificationSettings() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -155,6 +204,10 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.OPTIMIZE_FPS -> repository.updateOptimizeFps(value)
                                 SettingToggle.AUDIO_ZOOM -> repository.updateAudioZoom(value)
                                 SettingToggle.ZOOM_ENHANCE -> repository.updateZoomEnhance(value)
+                                SettingToggle.WHATS_NEW -> {
+                                    repository.updateWhatsNewNotifications(value)
+                                    if (value) allowWhatsNewNotifications()
+                                }
                             }
                         }
                     },
@@ -180,6 +233,7 @@ class SettingsActivity : ComponentActivity() {
                             finish()
                         }
                     },
+                    onOpenWhatsNew = { startActivity(Intent(this, WhatsNewActivity::class.java)) },
                 )
             }
 
@@ -205,7 +259,10 @@ class SettingsActivity : ComponentActivity() {
                         )
                     },
                 ) { padding ->
-                    SettingsList(prefs = prefs, actions = actions, appIcon = appIcon, contentPadding = padding)
+                    SettingsList(
+                        prefs = prefs, actions = actions, appIcon = appIcon, contentPadding = padding,
+                        notificationsAllowed = notificationsAllowed,
+                    )
                 }
             }
         }
@@ -229,6 +286,8 @@ fun SettingsList(
     modifier: Modifier = Modifier,
     appIcon: AppIcon = AppIcon.DEFAULT,
     contentPadding: PaddingValues = PaddingValues(),
+    /** Android lets the app post notifications (WhatsNewNotifier.canPost). */
+    notificationsAllowed: Boolean = true,
 ) {
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -337,6 +396,16 @@ fun SettingsList(
             SettingsGroup("Advanced") {
                 SettingsItem(Icons.Outlined.FlashlightOn, "Timer light", "Flash the rear light during the timer countdown", prefs.timerLight, onCheckedChange = { toggle(SettingToggle.TIMER_LIGHT, it) })
                 SettingsItem(Icons.Outlined.ScubaDiving, "Underwater", "Restore the reds and greens water takes out, in the viewfinder, photos and video. For a phone in a waterproof case or housing. On cameras that can't adjust their own colors, photos are corrected after saving and the viewfinder shows an approximation; video stays as shot there.", prefs.underwater, onCheckedChange = { toggle(SettingToggle.UNDERWATER, it) })
+                SettingsItem(
+                    Icons.Outlined.Notifications, "What's new notifications",
+                    if (prefs.whatsNewNotifications && !notificationsAllowed) {
+                        "Notifications are off for this app in Android. Turn this on to allow them."
+                    } else {
+                        "After an update, one quiet notification lists what changed. No sound, no popup."
+                    },
+                    prefs.whatsNewNotifications && notificationsAllowed,
+                    onCheckedChange = { toggle(SettingToggle.WHATS_NEW, it) },
+                )
                 SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
             }
         }
@@ -346,7 +415,7 @@ fun SettingsList(
         item {
             SettingsGroup("About") {
                 SettingsItem(Icons.Outlined.Code, "Source code", "github.com/fearmikey/Aspicio-Camera", external = true, onClick = { actions.onOpenUrl(AppLinks.SOURCE_CODE) })
-                SettingsItem(Icons.Outlined.NewReleases, "What's new", "Changelog for every release", external = true, onClick = { actions.onOpenUrl(AppLinks.CHANGELOG) })
+                SettingsItem(Icons.Outlined.NewReleases, "What's new", "What changed in version $versionName", onClick = actions.onOpenWhatsNew)
                 SettingsItem(Icons.Outlined.BugReport, "Report an issue", "Bugs and feature requests on GitHub", external = true, onClick = { actions.onOpenUrl(AppLinks.ISSUES) })
                 SettingsItem(Icons.Outlined.Gavel, "License", "GNU General Public License v3.0 or later", onClick = { dialog = SettingsDialog.LICENSE })
                 SettingsItem(Icons.Outlined.Description, "Open-source licenses", "OpenCV, AndroidX and Kotlin (Apache-2.0)", onClick = { dialog = SettingsDialog.OPEN_SOURCE_LICENSES })
