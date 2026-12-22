@@ -34,6 +34,21 @@ data class ZoomBurstExposure(val exposureNs: Long, val iso: Int)
  * saved as the original is a full-size still taken with the burst.
  */
 object ZoomBurst {
+    /**
+     * Finishes a burst's shot: [finish] with the decoded photo, or [saveJpeg] when it can't be
+     * decoded or memory runs out before the photo is saved ([saved]). The camera's JPEG is in
+     * memory by then, so the shot is never lost and never saved twice.
+     */
+    inline fun <P : Any> photoOrJpeg(decode: () -> P?, saved: () -> Boolean, saveJpeg: () -> Unit, finish: (P) -> Unit) {
+        try {
+            val photo = decode()
+            if (photo != null) return finish(photo)
+        } catch (e: OutOfMemoryError) {
+            if (saved()) throw e
+        }
+        saveJpeg()
+    }
+
     /** Frames per burst: about 8x less noise variance; ~0.3 s of shooting at 30 fps. */
     const val FRAMES = 8
     /** Mirrors zoomsr::kGridScale: the grid holds up to twice the real detail of one frame per side. */

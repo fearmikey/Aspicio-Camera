@@ -132,4 +132,35 @@ class ZoomBurstTest {
         assertEquals(800, ZoomBurst.mergedIso(800, 0))
         assertNull(ZoomBurst.mergedIso(null, 8))
     }
+
+    /** Runs a shot's end; [log] gets what was saved. */
+    private fun finishShot(decode: () -> String?, failAfterSaving: Boolean? = null): List<String> {
+        val log = mutableListOf<String>()
+        ZoomBurst.photoOrJpeg(decode, saved = { log.isNotEmpty() }, saveJpeg = { log += "camera JPEG" }) { photo ->
+            if (failAfterSaving == false) throw OutOfMemoryError("test")
+            log += photo
+            if (failAfterSaving == true) throw OutOfMemoryError("test")
+        }
+        return log
+    }
+
+    @Test
+    fun outOfMemoryNeverLosesTheShot() {
+        assertEquals(listOf("photo"), finishShot({ "photo" }))
+        assertEquals(listOf("camera JPEG"), finishShot({ null }))
+        assertEquals(listOf("camera JPEG"), finishShot({ throw OutOfMemoryError("test") }))
+        // Memory runs out between decoding and saving.
+        assertEquals(listOf("camera JPEG"), finishShot({ "photo" }, failAfterSaving = false))
+    }
+
+    @Test
+    fun aSavedPhotoIsNotSavedAgain() {
+        val saved = mutableListOf<String>()
+        try {
+            ZoomBurst.photoOrJpeg({ "photo" }, { saved.isNotEmpty() }, { saved += "camera JPEG" }) { saved += it; throw OutOfMemoryError("test") }
+            org.junit.Assert.fail("the error is the caller's")
+        } catch (e: OutOfMemoryError) {
+            assertEquals(listOf("photo"), saved)
+        }
+    }
 }

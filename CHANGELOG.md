@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - Soft, smeared photos at 10x with Zoom Enhance on. On phones with a high-resolution 5x telephoto (such as Pixel Pros), 10x is sharp without upscaling, but the app could take the lens for an ordinary one and save a merged low-resolution burst instead, also as the original. 10x is now a normal full-size photo there, and Zoom Enhance starts further in.
 - With Zoom Enhance on, the original photo is always the camera's own full-size shot now, never the merged burst.
 - Zoom Enhance no longer smears the background when something large moves in the picture or the hand turns a little between frames, and it keeps the detail the photo already has instead of redrawing it.
+- A far zoom shot is no longer lost when memory runs out while it is finished: the photo is then saved as the camera delivered it.
 
 ## [1.4.0] - 2026-12-18
 

@@ -2283,6 +2283,7 @@ class CameraXProvider(
         shutterAt: Long,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
+        onOriginalSaved: () -> Unit = {},
         makeSource: (() -> EnhanceSource?)? = null,
     ) {
         val handOff = pendingEnhancements.incrementAndGet() <= ENHANCE_MAX_PENDING
@@ -2292,27 +2293,34 @@ class CameraXProvider(
         try {
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
             val original = mediaSaver.saveJpeg(photo, "IMG", location, takenAt = shutterAt)
-            val source = makeSource?.invoke()
-            val used = source?.plan ?: plan
-            val enhanced = enhanceQueue.withLock {
-                val result = processor.enhanceZoom(source?.bitmap ?: photo, used, photo.width, photo.height)
-                if (result == null) {
-                    Log.w(TAG, "Zoom Enhance failed; keeping the original only")
-                    null
-                } else {
-                    // Same framing as the photo: it keeps the photo's color space and gain map.
-                    ImageTags.carry(photo, result.bitmap)
-                    Log.i(
-                        TAG,
-                        "Zoom Enhance: ${zoom}x (${used.digitalZoom}x digital), ${photo.width}x${photo.height} " +
-                            "via ${used.inputWidth}x${used.inputHeight}, denoise ${used.denoise}, ${result.elapsedMs} ms"
-                    )
-                    mediaSaver.saveJpeg(
-                        result.bitmap, "IMG_ENHANCED", location,
-                        userComment = ZoomEnhancer.captureNote(used, zoom, result.elapsedMs) + (source?.note ?: ""),
-                        takenAt = shutterAt + 1,
-                    ).also { result.bitmap.recycle() }
+            onOriginalSaved()
+            var source: EnhanceSource? = null
+            val enhanced = try {
+                source = makeSource?.invoke()
+                val used = source?.plan ?: plan
+                enhanceQueue.withLock {
+                    val result = processor.enhanceZoom(source?.bitmap ?: photo, used, photo.width, photo.height)
+                    if (result == null) {
+                        Log.w(TAG, "Zoom Enhance failed; keeping the original only")
+                        null
+                    } else {
+                        // Same framing as the photo: it keeps the photo's color space and gain map.
+                        ImageTags.carry(photo, result.bitmap)
+                        Log.i(
+                            TAG,
+                            "Zoom Enhance: ${zoom}x (${used.digitalZoom}x digital), ${photo.width}x${photo.height} " +
+                                "via ${used.inputWidth}x${used.inputHeight}, denoise ${used.denoise}, ${result.elapsedMs} ms"
+                        )
+                        mediaSaver.saveJpeg(
+                            result.bitmap, "IMG_ENHANCED", location,
+                            userComment = ZoomEnhancer.captureNote(used, zoom, result.elapsedMs) + (source?.note ?: ""),
+                            takenAt = shutterAt + 1,
+                        ).also { result.bitmap.recycle() }
+                    }
                 }
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "No memory for the enhanced copy; keeping the original only", e)
+                null
             }
             source?.bitmap?.recycle()
             photo.recycle()
@@ -2369,29 +2377,53 @@ class CameraXProvider(
         onError: (Exception) -> Unit,
     ) {
         scope.launch(Dispatchers.Default) {
+            var saved = false
             try {
-                val photo = merger.uprightPhoto(photoJpeg) ?: throw Exception("Zoom burst photo not readable")
-                val plan = ZoomEnhance.plan(
-                    photo.width, photo.height, shot.zoom, shot.lensStops,
-                    shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
-                )
-                if (plan == null) {
-                    val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
-                    photo.recycle()
-                    withContext(Dispatchers.Main) {
-                        if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+                ZoomBurst.photoOrJpeg(
+                    decode = { merger.uprightPhoto(photoJpeg) },
+                    saved = { saved },
+                    saveJpeg = { saveBurstJpeg(merger, photoJpeg, shot, onSuccess, onError) },
+                ) { photo ->
+                    val plan = ZoomEnhance.plan(
+                        photo.width, photo.height, shot.zoom, shot.lensStops,
+                        shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
+                    )
+                    if (plan == null) {
+                        val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
+                        saved = true
+                        photo.recycle()
+                        withContext(Dispatchers.Main) {
+                            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+                        }
+                        return@launch
                     }
-                    return@launch
-                }
-                enhanceAndSave(photo, plan, shot.zoom, shot.location, shot.shutterAt, onSuccess, onError) {
-                    mergedSource(merger, plan, photo, shot)
+                    enhanceAndSave(
+                        photo, plan, shot.zoom, shot.location, shot.shutterAt, onSuccess, onError,
+                        onOriginalSaved = { saved = true },
+                    ) { mergedSource(merger, plan, photo, shot) }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Zoom burst failed", e)
                 withContext(Dispatchers.Main) { onError(e) }
+            } catch (e: OutOfMemoryError) { // after the photo was saved
+                Log.e(TAG, "Zoom burst: out of memory after saving the photo", e)
+                withContext(Dispatchers.Main) { onError(Exception("Not enough memory", e)) }
             } finally {
                 merger.release()
             }
+        }
+    }
+
+    /** No memory to decode the burst's photo: the camera's own JPEG is the photo, without an enhanced copy. */
+    private suspend fun saveBurstJpeg(
+        merger: ZoomBurstMerger, jpeg: ByteArray, shot: ZoomShot, onSuccess: (String) -> Unit, onError: (Exception) -> Unit,
+    ) {
+        Log.w(TAG, "Zoom burst: photo not decoded; saving the camera's JPEG as it is")
+        val uri = mediaSaver.saveCameraJpeg(
+            java.nio.ByteBuffer.wrap(jpeg), "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
+        )
+        withContext(Dispatchers.Main) {
+            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
         }
     }
 
