@@ -7,6 +7,12 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
+- Stabilization "Steady" (Settings > Video > Stabilization): what Standard did until now, for walking or far zoom.
+
+### Changed
+
+- Zooming while recording is smooth: zoom presets and the volume keys now glide at an even speed with soft starts and stops (10x to .5x takes just under 2 seconds instead of 0.4), changing your mind mid-zoom carries on without a hitch, and pinching is lightly smoothed. In a hurry? Tap the same zoom button again to get there right away. Outside recording the zoom is as fast as before.
+- Stabilization "Standard" is gentler: on lenses with optical stabilization it now uses only that, so the picture is no longer cropped or shifted and can't snap to a new position. It steadies hand shake, not walking; on phones where only some lenses have it, the others (often the ultra wide) record as is. Phones without any keep the previous Standard.
 
 ## [1.4.0] - 2026-12-18
 

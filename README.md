@@ -36,7 +36,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
-- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
+- **Video options**: 1080p or 4K, stabilization (Off / Standard / Steady / Strong), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
 - **Save depth for other apps**: Portrait photos can carry their depth map and the unblurred photo (Dynamic Depth), so gallery apps can change the blur later.

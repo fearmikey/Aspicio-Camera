@@ -90,8 +90,16 @@ class ZoomMotion(startRatio: Float, minRatio: Float, maxRatio: Float) {
             // The fastest speed that can still stop at the target after this step.
             val left = max(0.0, abs(distance) - abs(velocity) * h)
             val wanted = sign(distance) * min(profile.speed, sqrt(2 * profile.acceleration * left))
-            // Coming from a faster move (quick glide, pinch): shed the extra speed at the quick rate.
-            val rate = if (abs(velocity) > profile.speed * 1.01) Glide.QUICK.acceleration else profile.acceleration
+            val rate = when {
+                // Coming from a faster move (quick glide, pinch): shed the extra speed at the quick rate.
+                abs(velocity) > profile.speed * 1.01 -> Glide.QUICK.acceleration
+                // Turning around: brake hard enough to stop before the end of the zoom range.
+                velocity * distance < 0 -> {
+                    val room = if (velocity < 0) position - low else high - position
+                    (velocity * velocity / (2 * room)).coerceIn(profile.acceleration, Glide.QUICK.acceleration)
+                }
+                else -> profile.acceleration
+            }
             velocity += (wanted - velocity).coerceIn(-rate * h, rate * h)
         } else {
             val pull = FOLLOW_RATE * FOLLOW_RATE * distance - 2 * FOLLOW_RATE * velocity
