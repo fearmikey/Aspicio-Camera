@@ -127,7 +127,12 @@ enum class VideoStabilization(val label: String, val description: String) {
         "Standard",
         "Natural and quick to follow your movements; the viewfinder shows it too. Falls back to Strong on phones without it",
     ),
-    STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
+    STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans"),
+    SMOOTH_PAN(
+        "Smooth pan (experimental)",
+        "The app's own stabilizer, for slow pans at high zoom. Records a little less than the viewfinder shows, " +
+            "and can blur more in dim light. 1080p, 30 fps, back camera; otherwise Standard is used",
+    );
 
     companion object {
         /** The stored value, or the migrated legacy boolean when only that exists. */

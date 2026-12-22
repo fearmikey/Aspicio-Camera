@@ -77,6 +77,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
+import com.fearmikey.camera.data.engine.stabilizer.GyroSource
+import com.fearmikey.camera.data.engine.stabilizer.SmoothPanEffect
+import com.fearmikey.camera.data.engine.stabilizer.SmoothPanProcessor
+import com.fearmikey.camera.domain.stabilizer.SmoothPanPolicy
 
 class CameraXProvider(
     private val context: Context,
@@ -268,6 +272,8 @@ class CameraXProvider(
         val hdrVideo: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
+        /** Stabilization is Smooth pan and these settings allow it ([smoothPanWanted]). */
+        val smoothPan: Boolean = false,
         val gesture: Boolean,
         val codes: Boolean,
         val portraitFaces: Boolean,
@@ -309,6 +315,7 @@ class CameraXProvider(
             videoResolution = currentPrefs.videoResolution,
             hdrVideo = video && currentPrefs.hdrVideo,
             mirrorVideo = video && currentPrefs.mirrorSelfies,
+            smoothPan = video && smoothPanWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
             codes = currentPrefs.scanQrCodes && currentMode == CameraMode.PHOTO,
             portraitFaces = currentMode == CameraMode.PORTRAIT,
@@ -564,6 +571,23 @@ class CameraXProvider(
         videoCapture?.let { useCases.add(it) }
         imageAnalysis?.let { useCases.add(it) }
 
+        val smooth = if (wantVideo && spec.smoothPan) prepareSmoothPan(provider, cameraSelector) else null
+        var smoothBound: SmoothPanProcessor? = null
+        /** Binds [useCases], with the app's own stabilizer on the recorder's stream when it is to run. */
+        fun bindAll(): Camera {
+            smoothBound = null
+            if (smooth != null && useCases.any { it === videoCapture }) {
+                try {
+                    val group = androidx.camera.core.UseCaseGroup.Builder().addEffect(SmoothPanEffect(smooth))
+                    useCases.forEach { group.addUseCase(it) }
+                    return provider.bindToLifecycle(lifecycleOwner, cameraSelector, group.build()).also { smoothBound = smooth }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Smooth pan: bind failed, using Standard: ${e.message}")
+                }
+            }
+            return provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+        }
+
         var bound: Camera? = null
         var degraded = false
         if (keptPreview != null) {
@@ -572,7 +596,7 @@ class CameraXProvider(
             try {
                 val stale = boundUseCases.filter { it !== keptPreview }
                 if (stale.isNotEmpty()) provider.unbind(*stale.toTypedArray())
-                bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                bound = bindAll()
                 Log.i(TAG, "Rebind (preview kept) SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.w(TAG, "Rebind with kept preview failed, doing a full bind: ${e.message}")
@@ -581,7 +605,7 @@ class CameraXProvider(
         if (bound == null) {
             try {
                 provider.unbindAll()
-                bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                bound = bindAll()
                 Log.i(TAG, "Binding SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.e(TAG, "Binding FAILED: ${e.message}", e)
@@ -594,7 +618,7 @@ class CameraXProvider(
                     videoCapture = buildVideoCapture(videoRange).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
-                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        bound = bindAll()
                         Log.i(TAG, "Binding SUCCESS (SDR video fallback): ${useCases.size} use cases")
                     } catch (e3: Exception) {
                         Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
@@ -608,7 +632,7 @@ class CameraXProvider(
                         useCases[useCases.indexOf(imageCapture!!)] = plain
                         imageCapture = plain
                         applyCropAspect()
-                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        bound = bindAll()
                         ultraHdrRejectedFor = spec
                         Log.w(TAG, "Photo bind: Ultra HDR rejected in this session -> JPEG")
                     } catch (e2: Exception) {
@@ -623,7 +647,7 @@ class CameraXProvider(
                     val essential = videoCapture?.let { listOf(preview, it) } ?: listOf(preview, imageCapture!!)
                     useCases.retainAll(essential)
                     degraded = true
-                    bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                    bound = bindAll()
                     Log.i(TAG, "Fallback Binding SUCCESS")
                 } catch (e2: Exception) {
                     Log.e(TAG, "Fallback Binding FAILED: ${e2.message}")
@@ -631,6 +655,9 @@ class CameraXProvider(
                 }
             }
         }
+        if (smoothPan !== smoothBound) smoothPan?.release()
+        if (smooth != null && smooth !== smoothBound && smooth !== smoothPan) smooth.release()
+        smoothPan = smoothBound
         camera = bound
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = bound?.cameraInfo
@@ -675,6 +702,68 @@ class CameraXProvider(
             cameraReadyListener?.invoke()
         }
         if (hadFocusHold) focusReleasedListener?.invoke()
+    }
+
+    /** The app's own stabilizer on the bound recorder's stream (Smooth pan); null = not in use. */
+    @Volatile private var smoothPan: SmoothPanProcessor? = null
+
+    /** Smooth pan failed on this phone: Standard until the setting is changed or the app restarts. */
+    private var smoothPanFailed = false
+    private var loggedSmoothPan: String? = null
+
+    private fun smoothPanWanted(prefs: UserPreferences, selector: CameraSelector?): Boolean {
+        val refusal = SmoothPanPolicy.refusal(
+            SmoothPanPolicy.Request(
+                selected = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN,
+                frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
+                fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
+                fps = prefs.videoFrameRate.fps,
+                hdr = prefs.hdrVideo,
+            )
+        ) ?: "it failed earlier".takeIf { smoothPanFailed }
+        if (prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.SMOOTH_PAN) logSmoothPan(refusal)
+        return refusal == null
+    }
+
+    private fun logSmoothPan(refusal: String?) {
+        if (refusal == loggedSmoothPan) return
+        loggedSmoothPan = refusal
+        if (refusal != null) Log.i(TAG, "Smooth pan: using Standard instead, $refusal")
+    }
+
+    /** The stabilizer, set up for the camera behind [selector]; null (logged) when it can't run there. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun prepareSmoothPan(provider: ProcessCameraProvider, selector: CameraSelector): SmoothPanProcessor? = try {
+        val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(selector.filter(provider.availableCameraInfos).first())
+        val refusal = SmoothPanPolicy.refusal(
+            SmoothPanPolicy.Device(
+                gyro = GyroSource.available(context),
+                sharedClock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                    android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
+                opticalModes = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),
+                lowMemory = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice,
+            )
+        )
+        val orientation = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        logSmoothPan(refusal)
+        when {
+            refusal != null -> null
+            smoothPan != null -> smoothPan!!.also { it.camera(info.cameraId, orientation) }
+            else -> SmoothPanProcessor(context, ::onSmoothPanFailure).takeIf { it.prepare(info.cameraId, orientation) }
+        }.also { if (it == null && refusal == null) smoothPanFailed = true }
+    } catch (e: Exception) {
+        Log.w(TAG, "Smooth pan: using Standard instead, setup failed", e)
+        smoothPanFailed = true
+        null
+    }
+
+    /** Any thread. Without a recording Standard takes over at once, else after it. */
+    private fun onSmoothPanFailure(reason: String) {
+        mainExecutor.execute {
+            smoothPanFailed = true
+            Log.w(TAG, "Smooth pan: using Standard from now on, $reason")
+            if (activeRecording == null && smoothPan != null) rebind()
+        }
     }
 
     /** The bound VideoCapture records 10-bit HLG (HDR video on and supported). Main thread. */
@@ -760,6 +849,14 @@ class CameraXProvider(
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun videoStabilizationMode(cam: Camera): Int {
+        if (smoothPan != null) {
+            val off = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.MODE_OFF
+            if (loggedStabilization != currentPrefs.videoStabilization to off) {
+                loggedStabilization = currentPrefs.videoStabilization to off
+                Log.i(TAG, "Video stabilization: SMOOTH_PAN -> the app's own, camera's electronic and optical OFF")
+            }
+            return off
+        }
         val available = try {
             androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
                 .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
@@ -791,6 +888,13 @@ class CameraXProvider(
                 android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                 videoStabilizationMode(cam),
             )
+            if (smoothPan != null) {
+                val modes = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+                    .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                SmoothPanPolicy.opticalMode(modes)?.let {
+                    builder.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, it)
+                }
+            }
             val choice = if (currentMode == CameraMode.VIDEO) {
                 // Optimize FPS: a 60 fps setting runs at 30 while the scene is dark (LowLightFps).
                 val requested = currentPrefs.videoFrameRate.fps
@@ -1029,9 +1133,12 @@ class CameraXProvider(
         val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) || fpsChanged
         if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
         val underwaterChanged = prefs.underwater != currentPrefs.underwater
+        if (prefs.videoStabilization != currentPrefs.videoStabilization) smoothPanFailed = false
+        // The app's own stabilizer sits in the recorder's stream (build time).
+        val smoothPanChanged = smoothPanWanted(prefs, lastCameraSelector) != smoothPanWanted(currentPrefs, lastCameraSelector)
         currentPrefs = prefs
-        if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
-        if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
+        if (needsRebind || smoothPanChanged) rebind() else if (liveChanged) applyProConfigLive()
+        if (!needsRebind && !smoothPanChanged && !liveChanged && underwaterChanged) applyProConfigLive()
     }
 
     /** Re-binds the last configuration, e.g. after Camera2 borrowed the device. */
@@ -1182,9 +1289,10 @@ class CameraXProvider(
             return
         }
 
+        val videoValues = mediaSaver.newVideoValues()
         val outputOptions = MediaStoreOutputOptions
             .Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            .setContentValues(mediaSaver.newVideoValues())
+            .setContentValues(videoValues)
             .apply { locationProvider()?.let { setLocation(it) } }
             .build()
 
@@ -1192,11 +1300,15 @@ class CameraXProvider(
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) pending.withAudioEnabled()
         Log.i(TAG, "Recording: " + videoFormatNote())
+        val stabilizer = smoothPan
+        stabilizer?.startClip(videoValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty())
+        pauseWanted = false
 
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
+                    stabilizer?.endClip()
                     val callback = videoCompletedCallback
                     val stopError = videoStopErrorCallback
                     videoCompletedCallback = null
@@ -1217,6 +1329,7 @@ class CameraXProvider(
                         // Report once: to whoever stopped the recording, else to the starter.
                         if (stopError != null) stopError(error) else onError(error)
                     }
+                    if (smoothPanFailed && smoothPan != null && activeRecording == null) rebind()
                 }
             }
         }
@@ -1270,6 +1383,7 @@ class CameraXProvider(
         // Mute first so the stop chime can't leak into the clip's last buffered audio.
         recording.mute(true)
         recording.stop()
+        smoothPan?.flush()
         activeRecording = null
     }
 
@@ -1279,11 +1393,23 @@ class CameraXProvider(
     /** Slow motion is recorded by Camera2Provider. */
     override fun getSlowMotionFrameRates(): List<Int> = emptyList()
 
+    /** Main thread: the user's last word, while Smooth pan hands its waiting frames over first. */
+    private var pauseWanted = false
+
     override fun pauseVideo() {
-        activeRecording?.pause()
+        val recording = activeRecording ?: return
+        val stabilizer = smoothPan
+        if (stabilizer == null) {
+            recording.pause()
+            return
+        }
+        pauseWanted = true
+        stabilizer.flush { mainExecutor.execute { if (pauseWanted && activeRecording === recording) recording.pause() } }
     }
 
     override fun resumeVideo() {
+        pauseWanted = false
+        smoothPan?.resumeClip()
         activeRecording?.resume()
     }
 
@@ -1557,6 +1683,7 @@ class CameraXProvider(
                     val gain = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
                     previewIso = iso * gain.coerceAtLeast(100) / 100
                 }
+                smoothPan?.onResult(result)
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return
@@ -1907,6 +2034,8 @@ class CameraXProvider(
 
     override fun unbind() {
         cameraProvider?.unbindAll()
+        smoothPan?.release()
+        smoothPan = null
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = null
         camera = null

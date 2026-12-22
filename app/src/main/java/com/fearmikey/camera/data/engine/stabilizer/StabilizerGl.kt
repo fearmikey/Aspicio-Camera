@@ -1,0 +1,245 @@
+package com.fearmikey.camera.data.engine.stabilizer
+
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import android.view.Surface
+import com.fearmikey.camera.domain.stabilizer.WarpGrid
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+
+/**
+ * The GL side of the stabilizer: stores camera frames as textures and draws them, warped, into the
+ * recorder's surface. Everything runs on one thread. Any failure throws; the caller falls back.
+ */
+internal class StabilizerGl {
+    private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+    private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var config: EGLConfig? = null
+    private var idle: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var output: EGLSurface = EGL14.EGL_NO_SURFACE
+
+    private var storeProgram = 0
+    private var storeTransform = 0
+    private var warpProgram = 0
+    private var frames = IntArray(0)
+    private var targets = IntArray(0)
+    private var width = 0
+    private var height = 0
+
+    /** The external texture the camera's SurfaceTexture writes to. */
+    var cameraTexture = 0
+        private set
+
+    private val points = WarpGrid.POINTS
+    private val corners = floats(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+    private val positions = floats(FloatArray(points * points * 2) { k ->
+        val i = k / 2
+        (if (k % 2 == 0) i % points else i / points) * 2f / (points - 1) - 1f
+    })
+    private val sources = floats(FloatArray(points * points * 2))
+    private val indices: ByteBuffer = ByteBuffer.allocateDirect((points - 1) * (points - 1) * 6).apply {
+        for (j in 0 until points - 1) for (i in 0 until points - 1) {
+            val a = j * points + i
+            for (v in intArrayOf(a, a + 1, a + points, a + 1, a + points + 1, a + points)) put(v.toByte())
+        }
+        flip()
+    }
+
+    fun start() {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        check(display != EGL14.EGL_NO_DISPLAY) { "no EGL display" }
+        val version = IntArray(2)
+        checkEgl(EGL14.eglInitialize(display, version, 0, version, 1), "eglInitialize")
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val found = IntArray(1)
+        val wanted = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+            EGLExt.EGL_RECORDABLE_ANDROID, EGL14.EGL_TRUE, EGL14.EGL_NONE,
+        )
+        checkEgl(EGL14.eglChooseConfig(display, wanted, 0, configs, 0, 1, found, 0) && found[0] > 0, "eglChooseConfig")
+        config = configs[0]
+        context = EGL14.eglCreateContext(
+            display, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
+        )
+        checkEgl(context != EGL14.EGL_NO_CONTEXT, "eglCreateContext")
+        idle = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        checkEgl(idle != EGL14.EGL_NO_SURFACE, "eglCreatePbufferSurface")
+        current(idle)
+        storeProgram = program(STORE_VERTEX, STORE_FRAGMENT)
+        storeTransform = GLES30.glGetUniformLocation(storeProgram, "transform")
+        warpProgram = program(WARP_VERTEX, WARP_FRAGMENT)
+        val t = IntArray(1)
+        GLES30.glGenTextures(1, t, 0)
+        cameraTexture = t[0]
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+        linear(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        checkGl("start")
+    }
+
+    /** Draws to [surface] from now on, with [count] stored frames of its size. */
+    fun open(surface: Surface, width: Int, height: Int, count: Int) {
+        close()
+        output = EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+        checkEgl(output != EGL14.EGL_NO_SURFACE, "eglCreateWindowSurface")
+        this.width = width
+        this.height = height
+        frames = IntArray(count)
+        targets = IntArray(count)
+        GLES30.glGenTextures(count, frames, 0)
+        GLES30.glGenFramebuffers(count, targets, 0)
+        for (i in 0 until count) {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frames[i])
+            GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height)
+            linear(GLES30.GL_TEXTURE_2D)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targets[i])
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, frames[i], 0)
+            val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            check(status == GLES30.GL_FRAMEBUFFER_COMPLETE) { "stored frame $i: framebuffer 0x${status.toString(16)}" }
+            // Written once now, so memory that isn't there shows before a recording, not in it.
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        checkGl("open")
+    }
+
+    /** Lets go of the recorder's surface and the stored frames. */
+    fun close() {
+        if (display == EGL14.EGL_NO_DISPLAY) return
+        if (idle != EGL14.EGL_NO_SURFACE) EGL14.eglMakeCurrent(display, idle, idle, context)
+        if (output != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, output)
+        output = EGL14.EGL_NO_SURFACE
+        if (frames.isNotEmpty()) {
+            GLES30.glDeleteFramebuffers(targets.size, targets, 0)
+            GLES30.glDeleteTextures(frames.size, frames, 0)
+        }
+        frames = IntArray(0)
+        targets = IntArray(0)
+    }
+
+    /** Copies the camera's current frame, as [transform] turns it, into stored frame [slot]. */
+    fun store(slot: Int, transform: FloatArray) {
+        current(idle)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targets[slot])
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(storeProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+        GLES30.glUniformMatrix4fv(storeTransform, 1, false, transform, 0)
+        attribute(0, corners)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        checkGl("store")
+    }
+
+    /** Draws stored frame [slot] through the grid [source] and hands it to the recorder, stamped [nanos]. */
+    fun draw(slot: Int, source: FloatArray, nanos: Long) {
+        current(output)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glUseProgram(warpProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frames[slot])
+        attribute(0, positions)
+        sources.clear()
+        sources.put(source).flip()
+        attribute(1, sources)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, indices.limit(), GLES30.GL_UNSIGNED_BYTE, indices)
+        checkGl("draw")
+        EGLExt.eglPresentationTimeANDROID(display, output, nanos)
+        checkEgl(EGL14.eglSwapBuffers(display, output), "eglSwapBuffers")
+    }
+
+    fun release() {
+        if (display == EGL14.EGL_NO_DISPLAY) return
+        close()
+        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        if (idle != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, idle)
+        if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+        EGL14.eglReleaseThread()
+        // The display is shared with the rest of the app: it isn't terminated.
+        idle = EGL14.EGL_NO_SURFACE
+        context = EGL14.EGL_NO_CONTEXT
+        display = EGL14.EGL_NO_DISPLAY
+    }
+
+    private fun current(surface: EGLSurface) = checkEgl(EGL14.eglMakeCurrent(display, surface, surface, context), "eglMakeCurrent")
+
+    private fun attribute(index: Int, data: FloatBuffer) {
+        GLES30.glEnableVertexAttribArray(index)
+        GLES30.glVertexAttribPointer(index, 2, GLES30.GL_FLOAT, false, 0, data)
+    }
+
+    private fun linear(target: Int) {
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+    }
+
+    private fun program(vertex: String, fragment: String): Int {
+        val p = GLES30.glCreateProgram()
+        val shaders = listOf(GLES30.GL_VERTEX_SHADER to vertex, GLES30.GL_FRAGMENT_SHADER to fragment).map { (type, code) ->
+            GLES30.glCreateShader(type).also {
+                GLES30.glShaderSource(it, code)
+                GLES30.glCompileShader(it)
+                GLES30.glAttachShader(p, it)
+            }
+        }
+        GLES30.glLinkProgram(p)
+        val ok = IntArray(1)
+        GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0)
+        check(ok[0] == GLES30.GL_TRUE) {
+            "shader: " + GLES30.glGetProgramInfoLog(p) + shaders.joinToString { GLES30.glGetShaderInfoLog(it) }
+        }
+        shaders.forEach { GLES30.glDeleteShader(it) }
+        return p
+    }
+
+    private fun checkGl(what: String) {
+        val e = GLES30.glGetError()
+        check(e == GLES30.GL_NO_ERROR) { "$what: GL error 0x${e.toString(16)}" }
+    }
+
+    private fun checkEgl(ok: Boolean, what: String) =
+        check(ok) { "$what: EGL error 0x${EGL14.eglGetError().toString(16)}" }
+
+    private fun floats(a: FloatArray): FloatBuffer =
+        ByteBuffer.allocateDirect(a.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(a).flip() }
+
+    private companion object {
+        const val STORE_VERTEX = """#version 300 es
+            layout(location = 0) in vec4 position;
+            uniform mat4 transform;
+            out vec2 uv;
+            void main() {
+                gl_Position = position;
+                uv = (transform * vec4(position.xy * 0.5 + 0.5, 0.0, 1.0)).xy;
+            }"""
+        const val STORE_FRAGMENT = """#version 300 es
+            #extension GL_OES_EGL_image_external_essl3 : require
+            precision mediump float;
+            uniform samplerExternalOES frame;
+            in highp vec2 uv;
+            out vec4 color;
+            void main() { color = vec4(texture(frame, uv).rgb, 1.0); }"""
+        const val WARP_VERTEX = """#version 300 es
+            layout(location = 0) in vec4 position;
+            layout(location = 1) in vec2 source;
+            out vec2 uv;
+            void main() { gl_Position = position; uv = source; }"""
+        const val WARP_FRAGMENT = """#version 300 es
+            precision mediump float;
+            uniform highp sampler2D frame;
+            in highp vec2 uv;
+            out vec4 color;
+            void main() { color = vec4(texture(frame, uv).rgb, 1.0); }"""
+    }
+}

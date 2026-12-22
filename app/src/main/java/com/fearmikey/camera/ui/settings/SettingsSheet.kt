@@ -405,6 +405,7 @@ fun VideoSettings(
                         VideoStabilization.OFF -> OptionIcon(Icons.Default.Block, tint)
                         VideoStabilization.STANDARD -> OptionIcon(Icons.Default.VideoStable, tint)
                         VideoStabilization.STRONG -> Text("Max", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                        VideoStabilization.SMOOTH_PAN -> Text("Pan", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
                     }
                 }
             )

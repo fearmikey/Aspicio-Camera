@@ -1,0 +1,206 @@
+package com.fearmikey.camera.domain.stabilizer
+
+import kotlin.math.abs
+import kotlin.math.sin
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PanStabilizerTest {
+    private val ms = 1_000_000L
+
+    // The output's GL coordinates to the camera buffer's, for a video turned clockwise by [turn].
+    private fun matrix(turn: Int): FloatArray {
+        val m = FloatArray(16).also { it[10] = 1f; it[15] = 1f }
+        when (turn) {
+            0 -> { m[0] = 1f; m[5] = -1f; m[13] = 1f }
+            90 -> { m[1] = -1f; m[4] = -1f; m[12] = 1f; m[13] = 1f }
+            180 -> { m[0] = -1f; m[12] = 1f; m[5] = 1f }
+            270 -> { m[1] = 1f; m[4] = 1f }
+        }
+        return m
+    }
+
+    private fun picture(axes: PictureAxes, x: Double, y: Double, z: Double) = DoubleArray(3).also { axes.toPicture(doubleArrayOf(x, y, z), it) }
+
+    @Test fun `gyro speed adds up to an angle, also between samples`() {
+        val g = GyroTrack()
+        for (i in 0..200) g.add(i * 5 * ms, 0f, (i * 0.005).toFloat(), 1f)
+        val r = DoubleArray(3)
+        assertTrue(g.rotationAt(502 * ms, r))
+        assertEquals(0.502 * 0.502 / 2, r[1], 1e-6)
+        assertEquals(0.502, r[2], 1e-6)
+    }
+
+    @Test fun `gyro gaps and the time outside the samples are reported`() {
+        val g = GyroTrack(capacity = 64)
+        val r = DoubleArray(3)
+        assertFalse(g.rotationAt(5, r))
+        for (i in 0..10) g.add((100 + i * 5) * ms, 1f, 0f, 0f)
+        for (i in 0..10) g.add((400 + i * 5) * ms, 1f, 0f, 0f)
+        assertFalse(g.rotationAt(50 * ms, r))
+        assertFalse(g.rotationAt(300 * ms, r))
+        assertEquals(0.05, r[0], 1e-9)
+        assertTrue(g.rotationAt(420 * ms, r))
+        assertTrue(g.rotationAt(460 * ms, r))
+        assertFalse(g.rotationAt(900 * ms, r))
+        for (i in 0..200) g.add((1000 + i * 5) * ms, 0f, 0f, 0f)
+        assertFalse("overwritten", g.rotationAt(420 * ms, r))
+    }
+
+    @Test fun `picture axes for every way of holding the phone`() {
+        // Sensor mounted at 90 degrees. Upright: picture right = device right, down = device down.
+        val upright = PictureAxes.of(matrix(90), 90)
+        assertArrayEquals(doubleArrayOf(1.0, -2.0, -3.0), picture(upright, 1.0, 2.0, 3.0), 0.0)
+        // Rows are read from the picture's right to its left.
+        assertEquals(-1, upright.readoutRight); assertEquals(0, upright.readoutDown)
+        // Turned counterclockwise (no rotation needed): picture right = device down, down = device left.
+        val left = PictureAxes.of(matrix(0), 90)
+        assertArrayEquals(doubleArrayOf(-2.0, -1.0, -3.0), picture(left, 1.0, 2.0, 3.0), 0.0)
+        assertEquals(0, left.readoutRight); assertEquals(1, left.readoutDown)
+        // Turned clockwise.
+        val right = PictureAxes.of(matrix(180), 90)
+        assertArrayEquals(doubleArrayOf(2.0, 1.0, -3.0), picture(right, 1.0, 2.0, 3.0), 0.0)
+        assertEquals(-1, right.readoutDown)
+        // Upside down.
+        assertArrayEquals(doubleArrayOf(-1.0, 2.0, -3.0), picture(PictureAxes.of(matrix(270), 90), 1.0, 2.0, 3.0), 0.0)
+    }
+
+    @Test fun `pixels per radian follow lens and zoom`() {
+        // A 6.9 mm lens on a 9.8 mm wide sensor, 4080 x 3072: 24 mm equivalent-ish at 1x.
+        fun at(zoom: Double) = LensView.of(6.9f, 9.8f, 4080, 3072, 4080 / zoom, 3072 / zoom, (3072 - 3072 / zoom) / 2, 1920, 1080)!!
+        assertEquals(6.9 / 9.8 * 1920, at(1.0).focalPx, 0.5)
+        assertEquals(10 * at(1.0).focalPx, at(10.0).focalPx, 1.0)
+        // 16:9 from a 4:3 sensor: three quarters of the rows, in the middle; a tenth of that at 10x.
+        assertEquals(0.747, at(1.0).rowSpan, 0.001)
+        assertEquals(0.5, at(10.0).firstRow + at(10.0).rowSpan / 2, 1e-6)
+        assertEquals(0.0747, at(10.0).rowSpan, 0.0001)
+        assertNull(LensView.of(0f, 9.8f, 4080, 3072, 1.0, 1.0, 0.0, 1920, 1080))
+    }
+
+    @Test fun `without correction the grid is the center crop`() {
+        val g = WarpGrid(1920, 1080, 0.12)
+        assertEquals(1.0, g.fill(1300.0, 0, 1) { _, c -> c.fill(0.0) }, 0.0)
+        assertEquals(0.06f, g.source[0], 1e-5f)
+        assertEquals(0.06f, g.source[1], 1e-5f)
+        assertEquals(0.94f, g.source[g.source.size - 1], 1e-5f)
+    }
+
+    @Test fun `turning the view right looks at pixels further right, up at pixels further up`() {
+        val g = WarpGrid(1920, 1080, 0.12)
+        val mid = (WarpGrid.POINTS * WarpGrid.POINTS / 2) * 2
+        g.fill(13000.0, 0, 1) { _, c -> c[0] = 0.0; c[1] = 0.005; c[2] = 0.0 }
+        assertEquals(0.5f + 65f / 1920, g.source[mid], 1e-4f)
+        // Picture x points right: turning around it raises the view.
+        g.fill(13000.0, 0, 1) { _, c -> c[0] = 0.003; c[1] = 0.0; c[2] = 0.0 }
+        assertEquals(0.5f + 39f / 1080, g.source[mid + 1], 1e-4f)
+    }
+
+    @Test fun `no border, whatever the correction`() {
+        val g = WarpGrid(1080, 1920, 0.12)
+        val applied = g.fill(13000.0, -1, 0) { share, c -> c[0] = 0.02; c[1] = -0.03 * share; c[2] = 0.05 }
+        assertTrue(applied < 1)
+        assertTrue(g.source.all { it in -1e-6f..1.000001f })
+    }
+
+    /** Frames of a phone panning with shake; returns what was drawn and where a far point showed up. */
+    private fun record(frames: Int, lensStill: (Int) -> Boolean = { true }, gyroOn: (Double) -> Boolean = { true }, axes: PictureAxes = PictureAxes.of(matrix(0), 90)): Pair<List<PanStabilizer.Drawn>, List<Double>> {
+        val focal = 13000.0
+        fun yaw(t: Double) = 0.05 * t + 0.002 * sin(9 * t) + 0.0004 * sin(50 * t)
+        fun yawRate(t: Double) = 0.05 + 0.018 * kotlin.math.cos(9 * t) + 0.02 * kotlin.math.cos(50 * t)
+        val gyro = GyroTrack()
+        val s = PanStabilizer(gyro)
+        s.configure(1920, 1080, axes)
+        val drawn = ArrayList<PanStabilizer.Drawn>()
+        val seen = ArrayList<Double>()
+        var sample = 0
+        fun draw() {
+            val d = s.draw()
+            drawn += d
+            assertTrue("border", s.warp.source.all { it in -1e-6f..1.000001f })
+            // Row in the middle of the picture: the point the camera sees at angle a sits at
+            // (a - yaw) in its frame. Which angle does the picture's center show?
+            val mid = (WarpGrid.POINTS * WarpGrid.POINTS / 2) * 2
+            val t = (d.nanos / ms + 5 + 5) / 1000.0
+            seen += (yaw(t) + (s.warp.source[mid] - 0.5) * 1920 / focal) * focal
+        }
+        for (i in 0 until frames) {
+            val at = 1000 + i * 1000L / 30
+            while (sample * 5 <= at + 30) {
+                val t = sample * 5 / 1000.0
+                // Picture down = device -x with the phone turned counterclockwise.
+                if (gyroOn(t)) gyro.add(sample * 5 * ms, (-yawRate(t)).toFloat(), 0f, 0f)
+                sample++
+            }
+            s.addView(FrameView(at * ms, 10 * ms, 10 * ms, focal, lensStill = lensStill(i)))
+            s.addFrame(i % 17, at * ms)
+            if (s.due(false)) draw()
+        }
+        assertEquals(minOf(frames, 15), s.stored)
+        while (s.due(true)) draw()
+        return drawn to seen
+    }
+
+    @Test fun `every frame comes out once, in order, half a second late`() {
+        val (drawn, _) = record(60)
+        assertEquals(60, drawn.size)
+        assertEquals(List(60) { it % 17 }, drawn.map { it.slot })
+        assertTrue(drawn.all { it.known && it.applied == 1.0 })
+        assertNotNull(drawn[0].view)
+    }
+
+    @Test fun `a frame that can't be planned still comes out, uncorrected`() {
+        val s = PanStabilizer(GyroTrack())
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        s.addFrame(3, 5)
+        val d = s.drawPlain()
+        assertEquals(3, d.slot); assertEquals(5L, d.nanos); assertEquals(0, s.stored)
+        assertEquals(0.06f, s.warp.source[0], 1e-5f)
+    }
+
+    @Test fun `a short clip comes out whole`() = assertEquals(5, record(5).first.size)
+
+    @Test fun `the shaky pan moves evenly in the finished video`() {
+        val (_, seen) = record(150)
+        val v = seen.zipWithNext { a, b -> b - a }.subList(10, 135)
+        val mean = v.average()
+        assertEquals(0.05 * 13000 / 30, mean, 1.0)
+        // The camera's own speed is off by up to 16 px per frame.
+        assertTrue("uneven by ${v.maxOf { abs(it - mean) }}", v.all { abs(it - mean) < 5.0 })
+        assertTrue("jump", v.zipWithNext { a, b -> abs(b - a) }.max() < 1.5)
+    }
+
+    @Test fun `a lens that starts moving by itself turns the correction off without a jump`() {
+        val (drawn, _) = record(150, lensStill = { it < 80 })
+        val off = drawn.map { it.shown[1] - it.camera[1] }
+        assertTrue(off.subList(125, 150).all { abs(it) < 1e-4 })
+        assertTrue(off.zipWithNext { a, b -> abs(b - a) }.max() * 13000 < 20)
+    }
+
+    @Test fun `losing the gyro does not jump the picture`() {
+        val (drawn, _) = record(150, gyroOn = { it < 3.0 })
+        assertTrue(drawn.last().let { !it.known && abs(it.shown[1] - it.camera[1]) < 1e-3 })
+        val off = drawn.map { it.shown[1] - it.camera[1] }
+        assertTrue(off.zipWithNext { a, b -> abs(b - a) }.max() * 13000 < 20)
+    }
+
+    @Test fun `smooth pan runs only where it was built for`() {
+        val ok = SmoothPanPolicy.Request(selected = true, frontCamera = false, fullHd = true, fps = null, hdr = false)
+        assertNull(SmoothPanPolicy.refusal(ok))
+        assertNull(SmoothPanPolicy.refusal(ok.copy(fps = 30)))
+        listOf(ok.copy(selected = false), ok.copy(frontCamera = true), ok.copy(fullHd = false), ok.copy(fps = 60), ok.copy(hdr = true))
+            .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
+        val phone = SmoothPanPolicy.Device(gyro = true, sharedClock = true, opticalModes = intArrayOf(0, 1), lowMemory = false)
+        assertNull(SmoothPanPolicy.refusal(phone))
+        assertNull(SmoothPanPolicy.refusal(phone.copy(opticalModes = null)))
+        listOf(phone.copy(gyro = false), phone.copy(sharedClock = false), phone.copy(opticalModes = intArrayOf(1)), phone.copy(lowMemory = true))
+            .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
+        assertEquals(0, SmoothPanPolicy.opticalMode(intArrayOf(0, 1)))
+        assertNull(SmoothPanPolicy.opticalMode(intArrayOf(1)))
+        assertNull(SmoothPanPolicy.opticalMode(null))
+    }
+}

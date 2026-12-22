@@ -45,3 +45,5 @@ local.properties
 /tools/hand-landmark/venv/
 /tools/hand-landmark/*.tflite
 /tools/hand-landmark/*.onnx
+# Smooth pan harness: build output
+/tools/pan-harness/build/

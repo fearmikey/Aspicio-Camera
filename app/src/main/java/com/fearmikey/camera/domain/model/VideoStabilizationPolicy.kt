@@ -10,6 +10,8 @@ package com.fearmikey.camera.domain.model
  *   low-latency stabilization on the viewfinder and the recording. Otherwise like STRONG.
  * - STRONG -> ON, the vendor's legacy video stabilization (strongest, with look-ahead; the
  *   viewfinder is often not stabilized). OFF when the camera lists modes without ON.
+ * - SMOOTH_PAN -> like STANDARD: this is what records wherever the app's own stabilizer can't
+ *   (SmoothPanPolicy); with it running, CameraXProvider turns the camera's off.
  *
  * [availableModes] is CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES; null means unknown, which
  * keeps the old behavior (ON for STANDARD/STRONG).
@@ -25,7 +27,7 @@ object VideoStabilizationPolicy {
 
     fun camera2Mode(setting: VideoStabilization, availableModes: IntArray?, sdkInt: Int): Int = when (setting) {
         VideoStabilization.OFF -> MODE_OFF
-        VideoStabilization.STANDARD ->
+        VideoStabilization.STANDARD, VideoStabilization.SMOOTH_PAN ->
             if (sdkInt >= PREVIEW_STABILIZATION_MIN_SDK && availableModes?.contains(MODE_PREVIEW_STABILIZATION) == true) {
                 MODE_PREVIEW_STABILIZATION
             } else {

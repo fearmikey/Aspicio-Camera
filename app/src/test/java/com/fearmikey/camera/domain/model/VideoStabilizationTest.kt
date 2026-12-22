@@ -56,6 +56,13 @@ class VideoStabilizationTest {
     }
 
     @Test
+    fun smoothPanIsStandardWhereItCannotRun() {
+        for (modes in listOf(null, offOnly, legacyOnly, withPreview)) {
+            assertEquals(mode(VideoStabilization.STANDARD, modes), mode(VideoStabilization.SMOOTH_PAN, modes))
+        }
+    }
+
+    @Test
     fun describeNamesSettingModeAndList() {
         assertEquals(
             "Video stabilization: STANDARD -> ON (camera lists [OFF, ON])",
