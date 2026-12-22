@@ -137,10 +137,12 @@ internal class StabilizerGl {
         attribute(0, corners)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        checkGl("store")
     }
 
-    /** Draws stored frame [slot] through the grid [source] and hands it to the recorder, stamped [nanos]. */
+    /**
+     * Draws stored frame [slot] through the grid [source] and hands it to the recorder, stamped
+     * [nanos]. Also reports GL errors of the [store] before it (one check per frame).
+     */
     fun draw(slot: Int, source: FloatArray, nanos: Long) {
         current(output)
         GLES30.glViewport(0, 0, width, height)
@@ -152,7 +154,7 @@ internal class StabilizerGl {
         sources.put(source).flip()
         attribute(1, sources)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, indices.limit(), GLES30.GL_UNSIGNED_BYTE, indices)
-        checkGl("draw")
+        checkGl("store or draw")
         EGLExt.eglPresentationTimeANDROID(display, output, nanos)
         checkEgl(EGL14.eglSwapBuffers(display, output), "eglSwapBuffers")
     }

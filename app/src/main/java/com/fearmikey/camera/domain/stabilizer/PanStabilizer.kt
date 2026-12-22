@@ -68,8 +68,16 @@ class PanStabilizer(
         pending.addLast(Pending(slot, nanos))
     }
 
-    /** A frame is due: enough frames after it are known, or no more are waited for ([flush]). */
-    fun due(flush: Boolean): Boolean = pending.size > (if (flush) 0 else lookAhead)
+    /**
+     * A frame is due: enough frames after it are known, or no more are waited for ([flush]). Never
+     * more than [MAX_WAIT_NS], however slowly frames come: CameraX's recorder gives late video one
+     * second when it stops, and keeps under four seconds of sound waiting for the first frame.
+     */
+    fun due(flush: Boolean): Boolean = when {
+        pending.isEmpty() -> false
+        flush || pending.size > lookAhead -> true
+        else -> pending.last().nanos - pending.first().nanos >= MAX_WAIT_NS
+    }
 
     /** Plans the oldest frame and fills [warp] for it. Call only when [due]. */
     fun draw(): Drawn {
@@ -147,6 +155,7 @@ class PanStabilizer(
         const val CROP = 0.12
 
         const val FRAME_NS = 1e9 / 30
+        const val MAX_WAIT_NS = 550_000_000L
         private const val MATCH_NS = 1_000_000L
         private const val MAX_VIEWS = 90
 

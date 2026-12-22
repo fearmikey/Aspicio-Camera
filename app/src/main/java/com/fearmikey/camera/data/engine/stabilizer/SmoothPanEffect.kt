@@ -66,7 +66,8 @@ internal class SmoothPanProcessor(private val context: Context, private val onFa
 
     private class Stats {
         var frames = 0; var unknown = 0; var cut = 0; var dropped = 0
-        var glNanos = 0L; var worstNanos = 0L
+        /** Time on the GL thread: all of it, taking a frame in, planning, drawing it into the recorder. */
+        var allNanos = 0L; var worstNanos = 0L; var storeNanos = 0L; var planNanos = 0L; var drawNanos = 0L
         var lenses = LinkedHashSet<String>()
     }
 
@@ -152,8 +153,9 @@ internal class SmoothPanProcessor(private val context: Context, private val onFa
             trace = null
             if (s.frames > 0) {
                 val text = "Clip: ${s.frames} frames, ${s.unknown} without motion data, ${s.cut} held back at the crop limit, " +
-                    "${s.dropped} dropped, lens ${s.lenses}, GL thread %.1f ms per frame (worst %.1f)".format(
-                        java.util.Locale.ROOT, s.glNanos / 1e6 / s.frames, s.worstNanos / 1e6,
+                    "${s.dropped} dropped, lens ${s.lenses}, GL thread %.1f ms per frame (store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
+                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, s.storeNanos / 1e6 / s.frames,
+                        s.planNanos / 1e6 / s.frames, s.drawNanos / 1e6 / s.frames, s.worstNanos / 1e6,
                     )
                 Log.i(TAG, text)
                 t?.note(text)
@@ -239,10 +241,11 @@ internal class SmoothPanProcessor(private val context: Context, private val onFa
                 throw e
             }
             stabilizer.addFrame(slot, texture.timestamp)
+            stats.storeNanos += SystemClock.elapsedRealtimeNanos() - begin
             drawDue()
         }
         val took = SystemClock.elapsedRealtimeNanos() - begin
-        stats.glNanos += took
+        stats.allNanos += took
         stats.worstNanos = maxOf(stats.worstNanos, took)
     }
 
@@ -256,6 +259,7 @@ internal class SmoothPanProcessor(private val context: Context, private val onFa
 
     private fun drawDue() {
         while (output != null && stabilizer.due(flushing)) {
+            val begin = SystemClock.elapsedRealtimeNanos()
             val d = try {
                 stabilizer.draw()
             } catch (e: Exception) {
@@ -263,7 +267,10 @@ internal class SmoothPanProcessor(private val context: Context, private val onFa
                 stabilizer.drawPlain()
             }
             freeSlots.addLast(d.slot)
+            val planned = SystemClock.elapsedRealtimeNanos()
             gl.draw(d.slot, stabilizer.warp.source, d.nanos)
+            stats.planNanos += planned - begin
+            stats.drawNanos += SystemClock.elapsedRealtimeNanos() - planned
             stats.frames++
             if (!d.known) stats.unknown++
             if (d.applied < 1) stats.cut++

@@ -162,6 +162,18 @@ class PanStabilizerTest {
         assertEquals(0.06f, s.warp.source[0], 1e-5f)
     }
 
+    @Test fun `slow frames don't wait longer than half a second`() {
+        val s = PanStabilizer(GyroTrack())
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        // 5 fps: fifteen frames of look-ahead would be three seconds.
+        val waited = (0 until 20).map { i ->
+            s.addFrame(i, 1000 * ms + i * 200 * ms)
+            while (s.due(false)) s.draw()
+            s.stored
+        }
+        assertEquals(3, waited.max())
+    }
+
     @Test fun `a short clip comes out whole`() = assertEquals(5, record(5).first.size)
 
     @Test fun `the shaky pan moves evenly in the finished video`() {
