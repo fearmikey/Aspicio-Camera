@@ -117,13 +117,18 @@ enum class VideoFrameRate(val label: String, val fps: Int?) {
  * Video stabilization (Settings > Video > Stabilization). Persisted by name in the string key
  * video_stabilization_mode; builds up to 1.2.10 stored an on/off boolean (video_stabilization),
  * which [fromStored] still reads: on (or never set) -> STANDARD, off -> OFF.
- * [VideoStabilizationPolicy] turns it into the Camera2 mode each camera supports.
+ * Up to 1.4.0 STANDARD did what STEADY does now; a stored STANDARD stays valid and gets the
+ * gentler behavior. [VideoStabilizationPolicy] turns it into the Camera2 modes each camera supports.
  */
 enum class VideoStabilization(val label: String, val description: String) {
     OFF("Off", "No stabilization: the widest view, every movement shows"),
     STANDARD(
         "Standard",
-        "Natural and quick to follow your movements; the viewfinder shows it too. Falls back to Strong on phones without it",
+        "The lens itself steadies small shakes: natural, no crop, nothing that can jump. Phones whose lens can't do that use Steady",
+    ),
+    STEADY(
+        "Steady",
+        "Also steadies the picture electronically, for walking or far zoom; the viewfinder shows it too. Crops a little and can jump when you move a lot",
     ),
     STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
 

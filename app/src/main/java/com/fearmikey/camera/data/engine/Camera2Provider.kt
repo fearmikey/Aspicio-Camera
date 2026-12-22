@@ -61,6 +61,7 @@ import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1933,12 +1934,14 @@ class Camera2Provider(
     }
 
     /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
-    private fun videoStabilizationMode(chars: CameraCharacteristics, what: String): Int {
-        val available = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+    private fun applyVideoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics, what: String) {
+        val electronic = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+        val optical = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
         val setting = currentPrefs.videoStabilization
-        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
-        Log.i(TAG, "$what: " + com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
-        return mode
+        val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
+        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting, electronic, optical, choice))
+        builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
+        choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }
 
     /**
@@ -1971,7 +1974,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Time-lapse"))
+                    applyVideoStabilization(this, chars, "Time-lapse")
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }
@@ -2028,7 +2031,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Lens video"))
+                    applyVideoStabilization(this, chars, "Lens video")
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }

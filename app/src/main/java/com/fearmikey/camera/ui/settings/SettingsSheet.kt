@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -404,6 +405,7 @@ fun VideoSettings(
                     when (mode) {
                         VideoStabilization.OFF -> OptionIcon(Icons.Default.Block, tint)
                         VideoStabilization.STANDARD -> OptionIcon(Icons.Default.VideoStable, tint)
+                        VideoStabilization.STEADY -> OptionIcon(Icons.AutoMirrored.Filled.DirectionsWalk, tint)
                         VideoStabilization.STRONG -> Text("Max", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
                     }
                 }

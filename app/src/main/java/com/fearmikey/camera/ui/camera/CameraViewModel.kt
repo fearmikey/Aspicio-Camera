@@ -283,12 +283,12 @@ class CameraViewModel(
     fun dismissNightSuggestion() = _uiState.update { it.copy(lowLightSuggested = false) }
 
     /** Hardware volume keys. Returns true if the key was consumed. */
-    fun onVolumeKey(up: Boolean): Boolean = when (_uiState.value.userPreferences.volumeKeyAction) {
+    fun onVolumeKey(up: Boolean, held: Boolean = false): Boolean = when (_uiState.value.userPreferences.volumeKeyAction) {
         VolumeKeyAction.SHUTTER -> { toggleCapture(); true }
         VolumeKeyAction.ZOOM -> {
             // Step from where a running glide is heading so repeated presses accumulate.
-            val z = _zoomState.value.let { it.target ?: it.level }
-            animateZoomTo(if (up) z * 1.25f else z / 1.25f)
+            val zoom = _zoomState.value
+            animateZoomTo(ZoomMotion.keyTarget(zoom.level, zoom.target, up, held = held && recordsLiveZoom()))
             true
         }
         VolumeKeyAction.VOLUME -> false
@@ -456,8 +456,7 @@ class CameraViewModel(
     fun onStop() {
         // The camera is taken away in the background: end an Astro session cleanly (its frames stay).
         stopAstroSession()
-        zoomJob?.cancel()
-        zoomJob = null
+        cancelZoomMove()
         _zoomState.update { it.copy(target = null) }
         if (_uiState.value.capabilities == null) {
             pendingDefaultZoom = true
@@ -613,8 +612,7 @@ class CameraViewModel(
         val state = _uiState.value
         if (state.isRecording || state.isProcessing || state.isPanoramaCapturing || state.astroSession != null) return
         val nextIsFront = !_uiState.value.isFrontCamera
-        zoomJob?.cancel()
-        zoomJob = null
+        cancelZoomMove()
         _uiState.update { it.copy(isFrontCamera = nextIsFront) }
         _zoomState.value = ZoomUiState()
         // The other camera opens at 1x; onCameraReady moves it to the mode's starting zoom.
@@ -686,7 +684,7 @@ class CameraViewModel(
     fun selectLensEntry(entry: com.fearmikey.camera.domain.model.LensRow.Entry) {
         val state = _uiState.value
         if (entry.lensId == state.rearLensId) {
-            animateZoomTo(entry.ratio)
+            selectZoomPreset(entry.ratio)
             return
         }
         selectRearLens(entry.lensId, entry.ratio)
@@ -698,8 +696,7 @@ class CameraViewModel(
         if (state.isFrontCamera || state.isRecording || state.isProcessing || state.isPanoramaCapturing) return
         if (lensId == state.rearLensId) return
         if (lensId != null && state.rearLenses.none { it.id == lensId }) return
-        zoomJob?.cancel()
-        zoomJob = null
+        cancelZoomMove()
         _uiState.update { it.copy(rearLensId = lensId, capabilities = null, videoViaCamera2 = false) }
         _zoomState.value = ZoomUiState()
         pendingDefaultZoom = true
@@ -1449,19 +1446,115 @@ class CameraViewModel(
         }
     }
 
-    /** Immediate zoom (pinch). Cancels a running preset glide. */
+    /**
+     * Pinch: immediate, or lightly smoothed while a video records ([ZoomMotion.follow]). Takes
+     * over from a running preset glide.
+     */
     fun setZoom(ratio: Float) {
         // Zooming mid-sweep would break panorama tracking.
         if (_uiState.value.isPanoramaCapturing) return
+        if (recordsLiveZoom()) {
+            _zoomState.update { it.copy(target = null) }
+            moveRecordingZoom { it.follow(clampZoom(ratio)) }
+            return
+        }
         if (zoomJob != null) {
-            zoomJob?.cancel()
-            zoomJob = null
+            cancelZoomMove()
             _zoomState.update { it.copy(target = null) }
         }
         applyZoom(ratio)
     }
 
+    /**
+     * What the next pinch step multiplies: the live zoom, or where the fingers already are while
+     * the smoothed zoom of a recording is still catching up with them.
+     */
+    val pinchZoomBase: Float
+        get() = zoomMotion?.takeIf { it.glide == null && !it.settled }?.targetRatio ?: _zoomState.value.level
+
+    /** The running zoom move: a preset glide, or [zoomMotion] while recording. */
     private var zoomJob: Job? = null
+    /** Position and speed of the zoom while a video records; null when it stands still. */
+    private var zoomMotion: ZoomMotion? = null
+
+    private fun cancelZoomMove() {
+        zoomJob?.cancel()
+        zoomJob = null
+        zoomMotion = null
+    }
+
+    /** Zoom moves end up in a video right now (not paused, and not fixed for the recording). */
+    private fun recordsLiveZoom(): Boolean = _uiState.value.let {
+        it.isRecording && !it.isPaused && it.modeCaps.supportsZoomWhileRecording
+    }
+
+    /**
+     * A tap on a zoom preset. While recording, a second tap on the preset the zoom is still
+     * gliding to gets there quickly.
+     */
+    fun selectZoomPreset(ratio: Float) {
+        val motion = zoomMotion
+        val again = motion != null && motion.glide != null && !motion.settled &&
+            ZoomMotion.doublings(motion.targetRatio, clampZoom(ratio)) < 0.01
+        val glide = if (again) ZoomMotion.Glide.QUICK else ZoomMotion.Glide.CINEMATIC
+        if (recordsLiveZoom()) {
+            android.util.Log.i(ZOOM_TAG, "Preset ${ratio}x tapped while recording: $glide glide from ${_zoomState.value.level}x")
+        }
+        animateZoomTo(ratio, glide)
+    }
+
+    /**
+     * Gives the recording's zoom a new target and steps it once per display frame until it
+     * arrives. A move that is already running keeps its position and speed. Every display frame,
+     * not every 30 fps camera frame: the camera uses the newest repeating request for each frame
+     * it takes (CameraX just cancels the future of a superseded setZoomRatio), so frequent updates
+     * keep the steps between recorded frames even, while a separate 30 Hz clock would skip and
+     * repeat against the sensor's.
+     */
+    private fun moveRecordingZoom(steer: (ZoomMotion) -> Unit) {
+        zoomMotion?.let { running ->
+            steer(running)
+            return
+        }
+        cancelZoomMove()
+        val policy = zoomPolicy()
+        val from = _zoomState.value.level
+        val motion = ZoomMotion(from, policy.min, policy.max)
+        zoomMotion = motion
+        steer(motion)
+        zoomJob = viewModelScope.launch {
+            val choreographer = android.view.Choreographer.getInstance()
+            val trace = android.util.Log.isLoggable(ZOOM_TAG, android.util.Log.VERBOSE)
+            val startNanos = awaitFrame(choreographer)
+            var last = startNanos
+            var updates = 0
+            var topSpeed = 0.0
+            var largestStep = 0.0
+            while (!motion.settled) {
+                val now = awaitFrame(choreographer)
+                val before = motion.ratio
+                val ratio = motion.step((now - last) / 1e9)
+                last = now
+                applyZoom(ratio)
+                updates++
+                topSpeed = maxOf(topSpeed, abs(motion.velocity))
+                largestStep = maxOf(largestStep, ZoomMotion.doublings(before, ratio))
+                if (trace) android.util.Log.v(ZOOM_TAG, "t=${(now - startNanos) / 1_000_000} ms zoom=$ratio speed=${motion.velocity}")
+            }
+            android.util.Log.i(
+                ZOOM_TAG,
+                String.format(
+                    java.util.Locale.US,
+                    "Zoomed while recording %.2fx -> %.2fx in %d ms: %d updates, top speed %.1f doublings/s, largest step %.3f doublings",
+                    from, motion.ratio, (last - startNanos) / 1_000_000, updates, topSpeed, largestStep,
+                ),
+            )
+            _zoomState.update { it.copy(target = null) }
+            zoomMotion = null
+            zoomJob = null
+        }
+    }
+
     /** Material standard easing (same curve as Compose's FastOutSlowInEasing). */
     private val zoomEasing = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
 
@@ -1470,14 +1563,20 @@ class CameraViewModel(
      * Interpolated in log space so every doubling takes equal time (0.5x -> 1x feels like
      * 1x -> 2x); the duration grows with the distance (about 200 ms + 90 ms per doubling,
      * capped at 420 ms). On multi-lens phones the camera HAL switches lenses mid-glide, which
-     * reads as one continuous move instead of a cut.
+     * reads as one continuous move instead of a cut. While a video records the slower, even
+     * [ZoomMotion] glide [recordingGlide] is used instead.
      */
-    fun animateZoomTo(ratio: Float) {
+    fun animateZoomTo(ratio: Float, recordingGlide: ZoomMotion.Glide = ZoomMotion.Glide.CINEMATIC) {
         if (_uiState.value.isPanoramaCapturing) return
         val target = clampZoom(ratio)
         val start = _zoomState.value.level
-        zoomJob?.cancel()
-        zoomJob = null
+        if (recordsLiveZoom() && start > 0f) {
+            if (zoomJob == null && abs(target - start) < 0.001f) return
+            _zoomState.update { it.copy(target = target) }
+            moveRecordingZoom { it.glideTo(target, recordingGlide) }
+            return
+        }
+        cancelZoomMove()
         if (abs(target - start) < 0.001f || start <= 0f) {
             _zoomState.update { it.copy(target = null) }
             applyZoom(target)
@@ -1837,5 +1936,7 @@ class CameraViewModel(
         const val FOCUS_RING_MS = 4000L
         /** A scan with no result after this long is given up (CameraX times out at 5 s). */
         const val FOCUS_SCAN_TIMEOUT_MS = 6000L
+        /** Zoom moves of a recording; `adb shell setprop log.tag.RecordingZoom VERBOSE` logs every step. */
+        const val ZOOM_TAG = "RecordingZoom"
     }
 }

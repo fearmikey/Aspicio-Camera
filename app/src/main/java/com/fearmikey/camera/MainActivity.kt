@@ -283,7 +283,7 @@ open class MainActivity : ComponentActivity() {
             if ((event?.repeatCount ?: 0) > 0 &&
                 viewModel.uiState.value.userPreferences.volumeKeyAction == com.fearmikey.camera.domain.model.VolumeKeyAction.SHUTTER
             ) return true
-            if (viewModel.onVolumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)) return true
+            if (viewModel.onVolumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP, held = (event?.repeatCount ?: 0) > 0)) return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -562,7 +562,7 @@ fun CameraScreen(
                 aspectRatio = uiState.userPreferences.aspectRatio,
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
-                zoomLevel = { viewModel.zoomState.value.level },
+                zoomLevel = { viewModel.pinchZoomBase },
                 viewfinderCrop = viewModel.viewfinderCrop,
                 isFrontCamera = uiState.isFrontCamera,
                 gridMode = uiState.userPreferences.gridMode,
@@ -874,8 +874,8 @@ fun CameraScreen(
                 },
                 zoomLevel = { zoomState.value.level },
                 zoomPresets = uiState.zoomPresets,
-                // Presets glide to the new zoom (pinch stays immediate via setZoom).
-                onZoomChanged = { viewModel.animateZoomTo(it) },
+                // Presets glide to the new zoom (pinch goes through setZoom).
+                onZoomChanged = { viewModel.selectZoomPreset(it) },
                 zoomTarget = { zoomState.value.target },
                 // During a panorama sweep only the shutter stays; Camera2 recordings (slow
                 // motion, time lapse) fix the zoom when they start.

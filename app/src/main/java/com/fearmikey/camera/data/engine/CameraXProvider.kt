@@ -56,6 +56,7 @@ import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ResolutionMode
 import com.fearmikey.camera.domain.model.UserPreferences
+import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.LowLightFps
@@ -750,29 +751,52 @@ class CameraXProvider(
         }
     }
 
-    /** Last stabilization choice logged (setting, Camera2 mode); cleared on every bind. */
-    private var loggedStabilization: Pair<com.fearmikey.camera.domain.model.VideoStabilization, Int>? = null
+    /** Last stabilization choice logged; cleared on every bind. */
+    private var loggedStabilization: Pair<com.fearmikey.camera.domain.model.VideoStabilization, VideoStabilizationPolicy.Choice>? = null
 
     /**
-     * Camera2 stabilization mode for the bound camera (see [com.fearmikey.camera.domain.model.VideoStabilizationPolicy]): a live
-     * request option rather than CameraX's Preview/VideoCapture stabilization setters (1.4+), so
+     * Camera2 stabilization modes for the bound camera (see [VideoStabilizationPolicy]): live
+     * request options rather than CameraX's Preview/VideoCapture stabilization setters (1.4+), so
      * Photo <-> Video keeps the bound Preview. Logged once per bind and on every change.
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun videoStabilizationMode(cam: Camera): Int {
-        val available = try {
+    private fun videoStabilization(cam: Camera): VideoStabilizationPolicy.Choice {
+        val info = try {
             androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
-                .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
         } catch (e: Exception) {
             null
         }
+        val electronic = info?.getCameraCharacteristic(
+            android.hardware.camera2.CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+        )
+        val optical = info?.getCameraCharacteristic(
+            android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+        )
         val setting = currentPrefs.videoStabilization
-        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
-        if (loggedStabilization != setting to mode) {
-            loggedStabilization = setting to mode
-            Log.i(TAG, com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
+        val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
+        if (loggedStabilization != setting to choice) {
+            loggedStabilization = setting to choice
+            Log.i(TAG, VideoStabilizationPolicy.describe(setting, electronic, optical, choice) + physicalLensOis(info?.cameraId))
         }
-        return mode
+        return choice
+    }
+
+    /**
+     * For the log: which lenses behind a logical camera have optical stabilization. The logical
+     * camera reports one answer for all of them, so an ultra wide without it only shows here.
+     */
+    private fun physicalLensOis(cameraId: String?): String = try {
+        val manager = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val lenses = cameraId?.let { manager.getCameraCharacteristics(it).physicalCameraIds }.orEmpty()
+        if (lenses.isEmpty()) "" else lenses.joinToString(prefix = "; lenses: ") { id ->
+            val chars = manager.getCameraCharacteristics(id)
+            val focal = chars[android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull()
+            val ois = chars[android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
+                ?.contains(VideoStabilizationPolicy.OPTICAL_ON) == true
+            "$id ($focal mm) ${if (ois) "optical" else "no optical"}"
+        }
+    } catch (e: Exception) {
+        ""
     }
 
     /**
@@ -787,10 +811,14 @@ class CameraXProvider(
         val cam = camera ?: return null
         val builder = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
+            val stabilization = videoStabilization(cam)
             builder.setCaptureRequestOption(
                 android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                videoStabilizationMode(cam),
+                stabilization.videoMode,
             )
+            stabilization.opticalMode?.let {
+                builder.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, it)
+            }
             val choice = if (currentMode == CameraMode.VIDEO) {
                 // Optimize FPS: a 60 fps setting runs at 30 while the scene is dark (LowLightFps).
                 val requested = currentPrefs.videoFrameRate.fps
@@ -1360,8 +1388,12 @@ class CameraXProvider(
         }
     }
 
+    /** elapsedRealtime of the last [setZoom] (main thread writes, camera thread reads). */
+    @Volatile private var lastZoomChangeMs = 0L
+
     override fun setZoom(ratio: Float) {
         zoomRatio = ratio
+        lastZoomChangeMs = android.os.SystemClock.elapsedRealtime()
         camera?.cameraControl?.setZoomRatio(hardwareZoom())
     }
 
@@ -1593,6 +1625,9 @@ class CameraXProvider(
             !LowLightFps.applies(currentPrefs.videoFrameRate.fps, currentPrefs.optimizeFps)
         ) return
         if (++videoLowLightFrameCounter % 15 != 0) return
+        // Mid-zoom the camera changes lenses, and exposure with them: judge the light afterwards,
+        // so the frame rate doesn't change in the middle of the move.
+        if (!LowLightFps.zoomSettled(android.os.SystemClock.elapsedRealtime(), lastZoomChangeMs)) return
         val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
         val iso = result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY] ?: return
         val boost = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
