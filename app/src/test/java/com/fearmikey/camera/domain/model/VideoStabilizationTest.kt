@@ -58,6 +58,38 @@ class VideoStabilizationTest {
         }
     }
 
+    private fun forZoom(
+        setting: VideoStabilization, zoom: Float, strongNow: Boolean = false, modes: IntArray? = withPreview, guaranteed: Boolean = true,
+    ) = VideoStabilizationPolicy.forZoom(setting, zoom, strongNow, modes, guaranteed)
+
+    @Test
+    fun standardBecomesStrongForFarZoom() {
+        for (zoom in listOf(0.5f, 1f, 2f, 5f, 6.9f)) assertEquals("$zoom", VideoStabilization.STANDARD, forZoom(VideoStabilization.STANDARD, zoom))
+        for (zoom in listOf(7f, 10f, 30f)) assertEquals("$zoom", VideoStabilization.STRONG, forZoom(VideoStabilization.STANDARD, zoom))
+        // Near the limit it stays what it is; both 5x and 10x are clear of that range.
+        assertEquals(VideoStabilization.STRONG, forZoom(VideoStabilization.STANDARD, 6.5f, strongNow = true))
+        assertEquals(VideoStabilization.STANDARD, forZoom(VideoStabilization.STANDARD, 6.5f, strongNow = false))
+        assertEquals(VideoStabilization.STANDARD, forZoom(VideoStabilization.STANDARD, 5f, strongNow = true))
+    }
+
+    @Test
+    fun offAndStrongStayAsChosenAtEveryZoom() {
+        for (zoom in listOf(0.5f, 5f, 10f, 30f)) for (now in listOf(true, false)) {
+            assertEquals(VideoStabilization.OFF, forZoom(VideoStabilization.OFF, zoom, now))
+            assertEquals(VideoStabilization.STRONG, forZoom(VideoStabilization.STRONG, zoom, now))
+        }
+    }
+
+    @Test
+    fun farZoomKeepsStandardWhereStrongIsNotSureToWork() {
+        // The camera doesn't list ON, its modes are unknown, or the clip is 4K or 60 fps.
+        val previewOnly = intArrayOf(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.MODE_PREVIEW_STABILIZATION)
+        for (modes in listOf(previewOnly, offOnly, null)) {
+            assertEquals(VideoStabilization.STANDARD, forZoom(VideoStabilization.STANDARD, 10f, modes = modes))
+        }
+        assertEquals(VideoStabilization.STANDARD, forZoom(VideoStabilization.STANDARD, 10f, guaranteed = false))
+    }
+
     @Test
     fun strongIsLegacyOnEvenWithPreviewStabilization() {
         for (modes in listOf(withPreview, legacyOnly, null)) {

@@ -57,6 +57,36 @@ object VideoStabilizationPolicy {
     private fun legacyOn(videoModes: IntArray?): Int =
         if (videoModes == null || MODE_ON in videoModes) MODE_ON else MODE_OFF
 
+    /** Standard records with Strong from this zoom on, see [forZoom]. */
+    const val STRONG_FROM_ZOOM = 7f
+    /** ...and goes back below this one, so a zoom resting near the limit doesn't flip back and forth. */
+    const val STRONG_UNTIL_ZOOM = 6f
+
+    /**
+     * The setting to use at [zoom] (1 = the main camera): STANDARD becomes STRONG for far zoom, OFF
+     * and STRONG stay as chosen. The caller decides before a recording starts and keeps it for the
+     * whole clip: switching can make the camera reconfigure its streams.
+     *
+     * Why 7x: in handheld pans at 10x (Pixel 10 Pro XL) Strong had a third to half of Standard's
+     * jitter in slow and medium pans. How far shake moves the picture depends on the total zoom,
+     * whichever lens makes it, so the limit is not per lens. 5x is untested, so it stays Standard;
+     * 7x is halfway between the two presets.
+     *
+     * Only where the camera lists ON, and only up to 1080p at 30 fps ([guaranteedSize]): beyond
+     * that Android doesn't promise that ON stabilizes at all, and Standard might be the better one.
+     */
+    fun forZoom(
+        setting: VideoStabilization,
+        zoom: Float,
+        strongNow: Boolean,
+        videoModes: IntArray?,
+        guaranteedSize: Boolean,
+    ): VideoStabilization = when {
+        setting != VideoStabilization.STANDARD || !guaranteedSize || videoModes?.contains(MODE_ON) != true -> setting
+        zoom >= (if (strongNow) STRONG_UNTIL_ZOOM else STRONG_FROM_ZOOM) -> VideoStabilization.STRONG
+        else -> setting
+    }
+
     fun modeName(mode: Int): String = when (mode) {
         MODE_OFF -> "OFF"
         MODE_ON -> "ON"

@@ -1934,12 +1934,16 @@ class Camera2Provider(
     }
 
     /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
-    private fun applyVideoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics, what: String) {
+    private fun applyVideoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics, what: String, forZoom: Boolean = false) {
         val electronic = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
         val optical = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
-        val setting = currentPrefs.videoStabilization
+        val zoom = currentZoomRatio * (LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f)
+        val setting = if (!forZoom) currentPrefs.videoStabilization else {
+            VideoStabilizationPolicy.forZoom(currentPrefs.videoStabilization, zoom, false, electronic, guaranteedSize = true)
+        }
         val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
-        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting, electronic, optical, choice))
+        val why = if (setting != currentPrefs.videoStabilization) " (set to Standard, Strong for a zoom of ${zoom}x)" else ""
+        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting, electronic, optical, choice) + why)
         builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
         choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }
@@ -2031,7 +2035,11 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    applyVideoStabilization(this, chars, "Lens video")
+                    // The session is new and the zoom fixed: Strong for far zoom needs no switch here.
+                    applyVideoStabilization(
+                        this, chars, "Lens video",
+                        forZoom = size.width <= LensVideo.FHD_WIDTH && video.encoderFps <= 30,
+                    )
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }

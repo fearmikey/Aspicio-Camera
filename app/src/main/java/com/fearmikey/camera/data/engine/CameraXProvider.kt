@@ -91,7 +91,8 @@ class CameraXProvider(
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
-    private var activeRecording: Recording? = null
+    /** Main thread writes; the camera and zoom threads only check for null. */
+    @Volatile private var activeRecording: Recording? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var gestureAnalyzer: GestureAnalyzer? = null
     /** The bound Portrait viewfinder analyzer (it owns threads: close it when replaced). */
@@ -766,6 +767,61 @@ class CameraXProvider(
     private var loggedStabilization: Pair<com.fearmikey.camera.domain.model.VideoStabilization, VideoStabilizationPolicy.Choice>? = null
 
     /**
+     * Standard currently runs as Strong because of the zoom (VideoStabilizationPolicy.forZoom).
+     * Decided in Video mode BEFORE recording, as soon as the zoom rests, and left alone during a
+     * recording: changing the mode can make the camera reconfigure its streams (a short freeze) and
+     * changes the crop, which must not end up in the clip, and the viewfinder should already show
+     * what the clip starts with. Main thread.
+     */
+    private var strongForZoom = false
+
+    private fun effectiveStabilization() =
+        if (strongForZoom) com.fearmikey.camera.domain.model.VideoStabilization.STRONG else currentPrefs.videoStabilization
+
+    /** Zoom relative to the main camera, also on a rear lens CameraX opens on its own. */
+    private fun totalZoom(): Float = zoomRatio * (LensSelectors.labelScaleOf(lastCameraSelector) ?: 1f)
+
+    private fun updateStrongForZoom(videoModes: IntArray?) {
+        if (activeRecording != null) return
+        strongForZoom = currentMode == CameraMode.VIDEO &&
+            currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.STRONG &&
+            VideoStabilizationPolicy.forZoom(
+                currentPrefs.videoStabilization, totalZoom(), strongForZoom, videoModes,
+                guaranteedSize = currentPrefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P &&
+                    (currentPrefs.videoFrameRate.fps ?: 30) <= 30,
+            ) == com.fearmikey.camera.domain.model.VideoStabilization.STRONG
+    }
+
+    /** Runs once the zoom has rested for [ZOOM_REST_MS], and after a recording. */
+    private val stabilizationCheck = Runnable {
+        val cam = camera
+        if (cam != null && currentMode == CameraMode.VIDEO && activeRecording == null) {
+            val before = strongForZoom
+            videoStabilization(cam)
+            if (strongForZoom != before) {
+                stabilizationSwitch = StabilizationSwitch(SystemClock.elapsedRealtime())
+                applyProConfigLive()
+            }
+        }
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun checkStabilizationSoon() {
+        mainHandler.removeCallbacks(stabilizationCheck)
+        mainHandler.postDelayed(stabilizationCheck, ZOOM_REST_MS)
+    }
+
+    /** What a stabilization change did to the viewfinder, for the log. Camera thread after creation. */
+    private class StabilizationSwitch(val atMs: Long) {
+        var lastFrameNanos = 0L
+        var longestGapNanos = 0L
+        var reportedAfterMs: Long? = null
+    }
+
+    @Volatile private var stabilizationSwitch: StabilizationSwitch? = null
+
+    /**
      * Camera2 stabilization modes for the bound camera (see [VideoStabilizationPolicy]): live
      * request options rather than CameraX's Preview/VideoCapture stabilization setters (1.4+), so
      * Photo <-> Video keeps the bound Preview. Logged once per bind and on every change.
@@ -783,11 +839,13 @@ class CameraXProvider(
         val optical = info?.getCameraCharacteristic(
             android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
         )
-        val setting = currentPrefs.videoStabilization
+        updateStrongForZoom(electronic)
+        val setting = effectiveStabilization()
         val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
         if (loggedStabilization != setting to choice) {
             loggedStabilization = setting to choice
-            Log.i(TAG, VideoStabilizationPolicy.describe(setting, electronic, optical, choice))
+            val why = if (strongForZoom) " (set to Standard, Strong for a zoom of ${"%.1f".format(java.util.Locale.US, totalZoom())}x)" else ""
+            Log.i(TAG, VideoStabilizationPolicy.describe(setting, electronic, optical, choice) + why)
         }
         return choice
     }
@@ -1213,12 +1271,15 @@ class CameraXProvider(
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) pending.withAudioEnabled()
         Log.i(TAG, "Recording: " + videoFormatNote())
-        Log.i(TAG, "Recording with stabilization ${currentPrefs.videoStabilization}: camera reports ${reportedStabilizationNote()}")
+        Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${effectiveStabilization()}" +
+            (if (strongForZoom) " (set to Standard, Strong because of the zoom)" else "") + ", kept for the whole clip: camera reports ${reportedStabilizationNote()}")
 
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
+                    // The zoom may have changed during the clip, which kept its stabilization.
+                    checkStabilizationSoon()
                     val callback = videoCompletedCallback
                     val stopError = videoStopErrorCallback
                     videoCompletedCallback = null
@@ -1395,6 +1456,7 @@ class CameraXProvider(
         zoomRatio = ratio
         lastZoomChangeMs = android.os.SystemClock.elapsedRealtime()
         zoomQueue.offer(hardwareZoom(), SystemClock.elapsedRealtime())
+        if (activeRecording == null && currentMode == CameraMode.VIDEO) checkStabilizationSoon()
     }
 
     /** CameraX's camera thread handles one zoom at a time: only the newest waits for it. */
@@ -1459,10 +1521,25 @@ class CameraXProvider(
 
     /** Camera thread, every preview frame. Changes during a recording are logged (e.g. another lens). */
     private fun trackStabilization(result: android.hardware.camera2.TotalCaptureResult) {
+        stabilizationSwitch?.let { s ->
+            result[android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP]?.let { t ->
+                if (s.lastFrameNanos != 0L) s.longestGapNanos = maxOf(s.longestGapNanos, t - s.lastFrameNanos)
+                s.lastFrameNanos = t
+            }
+            if (SystemClock.elapsedRealtime() - s.atMs > 1500) {
+                stabilizationSwitch = null
+                Log.i(
+                    TAG,
+                    "Stabilization switch before recording: the camera reported it after ${s.reportedAfterMs ?: "more than 1500"} ms, " +
+                        "longest gap between frames ${s.longestGapNanos / 1_000_000} ms; now ${reportedStabilizationNote()}",
+                )
+            }
+        }
         val now = result[android.hardware.camera2.CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE] to
             result[android.hardware.camera2.CaptureResult.LENS_OPTICAL_STABILIZATION_MODE]
         if (now == reportedStabilization) return
         reportedStabilization = now
+        stabilizationSwitch?.let { it.reportedAfterMs = it.reportedAfterMs ?: (SystemClock.elapsedRealtime() - it.atMs) }
         if (activeRecording != null) Log.i(TAG, "Stabilization changed while recording: camera reports ${reportedStabilizationNote()}")
     }
 
@@ -2508,6 +2585,8 @@ class CameraXProvider(
     }
 
     private companion object {
+        /** The stabilization for a new zoom is picked once the zoom has rested this long. */
+        private const val ZOOM_REST_MS = 300L
         const val TAG = "CameraXProvider"
         // Tap-to-focus region as a fraction of the frame: small enough to pick a subject
         // (not the background behind it), big enough to hold some texture.
