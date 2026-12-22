@@ -159,9 +159,10 @@ object NativeVisionBridge {
     // [depthOut] (may be null): receives the depth network's relative disparity (larger =
     // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
     // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
+    // [freeDepthNetwork] unloads the depth network once it has run, before the blur.
     external fun nativePortraitBokeh(
         bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,
-        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int,
+        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int, freeDepthNetwork: Boolean,
     ): Int
 
     // QR codes + EAN/UPC barcodes in [bitmap]. Returns interleaved raw bytes

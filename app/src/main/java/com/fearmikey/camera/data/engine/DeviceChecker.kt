@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraMetadata
 import android.util.Log
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
+import com.fearmikey.camera.data.repository.DeviceLimitsSource
 import com.fearmikey.camera.domain.model.CameraFacts
 import com.fearmikey.camera.domain.model.DeviceCheck
 import com.fearmikey.camera.domain.model.DeviceCheckStep
@@ -38,7 +39,7 @@ class DeviceChecker(private val context: Context, private val processor: ImagePr
         val autoDetail = ZoomEnhance.autoDetail(ZoomEnhancer.deviceSpecs(context))
         val zoomEnhance = DeviceCheck.zoomEnhance(check?.probeMs, check?.backend, autoDetail)
         Log.i(TAG, "Device check: camera $camera, Zoom Enhance $zoomEnhance (probe ${check?.probeMs} ms)")
-        DeviceReport(zoomEnhance, camera)
+        DeviceReport(zoomEnhance, camera, DeviceLimitsSource.read(context))
     }
 
     /**

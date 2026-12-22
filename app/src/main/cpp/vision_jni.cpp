@@ -1329,7 +1329,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomEn
 JNIEXPORT jint JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortraitBokeh(
         JNIEnv* env, jobject, jobject bitmap, jfloatArray faceBoxes, jfloat strength, jfloat focusX, jfloat focusY,
-        jfloatArray depthOut, jint depthWidth, jint depthHeight) {
+        jfloatArray depthOut, jint depthWidth, jint depthHeight, jboolean freeDepthNetwork) {
     // A held tap (normalized); NaN = none.
     const bool tapped = std::isfinite(focusX) && std::isfinite(focusY);
     const cv::Point2f focusPoint(tapped ? focusX : 0.f, tapped ? focusY : 0.f);
@@ -1345,6 +1345,11 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
         const auto t1 = std::chrono::steady_clock::now();
         const cv::Mat disparity = portrait::relativeDisparity(bmp.mat());
         const double depthMs = millisSince(t1);
+        if (freeDepthNetwork) {
+            // The network (about 270 MB) and the blur (about 150 MB) never at the same time.
+            portrait::unloadDepthModel();
+            mallopt(M_PURGE, 0);
+        }
         // "Save depth for other apps": the same depth, stretched back to the photo's shape
         // (depthWidth x depthHeight, row-major), before renderBokeh blurs the frame it came from.
         bool depthExported = false;

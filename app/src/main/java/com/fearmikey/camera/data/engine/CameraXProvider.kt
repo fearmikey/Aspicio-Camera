@@ -48,6 +48,7 @@ import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.data.repository.UnderwaterPhoto
 import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.PanoramaProgress
@@ -443,7 +444,11 @@ class CameraXProvider(
         portraitAnalyzer?.close()
         portraitAnalyzer = null
         processor.setPortraitOpen(wantPortraitFaces)
-        if (!wantPortraitFaces) scope.launch(Dispatchers.Default) { processor.releasePortrait() }
+        if (!wantPortraitFaces) scope.launch(Dispatchers.Default) {
+            // With enough memory, going to Photo and straight back doesn't load them again.
+            if (currentPrefs.limits.portraitDepth == FeatureLevel.FULL) kotlinx.coroutines.delay(PORTRAIT_KEEP_MS)
+            processor.releasePortrait()
+        }
         portraitFacesListener?.let { l -> mainExecutor.execute { l(PortraitFaceFrame.EMPTY) } }
         if (wantGesture || wantCodes || wantPortraitFaces || wantDocuments) {
             gestureAnalyzer?.close()
@@ -465,7 +470,10 @@ class CameraXProvider(
                 prepareBlur = { processor.preparePortrait() },
                 blurStrength = { PortraitAperture.blurStrength(currentPrefs.portraitAperture) },
                 // The depth network, about once a second, grades it by distance like the photo.
-                prepareDepth = { processor.preparePortraitDepth() },
+                // Not where memory or cores are short: people are then blurred around evenly.
+                prepareDepth = if (currentPrefs.limits.portraitDepth == FeatureLevel.FULL) {
+                    { processor.preparePortraitDepth() }
+                } else null,
                 performanceHints = context.getSystemService(android.os.PerformanceHintManager::class.java),
                 // A photo being blurred needs the cores (and OpenCV's worker threads) more.
                 paused = { pendingPortraits.get() > 0 },
@@ -2099,7 +2107,8 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
-        val saveDepth = currentPrefs.portraitSaveDepth
+        val saveDepth = currentPrefs.portraitSaveDepthActive
+        val depthLevel = currentPrefs.limits.portraitDepth
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
         // A held tap picks the subject when there is no face (a pet beside the middle of the frame).
@@ -2147,7 +2156,7 @@ class CameraXProvider(
                         PortraitSegmenter.DepthBuffer(w, h)
                     } else null
                     val started = SystemClock.elapsedRealtime()
-                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer)
+                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer, depthLevel)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
                     val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
@@ -2275,7 +2284,7 @@ class CameraXProvider(
                         // The frame goes back to CameraX as soon as it is binned: an enhanced
                         // photo is finished long after the next shots.
                         val binned = try {
-                            processor.processPixelBinning(image)?.let { cropToViewfinder(it, extra) }
+                            processor.processPixelBinning(image, prefs.limits.maxDecodePixels)?.let { cropToViewfinder(it, extra) }
                                 .also { if (it == null) saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError) }
                         } catch (e: OutOfMemoryError) {
                             Log.e(TAG, "No memory for the 12 MP photo", e)
@@ -2482,6 +2491,8 @@ class CameraXProvider(
         const val EXTENDED_ZOOM_MAX_PIXELS = 12_600_000.0
         // Portraits that may be waiting or in work behind the shutter (see capturePortrait).
         const val PORTRAIT_MAX_PENDING = 2
+        /** How long Portrait's networks stay loaded after leaving the mode, on phones with room for them. */
+        const val PORTRAIT_KEEP_MS = 30_000L
 
         /** JPEG quality of a depth photo's unblurred original and of its depth map (AOSP: the main JPEG's). */
         const val DEPTH_ORIGINAL_QUALITY = 95

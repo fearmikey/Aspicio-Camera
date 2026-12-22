@@ -112,7 +112,7 @@ class PortraitFaceAnalyzer(
     private val prepareBlur: (() -> Unit)? = null,
     /** Blur strength of the shot that would be taken now (PortraitAperture.blurStrength). */
     private val blurStrength: () -> Float = { 1f },
-    /** Grades the live blur by distance; called once, on the depth thread, to load that model. */
+    /** Grades the live blur by distance; called once, on the depth thread, to load that model. Null = even blur. */
     private val prepareDepth: (() -> Unit)? = null,
     /** Keeps the blur thread on a fast core (see the class comment); null = no hints. */
     private val performanceHints: PerformanceHintManager? = null,
@@ -482,8 +482,9 @@ class PortraitFaceAnalyzer(
         // No face and no subject by depth for this frame (none yet, a stale one, or the map is
         // for the phone turned the other way): the people-only network would find nothing to
         // keep sharp and blur the whole frame (issue #6). No overlay until a depth run for the
-        // still picture returns a subject, and ask for that run now.
-        val noSubject = subject == null && prepareDepth != null && synchronized(lock) { faces.isEmpty() }
+        // still picture returns a subject, and ask for that run now. (Without the depth network
+        // only the photo finds such a subject.)
+        val noSubject = subject == null && synchronized(lock) { faces.isEmpty() }
         if ((current?.subject != null && subject == null) || noSubject) {
             // (A fresh map that simply found no subject waits for the usual rest instead.)
             if (noSubject && (current == null || current.frameTimeNs <= lastSceneChangeNs || drifted)) nextDepthAtMs = 0L

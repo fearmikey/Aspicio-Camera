@@ -45,6 +45,7 @@ import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.HdrBracket
@@ -1307,6 +1308,8 @@ class Camera2Provider(
         val size = pickSize(chars, ImageFormat.JPEG, MAX_HDR_PIXELS)
         val rotation = outputRotation(chars)
         val location = locationProvider()
+        // Short of memory: the frames are merged at the size of the fallback below, right away.
+        val light = currentPrefs.limits.hdr == FeatureLevel.LIGHT
         // Frames by bracket index, so a missing one can't shift the order fusion expects.
         val frames = arrayOfNulls<Bitmap>(HDR_EV_STOPS.size)
         // The JPEG of a frame there was no memory to decode, and its bracket index.
@@ -1376,7 +1379,7 @@ class Camera2Provider(
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
             val bitmap = image.use {
                 try {
-                    decodeJpeg(it)?.also { b -> if (p3) ImageTags.tag(b, ImageTags.displayP3) }
+                    decodeJpeg(it)?.let { b -> if (light) shrinkForMerge(b) else b }?.also { b -> if (p3) ImageTags.tag(b, ImageTags.displayP3) }
                 } catch (e: OutOfMemoryError) {
                     Log.e(TAG, "HDR: no memory to decode frame $received", e)
                     if (HdrBracket.keepAsSpare(received, spare?.first, HDR_EV_STOPS.size)) {
@@ -1478,6 +1481,12 @@ class Camera2Provider(
         }
         Log.w(TAG, "HDR: fusion failed; saving the normal exposure only")
         return frames[HdrBracket.fallbackFrameIndex(frames.size)].copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** A bracket frame at about [HdrBracket.FALLBACK_PIXELS] (or itself when it isn't larger). */
+    private fun shrinkForMerge(frame: Bitmap): Bitmap {
+        val (w, h) = HdrBracket.fallbackSize(frame.width, frame.height) ?: return frame
+        return Bitmap.createScaledBitmap(frame, w, h, true).also { if (it !== frame) frame.recycle() }
     }
 
     private fun fuseOrNull(frames: List<Bitmap>): Bitmap? = try {

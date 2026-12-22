@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
 import android.util.Log
+import com.fearmikey.camera.domain.model.FeatureLevel
 import java.nio.ByteBuffer
 import java.util.Locale
 
@@ -24,8 +25,8 @@ import java.util.Locale
  *
  * @param loadModel Returns the content of the [MODEL_ASSET] file in a direct buffer. Called
  *   before the first live-blur frame or shot.
- * @param loadDepthModel Likewise for [DEPTH_MODEL_ASSET]. Called by the viewfinder's first depth
- *   run and by the first shot: each has its own session, opened when it is needed.
+ * @param loadDepthModel Likewise for [DEPTH_MODEL_ASSET]. Called for each of its two sessions,
+ *   the viewfinder's and the photos'.
  */
 class PortraitSegmenter(
     private val loadModel: () -> ByteBuffer,
@@ -89,7 +90,9 @@ class PortraitSegmenter(
      * f/2.8 (see PortraitAperture.blurStrength). [focus] (normalized in [source]) is a held
      * tap: without a face the subject is what is at that spot's distance instead of the
      * middle of the frame's. The image is left unmodified if processing fails. [depthOut], when
-     * given, receives the depth (see [DepthBuffer]).
+     * given, receives the depth (see [DepthBuffer]). [depth] is this phone's
+     * DeviceLimits.portraitDepth: LIGHT loads the depth network for this photo only and frees it
+     * before the blur; OFF doesn't use it, and the blur is uniform.
      */
     fun applyBokeh(
         source: Bitmap,
@@ -97,12 +100,13 @@ class PortraitSegmenter(
         strength: Float = 1f,
         focus: PointF? = null,
         depthOut: DepthBuffer? = null,
+        depth: FeatureLevel = FeatureLevel.FULL,
     ): Result {
         synchronized(this) { shots++ }
         try {
             prepare()
-            prepareDepth()
-            return blur(source, faces, strength, focus, depthOut)
+            if (depth != FeatureLevel.OFF) prepareDepth()
+            return blur(source, faces, strength, focus, depthOut, freeDepthNetwork = depth == FeatureLevel.LIGHT)
         } catch (e: OutOfMemoryError) {
             Log.e(TAG, "No memory for the blur; saving the photo without it", e)
             return Result(source, Segmentation.FAILED, graded = false)
@@ -112,7 +116,9 @@ class PortraitSegmenter(
         }
     }
 
-    private fun blur(source: Bitmap, faces: List<RectF>, strength: Float, focus: PointF?, depthOut: DepthBuffer?): Result {
+    private fun blur(
+        source: Bitmap, faces: List<RectF>, strength: Float, focus: PointF?, depthOut: DepthBuffer?, freeDepthNetwork: Boolean,
+    ): Result {
         val working = if (source.config == Bitmap.Config.ARGB_8888 && source.isMutable) {
             source
         } else {
@@ -127,8 +133,9 @@ class PortraitSegmenter(
         }
         val flags = NativeVisionBridge.nativePortraitBokeh(
             working, boxes, strength, focus?.x ?: Float.NaN, focus?.y ?: Float.NaN,
-            depthOut?.values, depthOut?.width ?: 0, depthOut?.height ?: 0,
+            depthOut?.values, depthOut?.width ?: 0, depthOut?.height ?: 0, freeDepthNetwork,
         )
+        if (freeDepthNetwork) synchronized(this) { depthModelTried = false }
         depthOut?.filled = flags and FLAG_DEPTH_OUT != 0
         val segmentation = when {
             flags == 0 -> Segmentation.FAILED
@@ -181,12 +188,17 @@ class PortraitSegmenter(
         openDepthModel(preview = false)
     }
 
-    /** Likewise as the smaller session of the viewfinder's graded live blur. */
+    /**
+     * Likewise as the smaller session of the viewfinder's graded live blur, and the photos' right
+     * after it, so the first shot doesn't wait for it (loading both took 5.6 s on a Pixel 10 Pro
+     * XL). Only phones with room for both have the graded live blur.
+     */
     @Synchronized
     fun preparePreviewDepth() {
         if (previewDepthModelTried || unused()) return
         previewDepthModelTried = true
         openDepthModel(preview = true)
+        prepareDepth()
     }
 
     private fun openDepthModel(preview: Boolean) {

@@ -107,7 +107,7 @@ class GpuImageProcessor {
      * decoded. Throws OutOfMemoryError when not even that fits.
      */
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
-    fun performPixelBinning(imageProxy: ImageProxy, rotationDegrees: Int, maxDecodePixels: Long = Long.MAX_VALUE): Bitmap? {
+    fun performPixelBinning(imageProxy: ImageProxy, rotationDegrees: Int, maxDecodePixels: Long): Bitmap? {
         val input = imageProxyToBitmap(imageProxy, maxDecodePixels)
         if (input == null) {
             Log.e(TAG, "Failed to convert imageProxy to Bitmap (format ${imageProxy.format})")

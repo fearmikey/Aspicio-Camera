@@ -6,6 +6,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.ZoomEnhancePlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -81,9 +82,9 @@ class ImageProcessor(
         }
     }
 
-    /** GPU-based pixel binning for a high-SNR ~12MP output. */
-    suspend fun processPixelBinning(imageProxy: ImageProxy): Bitmap? = withContext(Dispatchers.Default) {
-        gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees)
+    /** GPU-based pixel binning for a high-SNR ~12MP output; see [GpuImageProcessor.performPixelBinning]. */
+    suspend fun processPixelBinning(imageProxy: ImageProxy, maxDecodePixels: Long): Bitmap? = withContext(Dispatchers.Default) {
+        gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees, maxDecodePixels)
     }
 
     fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false): NightStacker =
@@ -140,7 +141,8 @@ class ImageProcessor(
         strength: Float = 1f,
         focus: PointF? = null,
         depthOut: PortraitSegmenter.DepthBuffer? = null,
-    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut)
+        depth: FeatureLevel = FeatureLevel.FULL,
+    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut, depth)
 
     /**
      * Zoom Enhance: an upscaled copy of [photo] ([outWidth] x [outHeight], by default the same

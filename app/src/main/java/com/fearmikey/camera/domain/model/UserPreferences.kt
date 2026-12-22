@@ -66,7 +66,17 @@ data class UserPreferences(
     val zoomEnhanceSupport: FeatureSupport = FeatureSupport.UNKNOWN,
     /** A quiet notification lists what changed after an update (see [WhatsNew]); on by default. */
     val whatsNewNotifications: Boolean = true,
+    /** Not a setting: what this phone's memory allows, filled in by the repository. */
+    val limits: DeviceLimits = DeviceLimits(),
 ) {
+    /** HDR is on and this phone can merge the frames: what the capture paths go by. */
+    val hdrPhotoActive: Boolean
+        get() = hdrPhoto && limits.hdr != FeatureLevel.OFF
+
+    /** Likewise for the depth map in Portrait photos, which needs the depth network. */
+    val portraitSaveDepthActive: Boolean
+        get() = portraitSaveDepth && limits.portraitDepth != FeatureLevel.OFF
+
     /** Zoom Enhance is on and this phone can run it: what the capture paths go by. */
     val zoomEnhanceActive: Boolean
         get() = zoomEnhance && zoomEnhanceSupport != FeatureSupport.UNAVAILABLE

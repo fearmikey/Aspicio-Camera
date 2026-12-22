@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.HdrOn
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Portrait
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.Tune
@@ -90,6 +92,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.fearmikey.camera.domain.model.CameraFacts
 import com.fearmikey.camera.domain.model.CameraShortcut
 import com.fearmikey.camera.domain.model.DeviceReport
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.SecureLaunch
 import com.fearmikey.camera.domain.model.ZoomEnhanceBackend
@@ -554,6 +557,17 @@ private fun DeviceCheckPage(
         } else {
             InfoCard {
                 ZoomEnhanceRow(report.zoomEnhance, zoomEnhance, onZoomEnhanceChange)
+                // Only where this phone's memory makes a difference.
+                when (report.limits.hdr) {
+                    FeatureLevel.FULL -> Unit
+                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.HdrOn, "HDR photos", "Saved at about 4 MP, to save memory")
+                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.HdrOn, "HDR photos", "Not available: needs more memory than this phone has")
+                }
+                when (report.limits.portraitDepth) {
+                    FeatureLevel.FULL -> Unit
+                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.Portrait, "Portrait", "Photos blur more with distance; the viewfinder shows a simpler blur")
+                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.Portrait, "Portrait", "The background is blurred evenly, to save memory")
+                }
                 report.camera?.let { camera ->
                     InfoRow(
                         Icons.Outlined.Tune, "Manual exposure",

@@ -8,6 +8,15 @@ All notable changes to this project will be documented in this file.
 
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
 
+### Changed
+
+- The app checks how much memory the phone has and adjusts. With about 4 GB, HDR photos are merged at 4 MP and Portrait's viewfinder shows a simpler blur (photos still blur by distance). With about 3 GB or less, HDR is turned off and Portrait blurs evenly. Settings and the setup's test page say so. Phones with 6 GB or more keep everything, and your settings are not changed.
+- Portrait gives its memory back after you leave the mode (several hundred MB).
+
+### Fixed
+
+- A shot is no longer lost, and the app no longer closes, when memory runs out during an HDR, 12 MP or Portrait photo. The app then saves a simpler version, at worst the photo as the camera delivered it.
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
