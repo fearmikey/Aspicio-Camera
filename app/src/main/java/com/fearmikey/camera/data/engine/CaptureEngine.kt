@@ -55,6 +55,8 @@ interface CaptureEngine {
      * UserPreferences.slowMotionFps against this list.
      */
     fun getSlowMotionFrameRates(): List<Int>
+    /** Viewfinder frames the camera has delivered since the app started; stands still when it is frozen ([com.fearmikey.camera.domain.model.FreezeWatch]). */
+    fun deliveredFrames(): Long = 0L
     fun pauseVideo()
     fun resumeVideo()
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)

@@ -1,8 +1,54 @@
 package com.fearmikey.camera.domain.model
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+class FreezeWatchTest {
+    private val watch = FreezeWatch()
+    private var frames = 100L
+
+    /** Restarts asked for during [ticks]; [perTick] new frames each. */
+    private fun run(ticks: Int, perTick: Int, watching: Boolean = true) =
+        (1..ticks).count { frames += perTick; watch.tick(frames, watching) }
+
+    @Test
+    fun aDeadCameraIsRestartedOnceAndNotAgain() {
+        run(10, 15)
+        assertEquals(0, run(FreezeWatch.STILL_TICKS - 1, 0))
+        assertEquals(1, run(1, 0))
+        assertEquals("no loop", 0, run(1_000, 0))
+    }
+
+    @Test
+    fun aCameraThatDiesAgainAndAgainIsNotRestartedInALoop() {
+        run(10, 15)
+        assertEquals(1, (1..5).sumOf { run(20, 0) + run(5, 15) })
+        run(FreezeWatch.REARM_TICKS, 15)
+        assertEquals("after half a minute of frames it may help again", 1, run(20, 0))
+    }
+
+    @Test
+    fun slowCamerasAreNotFrozen() {
+        // One frame every two seconds.
+        assertEquals(0, (1..100).sumOf { run(3, 0) + run(1, 1) })
+    }
+
+    @Test
+    fun nothingHappensDuringARecordingAndTheCountStartsAfterIt() {
+        run(10, 15)
+        assertEquals(0, run(200, 0, watching = false))
+        assertEquals(0, run(FreezeWatch.STILL_TICKS - 1, 0))
+        assertEquals(1, run(1, 0))
+    }
+
+    @Test
+    fun beforeTheFirstFrameItIsTheOtherWatchdogsJob() {
+        frames = 0
+        assertEquals(0, run(100, 0))
+    }
+}
 
 class ViewfinderWatchdogTest {
     private val stall = ViewfinderWatchdog.STALL_MS

@@ -594,7 +594,7 @@ class CameraViewModel(
     }
 
     /**
-     * The viewfinder stayed black although CameraX should be streaming (ViewfinderWatchdog):
+     * The viewfinder stayed black (ViewfinderWatchdog) or froze (FreezeWatch) although CameraX should be streaming:
      * unbind and bind the camera again, what leaving the app and coming back would do.
      */
     fun restartViewfinder() {
@@ -606,6 +606,9 @@ class CameraViewModel(
         captureEngine.unbind()
         bindToLifecycle(owner, surfaceProvider, currentMeteringPointProvider)
     }
+
+    /** For [com.fearmikey.camera.domain.model.FreezeWatch]. */
+    fun deliveredFrames(): Long = captureEngine.deliveredFrames()
 
     fun toggleCamera() {
         val state = _uiState.value

@@ -41,3 +41,42 @@ object ViewfinderWatchdog {
     fun shouldRestart(streaming: Boolean, expected: Boolean, stalledMs: Long, restartsSoFar: Int): Boolean =
         expected && !streaming && stalledMs >= STALL_MS && restartsSoFar < MAX_RESTARTS
 }
+
+/**
+ * Notices a viewfinder that counts as streaming although the camera has stopped delivering frames:
+ * a session that failed to open while the Preview stayed bound ([SessionGate]) leaves PreviewView at
+ * STREAMING with a frozen picture, and [ViewfinderWatchdog] sees nothing wrong.
+ *
+ * Counts [tick]s instead of reading a clock, so a busy main thread can't look like a dead camera.
+ */
+class FreezeWatch {
+    private var last = -1L
+    private var still = 0
+    private var alive = REARM_TICKS
+
+    /**
+     * Every [TICK_MS]. [frames]: how many the camera has delivered so far. [watching]: it should be
+     * delivering now and nothing is being recorded or captured. True: restart the camera, once;
+     * the next time only after it has delivered frames for [REARM_TICKS] ticks again.
+     */
+    fun tick(frames: Long, watching: Boolean): Boolean {
+        val moved = frames != last
+        last = frames
+        if (moved && alive < REARM_TICKS) alive++
+        if (moved || !watching || frames == 0L) {
+            still = 0
+            return false
+        }
+        if (++still < STILL_TICKS || alive < REARM_TICKS) return false
+        still = 0
+        alive = 0
+        return true
+    }
+
+    companion object {
+        const val TICK_MS = 500L
+        const val STILL_TICKS = (ViewfinderWatchdog.STALL_MS / TICK_MS).toInt()
+        /** 30 s. */
+        const val REARM_TICKS = 60
+    }
+}

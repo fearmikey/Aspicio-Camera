@@ -59,4 +59,17 @@ class SessionGateTest {
         assertFalse(gate.ready)
         assertTrue(frames(video) == 1)
     }
+
+    @Test fun `a closed session is not ready any more`() {
+        val n = gate.bind()
+        gate.configured(n, video)
+        frames(video)
+        gate.closed(photo) // an older one, closed late
+        assertTrue(gate.ready)
+        gate.closed(video)
+        assertFalse(gate.ready)
+        assertTrue("its last frames don't count", frames(video, 50) == 0)
+        gate.configured(n, photo)
+        assertTrue(frames(photo) == 1)
+    }
 }

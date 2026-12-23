@@ -369,15 +369,21 @@ class CameraXProvider(
     ) {
         val bindStartMs = android.os.SystemClock.elapsedRealtime()
         val spec = specFor(lifecycleOwner, surfaceProvider, cameraSelector)
-        // Smooth pan's own second bind may still be opening its session: unbinding everything is the
-        // one way CameraX survives that (SessionGate), so its extra bind adds no risk.
-        val overOwnBind = lastBindForSmoothPan && !sessionGate.ready
-        lastBindForSmoothPan = bindForSmoothPan
-        bindForSmoothPan = false
-        if (overOwnBind) Log.i(TAG, "Smooth pan's bind is still opening: binding everything anew")
+        val current = boundPreview
+        if (camera != null && spec == boundSpec && current != null && provider.isBound(current)) {
+            // Asked for twice before the first bind ran (while the app starts): nothing to change.
+            Log.i(TAG, "Already bound like this")
+            applyProConfigLive()
+            cameraReadyListener?.invoke()
+            return
+        }
+        // The last session is still being opened (a second switch right after the first): only
+        // unbinding everything is safe then, see SessionGate.
+        val stillOpening = camera != null && !sessionGate.ready
+        if (stillOpening) Log.i(TAG, "The last session is still opening: binding everything anew")
         val bindNumber = sessionGate.bind()
         val keptPreview = boundPreview?.takeIf {
-            !overOwnBind && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
+            !stillOpening && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
         }
 
         val aspectStrategy = when (currentPrefs.aspectRatio) {
@@ -884,7 +890,6 @@ class CameraXProvider(
             Log.i(TAG, "Smooth pan: ${if (wanted) "on" else "off"} once the camera's session is open")
             return
         }
-        bindForSmoothPan = true
         rebind()
     }
 
@@ -933,6 +938,11 @@ class CameraXProvider(
             .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
     }.getOrNull() == android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
 
+    /** Written on the camera's thread only. */
+    @Volatile private var deliveredFrames = 0L
+
+    override fun deliveredFrames(): Long = deliveredFrames
+
     /** The bound VideoCapture records 10-bit HLG (HDR video on and supported). Main thread. */
     private var boundVideoHlg = false
 
@@ -980,15 +990,20 @@ class CameraXProvider(
 
     /** The session of the latest bind; Smooth pan's own binds wait for it. */
     private val sessionGate = com.fearmikey.camera.domain.model.SessionGate()
-    /** The bind about to happen, and the last one, only switch Smooth pan on or off. Main thread. */
-    private var bindForSmoothPan = false
-    private var lastBindForSmoothPan = false
+    /**
+     * Camera frames until Smooth pan is looked at again after a recording, 0 = not due. Not
+     * SessionGate.unsettle: that would make a QuickTake's way back to Photo reopen the camera.
+     */
+    private val smoothPanRecheck = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun smoothPanRecheckDue(): Boolean = smoothPanRecheck.get() > 0 && smoothPanRecheck.decrementAndGet() == 0
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
         Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
             override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
+            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
         })
     }
 
@@ -1556,6 +1571,8 @@ class CameraXProvider(
         Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${effectiveStabilization()}" +
             (if (strongForZoom) " (set to Standard, Strong because of the zoom)" else "") + ", kept for the whole clip: camera reports ${reportedStabilizationNote()}")
 
+        val startedAt = SystemClock.elapsedRealtime()
+        val framesBefore = deliveredFrames
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
@@ -1579,7 +1596,10 @@ class CameraXProvider(
                         activeRecording = null
                         val cause = recordEvent.cause
                         val error = if (recordEvent.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
-                            Exception("Video too short", cause)
+                            val ms = SystemClock.elapsedRealtime() - startedAt
+                            val frames = deliveredFrames - framesBefore
+                            Log.w(TAG, "Recording: nothing saved after $ms ms, $frames camera frames")
+                            Exception(com.fearmikey.camera.domain.model.EmptyRecording.message(ms, frames), cause)
                         } else {
                             cause as? Exception ?: Exception("Recording failed (${recordEvent.error})", cause)
                         }
@@ -1587,7 +1607,7 @@ class CameraXProvider(
                         if (stopError != null) stopError(error) else onError(error)
                     }
                     // Checks again whether Smooth pan can run, once the camera has settled.
-                    sessionGate.unsettle()
+                    smoothPanRecheck.set(com.fearmikey.camera.domain.model.SessionGate.FRAMES)
                 }
             }
         }
@@ -2029,7 +2049,8 @@ class CameraXProvider(
                 request: android.hardware.camera2.CaptureRequest,
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
-                if (sessionGate.frame(session)) mainExecutor.execute(::onSessionReady)
+                deliveredFrames++
+                if (sessionGate.frame(session) || smoothPanRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
                 trackStabilization(result)
                 traceZoom(request, result)

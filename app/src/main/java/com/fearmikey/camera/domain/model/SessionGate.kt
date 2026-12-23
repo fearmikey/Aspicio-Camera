@@ -8,7 +8,8 @@ package com.fearmikey.camera.domain.model
  * failed session, and every later attach or detach throws on it, so the camera is dead until all use
  * cases are unbound (Camera2CameraImpl.tryDetachUseCases: updateCaptureSessionConfig before
  * resetCaptureSession). A fixed wait can't rule that out: CameraX itself may wait 1.5 s for earlier
- * requests before it opens a session. Binds that can wait, wait for this instead.
+ * requests before it opens a session. So a bind that comes earlier unbinds everything
+ * first, and Smooth pan's own binds wait.
  *
  * [bind] and [unsettle] on the main thread, the rest on the camera's.
  */
@@ -44,6 +45,14 @@ class SessionGate {
         if (ready || session !== this.session || ++frames < FRAMES) return false
         ready = true
         return true
+    }
+
+    /** [session] was closed: CameraX opens another one by itself (after a recording, or on returning to the app). */
+    @Synchronized
+    fun closed(session: Any) {
+        if (session !== this.session) return
+        this.session = null
+        unsettle()
     }
 
     /** CameraX may be about to open another session by itself (a recording ended): count anew. */
