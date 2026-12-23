@@ -112,6 +112,9 @@ import com.fearmikey.camera.ui.camera.detectViewfinderTaps
 import com.fearmikey.camera.ui.camera.formatZoom
 import com.fearmikey.camera.data.engine.CameraXProvider
 import com.fearmikey.camera.data.engine.DeviceChecker
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
+import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
+import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.domain.model.CameraShortcut
 import com.fearmikey.camera.ui.onboarding.OnboardingScreen
 import com.fearmikey.camera.data.engine.Camera2Provider
@@ -442,7 +445,19 @@ private fun SetupScreen(viewModel: CameraViewModel) {
         viewModel.uiState.map { it.userPreferences }.distinctUntilChanged()
     }.collectAsState(initial = viewModel.uiState.value.userPreferences)
     val deviceCheck by viewModel.deviceCheck.collectAsState()
+    // The optional calibration of stabilization, where it can make a difference and the phone is fast enough.
+    val context = LocalContext.current
+    val speed by AppStabilizerCheck.speed.collectAsState()
+    val calibrations by GyroDelays.changes.collectAsState()
+    val calibrationUseful by produceState(false) {
+        value = withContext(Dispatchers.IO) { CalibrationOffer.possible(context) && CalibrationOffer.useful(context) }
+        if (value) AppStabilizerCheck.request(context, delayMs = 500)
+    }
+    val calibrated = remember(calibrations) { CalibrationOffer.done(context) != null }
     OnboardingScreen(
+        calibrationOffered = calibrationUseful && CalibrationOffer.fastEnough(context, speed),
+        calibrated = calibrated,
+        onCalibrate = { StabilizerCalibrationActivity.open(context) },
         locationTagging = prefs.locationTagging,
         zoomEnhance = prefs.zoomEnhance,
         deviceCheck = deviceCheck,

@@ -31,7 +31,12 @@ object GyroDelay {
 
     sealed interface Outcome {
         /** [lateMs] with its 95% interval of +-[plusMinus]. [gain]: picture movement over what the gyro says. */
-        data class Found(val lateMs: Double, val plusMinus: Double, val gain: Double, val steps: Int, val explained: Double) : Outcome
+        data class Found(
+            val lateMs: Double, val plusMinus: Double, val gain: Double, val steps: Int, val explained: Double,
+            /** From the movement in one direction alone. */
+            val upDownMs: Double = lateMs, val sidewaysMs: Double = lateMs,
+            val upDownGain: Double = gain, val sidewaysGain: Double = gain,
+        ) : Outcome
         /** [speaksAgainstUs]: not just no answer, but a sign that correcting by this gyro would go wrong. */
         data class Refused(val reason: Reason, val detail: String = "", val speaksAgainstUs: Boolean = false) : Outcome
     }
@@ -55,7 +60,10 @@ object GyroDelay {
     /** Half-width of the running mean taken off both sides, steps: slow drift is the hand moving sideways, not turning. */
     private const val SMOOTH = 7
 
-    fun estimate(steps: List<Step>, rotation: Rotation): Outcome {
+    fun estimate(steps: List<Step>, rotation: Rotation): Outcome = estimate(steps, MAX_PLUS_MINUS, rotation)
+
+    /** Refuses what is less sure of itself than [maxPlusMinus]. */
+    fun estimate(steps: List<Step>, maxPlusMinus: Double, rotation: Rotation): Outcome {
         val n = steps.size
         if (n < MIN_STEPS) return Outcome.Refused(Reason.FEW_STEPS, "$n")
         val runs = runs(steps)
@@ -81,16 +89,15 @@ object GyroDelay {
 
         var best: Fit? = null
         var curve = DoubleArray(0)
+        val each = Array(2) { DoubleArray(MAX_MS - MIN_MS + 1) }
         repeat(3) { round ->
             curve = DoubleArray(MAX_MS - MIN_MS + 1) { k ->
-                turned((k + MIN_MS).toDouble())?.let { fit(it, seen, weight).cost } ?: Double.NaN
+                val fit = turned((k + MIN_MS).toDouble())?.let { fit(it, seen, weight) }
+                for (a in 0..1) each[a][k] = fit?.left?.get(a) ?: Double.NaN
+                fit?.cost ?: Double.NaN
             }
             val k = curve.indices.filter { !curve[it].isNaN() }.minByOrNull { curve[it] } ?: return Outcome.Refused(Reason.FEW_STEPS, "gyro gaps")
-            var ms = (k + MIN_MS).toDouble()
-            if (k > 0 && k < curve.size - 1 && !curve[k - 1].isNaN() && !curve[k + 1].isNaN()) {
-                val bend = curve[k - 1] - 2 * curve[k] + curve[k + 1]
-                if (bend > 0) ms += ((curve[k - 1] - curve[k + 1]) / 2 / bend).coerceIn(-1.0, 1.0)
-            }
+            val ms = lowest(curve, k)
             val t = turned(ms) ?: return Outcome.Refused(Reason.FEW_STEPS, "gyro gaps")
             best = fit(t, seen, weight).also { it.ms = ms; it.turned = t }
             if (round < 2) best.reweigh(seen, weight)
@@ -122,8 +129,17 @@ object GyroDelay {
                 speaksAgainstUs = turnedOver || minOf(m[0], m[3]) < STEADIED)
         }
         val plusMinus = interval(f, seen, weight, turned(f.ms - 1) ?: f.turned, turned(f.ms + 1) ?: f.turned)
-        if (plusMinus > MAX_PLUS_MINUS) return Outcome.Refused(Reason.UNSURE, "%.1f ms +-%.1f".format(java.util.Locale.ROOT, f.ms, plusMinus))
-        return Outcome.Found(f.ms, plusMinus, (m[0] + m[3]) / 2, n, explained.min())
+        if (plusMinus > maxPlusMinus) return Outcome.Refused(Reason.UNSURE, "%.1f ms +-%.1f".format(java.util.Locale.ROOT, f.ms, plusMinus))
+                val single = each.map { c -> lowest(c, c.indices.filter { !c[it].isNaN() }.minBy { c[it] }) }
+        return Outcome.Found(f.ms, plusMinus, (m[0] + m[3]) / 2, n, explained.min(), single[0], single[1], m[0], m[3])
+    }
+
+    /** The delay at the bottom of [curve] around index [k], between the whole milliseconds. */
+    private fun lowest(curve: DoubleArray, k: Int): Double {
+        val ms = (k + MIN_MS).toDouble()
+        if (k == 0 || k == curve.size - 1 || curve[k - 1].isNaN() || curve[k + 1].isNaN()) return ms
+        val bend = curve[k - 1] - 2 * curve[k] + curve[k + 1]
+        return if (bend > 0) ms + ((curve[k - 1] - curve[k + 1]) / 2 / bend).coerceIn(-1.0, 1.0) else ms
     }
 
     /** Smallest movement worth looking at: rms per step, radians, after the slow part is off (0.3 degrees per second at 30 fps). */
@@ -142,7 +158,7 @@ object GyroDelay {
         lateinit var turned: Array<DoubleArray>
         val cost get() = left[0] + left[1]
 
-        fun off(i: Int, axis: Int, seen: Array<DoubleArray>) =
+        fun off(i: Int, axis: Int, seen: Array<DoubleArray>, turned: Array<DoubleArray> = this.turned) =
             seen[axis][i] - map[2 * axis] * turned[0][i] - map[2 * axis + 1] * turned[1][i]
 
         /** Steps the common movement doesn't fit (something passed through the picture) lose their say. */
@@ -197,13 +213,18 @@ object GyroDelay {
      */
     private fun interval(f: Fit, seen: Array<DoubleArray>, w: DoubleArray, before: Array<DoubleArray>, after: Array<DoubleArray>): Double {
         val n = w.size
+        // How the picture's movement would change with the delay, less what other gains and axes could imitate: in
+        // an even circle a delay looks exactly like a turned sensor, and nothing is left to go by.
+        val slopes = Array(2) { axis ->
+            DoubleArray(n) { i -> (0..1).sumOf { k -> f.map[2 * axis + k] * (after[k][i] - before[k][i]) / 2 } }
+        }
+        val imitated = fit(f.turned, slopes, w)
         var bend = 0.0
         val pulls = ArrayList<Double>()
         var pull = 0.0
         for (i in 0 until n) {
             for (axis in 0..1) {
-                var slope = 0.0
-                for (k in 0..1) slope += f.map[2 * axis + k] * (after[k][i] - before[k][i]) / 2
+                val slope = imitated.off(i, axis, slopes, f.turned)
                 bend += w[i] * slope * slope
                 pull += w[i] * slope * f.off(i, axis, seen)
             }

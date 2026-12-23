@@ -53,6 +53,10 @@ class PictureAxes private constructor(
             return PictureAxes(device(right), device(down), readoutRight = right[1], readoutDown = down[1])
         }
 
+        /** For the camera's own buffer as the picture: right along its rows, down along its columns. */
+        fun ofBuffer(sensorOrientation: Int): PictureAxes =
+            of(FloatArray(16).also { it[0] = 1f; it[5] = -1f; it[10] = 1f; it[13] = 1f; it[15] = 1f }, sensorOrientation)
+
         private fun snap(x: Float, y: Float) =
             if (abs(x) >= abs(y)) intArrayOf(if (x < 0) -1 else 1, 0) else intArrayOf(0, if (y < 0) -1 else 1)
     }

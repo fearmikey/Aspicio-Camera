@@ -316,8 +316,8 @@ internal class AppStabilizerProcessor(
                 gl.openSmall(Math.round(size.width / shrunk).toInt(), Math.round(size.height / shrunk).toInt())
                 watched = 0L
                 val t = trace
-                attempt = GyroDelayAttempt(axes, shrunk, inClip = true) { outcome, lens, cost ->
-                    GyroDelays.add(context, outcome, lens, inClip = true, cost)
+                attempt = GyroDelayAttempt(axes, shrunk) { outcome, lens, cost ->
+                    GyroDelays.add(context, outcome, lens, cost)
                     t?.let { GyroDelays.report(context).takeLast(1).forEach(it::note) }
                 }
             }

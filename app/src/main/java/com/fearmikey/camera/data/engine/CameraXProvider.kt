@@ -83,7 +83,6 @@ import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
 import com.fearmikey.camera.data.engine.stabilizer.GyroSource
 import com.fearmikey.camera.data.engine.stabilizer.ClipDataRecorder
 import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
-import com.fearmikey.camera.data.engine.stabilizer.ViewfinderDelay
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerEffect
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerProcessor
@@ -394,7 +393,6 @@ class CameraXProvider(
         val stillOpening = camera != null && !sessionGate.ready
         if (stillOpening) Log.i(TAG, "The last session is still opening: binding everything anew")
         val bindNumber = sessionGate.bind()
-        viewfinderDelay.reset()
         val keptPreview = boundPreview?.takeIf {
             !stillOpening && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
         }
@@ -526,8 +524,7 @@ class CameraXProvider(
             val documents = if (wantDocuments) DocumentAnalyzer { frame ->
                 mainExecutor.execute { documentListener?.invoke(frame) }
             } else null
-            val analyzer = FrameAnalysisRouter(gesture, codes, portraitFaces, documents,
-                motion = if (currentMode == CameraMode.PHOTO && cameraSelector != CameraSelector.DEFAULT_FRONT_CAMERA) viewfinderDelay::frame else null)
+            val analyzer = FrameAnalysisRouter(gesture, codes, portraitFaces, documents)
             // QR codes and barcodes need the pixels; so does the palm timer for people a few
             // meters away (it only processes crops around the face, so the cost stays low).
             val analysisSize = when {
@@ -809,29 +806,6 @@ class CameraXProvider(
         return refusal == null
     }
 
-    /** Measures the gyro's lateness while Photo shows its viewfinder. */
-    private val viewfinderDelay = ViewfinderDelay(context)
-
-    /** Main thread. Only where the app's stabilizer would be used if the gyro's lateness were known (or it is due for a look). */
-    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun measureGyroDelay(request: android.hardware.camera2.CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
-        val provider = cameraProvider ?: return
-        val selector = lastCameraSelector ?: return
-        if (currentMode != CameraMode.PHOTO || activeRecording != null || pendingPortraits.get() > 0 || !GyroDelays.wants(context)) return
-        val speed = AppStabilizerCheck.speed.value
-        if (speed != AppStabilizerBudget.Speed.Unknown && AppStabilizerBudget.refusal(speed) != null) return
-        if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) return
-        try {
-            if (AppStabilizerPolicy.refusal(appStabilizerRequest(currentPrefs, selector)) != null) return
-            val (info, refusal) = appStabilizerDevice(provider, selector, offsetGiven = true)
-            if (refusal != null) return
-            val orientation = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: return
-            viewfinderDelay.start(info.cameraId, orientation, request to result)
-        } catch (e: Exception) {
-            Log.w(TAG, "Gyro delay: ${e.message}")
-        }
-    }
-
     private fun logAppStabilizer(refusal: String?) {
         if (refusal == loggedAppStabilizer) return
         loggedAppStabilizer = refusal
@@ -840,12 +814,12 @@ class CameraXProvider(
 
     /** The camera behind [selector] and why the app stabilizer can't run on it (null = it can). */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun appStabilizerDevice(provider: ProcessCameraProvider, selector: CameraSelector, offsetGiven: Boolean = false): Pair<androidx.camera.camera2.interop.Camera2CameraInfo, String?> {
+    private fun appStabilizerDevice(provider: ProcessCameraProvider, selector: CameraSelector): Pair<androidx.camera.camera2.interop.Camera2CameraInfo, String?> {
         val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(selector.filter(provider.availableCameraInfos).first())
         return info to AppStabilizerPolicy.refusal(
             AppStabilizerPolicy.Device(
                 gyro = GyroSource.available(context),
-                gyroOffsetKnown = offsetGiven || GyroDelays.lateNanos(context) != null || AppStabilizerCheck.forced(context),
+                gyroOffsetKnown = GyroDelays.lateNanos(context) != null || AppStabilizerCheck.forced(context),
                 sharedClock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
                     android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
                 opticalModes = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),
@@ -1489,7 +1463,6 @@ class CameraXProvider(
     }
 
     override fun capturePhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
-        viewfinderDelay.pause(ms = 15_000, "a photo was taken")
         Log.i(TAG, "capturePhoto: mode=$currentMode, resolution=${currentPrefs.resolution}, output=${if (ultraHdrBound) "JPEG_R" else "JPEG"}")
         when {
             currentMode == CameraMode.PANORAMA -> {
@@ -2129,7 +2102,6 @@ class CameraXProvider(
                 }
                 appStabilizer?.onResult(request, result)
                 clipData?.onResult(request, result)
-                if (currentMode == CameraMode.PHOTO && viewfinderDelay.onResult(request, result)) mainExecutor.execute { measureGyroDelay(request, result) }
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return

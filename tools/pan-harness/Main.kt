@@ -47,6 +47,8 @@ fun main(args: Array<String>) {
         return
     }
     if (args.firstOrNull() == "trip") return trip()
+    if (args.firstOrNull() == "guidedsim") return guidedSim(File(args[1]))
+    if (args.firstOrNull() == "guided") return guidedSessions(args.getOrNull(1)?.toInt() ?: 60)
     if (args.firstOrNull() == "delayhand") return delayHand(args.drop(1))
     if (args.firstOrNull() == "delaysim") return delaySim(File(args[1]))
     if (args.firstOrNull() == "delay") return delay(args.drop(1))

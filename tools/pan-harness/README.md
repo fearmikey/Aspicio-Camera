@@ -21,6 +21,9 @@ windows; one-frame speed changes over 12 px, 1920-wide video).
     build/motion/picture_motion 320 180 < sim/NAME.gray > sim/NAME.motion   # (OpenCV 4 core + imgproc)
     tools/pan-harness/run.sh delaysim sim            # errors and refusals of the app's estimate
     tools/pan-harness/run.sh delayhand x.stabilizer.gz ...   # how often a real hand gives an answer
+    python3 delay_sim.py gsim guided 36 photo.jpg ...        # whole guided sessions, then picture_motion as above and
+    tools/pan-harness/run.sh guidedsim gsim
+    tools/pan-harness/run.sh guided 100              # many guided sessions without pictures: hands, close subjects
 
 Needs a JDK 17+ and the Kotlin compiler Gradle brings along (run `./gradlew` once); the Python
 scripts need OpenCV and NumPy, render.py also ffmpeg.
@@ -68,7 +71,21 @@ jumps and stays under Strong's jitter with nominal errors, so phones with less f
 
 `PictureMotion.cpp` follows 17 px blocks between frames of 320 px and fits one movement; blocks without detail in both
 directions don't count, so stripes and walls give nothing. `GyroDelay` finds the delay at which the gyro explains that
-movement, with free gain and axes as a check on the phone's description. `GyroDelayBook` wants three estimates within 1.5 ms.
+movement, with free gain and axes as a check on the phone's description. `GuidedDelay` is the calibration
+the user starts; `GyroDelayBook` weighs it against silent measurements from clips the app stabilizes.
+
+Guided sessions, 100 per movement and distance (2026-12-23), whose hand also carries the phone along, sways, and whose
+sensor sits up to 2 degrees turned:
+
+| | finished | wrong by more than 1.5 ms |
+|---|---|---|
+| something across the room or farther, 10 ways of moving | 763 of 1000 (all "nearly still" and most "wild" fail) | 1 (1.56 ms) |
+| something one or two meters away | 141 of 1000 | 31 (up to 4.9 ms) |
+
+The measurements of a session agree within about 0.5 ms (median) in both rows: agreeing with each other proves little. That's why the
+two directions are compared, the focus distance is checked where the phone knows it, the screen asks for something
+far away, and a session counts as one witness that two clips can overrule. Rendered sessions: 24 of 24 good and dim ones
+within 0.5 ms in 12 to 20 s; 12 of 12 with a person in the way or a steadied lens gave no answer.
 
 Rendered frames with exposure blur, rolling shutter and noise, 5 s each (2026-12-23):
 

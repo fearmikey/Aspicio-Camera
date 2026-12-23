@@ -61,19 +61,37 @@ object GyroDelays {
     fun wants(context: Context): Boolean = book(context).wants(System.currentTimeMillis())
 
     @Synchronized
-    fun add(context: Context, outcome: GyroDelay.Outcome, lens: String?, inClip: Boolean, cost: String) {
+    fun add(context: Context, outcome: GyroDelay.Outcome, lens: String?, cost: String) {
         val b = book(context)
         val before = b.lateMs
-        b.add(outcome, lens, inClip, System.currentTimeMillis())
+        b.add(outcome, lens, System.currentTimeMillis())
         val text = when (outcome) {
             is GyroDelay.Outcome.Found -> "%.2f ms +-%.2f, gain %.3f, explains %.3f".format(java.util.Locale.ROOT, outcome.lateMs, outcome.plusMinus, outcome.gain, outcome.explained)
             is GyroDelay.Outcome.Refused -> "refused, ${outcome.reason}${if (outcome.speaksAgainstUs) " (against us)" else ""}: ${outcome.detail}"
         }
-        remember("${if (inClip) "clip" else "viewfinder"}, lens ${lens ?: "-"}: $text ($cost)")
+        remember("clip, lens ${lens ?: "-"}: $text ($cost)")
         Log.i(TAG, "Gyro delay: ${b.describe()}")
+        store(context, b)
+        if (before != b.lateMs) _changes.value++
+    }
+
+    /** The guided calibration found [ms]. */
+    @Synchronized
+    fun guided(context: Context, ms: Double) {
+        val b = book(context)
+        b.guided(ms, System.currentTimeMillis())
+        Log.i(TAG, "Gyro delay: ${b.describe()}")
+        store(context, b)
+        _changes.value++
+    }
+
+    /** What the guided calibration found on this phone, null when it wasn't done. */
+    @Synchronized
+    fun guidedMs(context: Context): Double? = book(context).guidedMs
+
+    private fun store(context: Context, b: GyroDelayBook) {
         // Only the newest build's records are worth keeping.
         prefs(context).edit().apply { prefs(context).all.keys.filter { !it.endsWith(Build.FINGERPRINT) }.forEach(::remove) }.putString(key, b.save()).apply()
-        if (before != b.lateMs) _changes.value++
     }
 
     /** Something worth knowing about an attempt, for the log and the next clip's test data. */

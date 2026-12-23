@@ -20,7 +20,7 @@ import java.util.zip.GZIPOutputStream
  * Lines: G nanos x y z (rad/s, device axes) | F nanos exposure skew focalPx firstRow rowSpan zoom
  * lens lensStill, then what focalPx was chosen from: focalActive focalNominal focalMain source
  * focalMm opticalMode electronicMode opticalAsked electronicAsked iso boost | P nanos camera(3) shown(3) applied known (radians; picture
- * right, down, forward) estimated hold | T nanos wallNanos latchUs copyUs planUs drawUs (GL thread, per camera frame) | D nanos (sent straight through) | # phase NAME nanos.
+ * right, down, forward) estimated hold | T nanos wallNanos latchUs copyUs planUs drawUs (GL thread, per camera frame) | M from to dx dy turn blocks followed shrunk (guided calibration) | D nanos (sent straight through) | # phase NAME nanos.
  * tools/pan-harness/verdict.py reads it.
  */
 internal class ClipTrace private constructor(private val out: Writer, val file: File) {
@@ -40,6 +40,10 @@ internal class ClipTrace private constructor(private val out: Writer, val file: 
     /** The GL thread's work for the camera frame of [nanos], begun at [wall]: fetching it, copying it, planning, drawing. */
     fun timing(nanos: Long, wall: Long, latch: Long, copy: Long, plan: Long, draw: Long) =
         line { "T $nanos $wall ${latch / 1000} ${copy / 1000} ${plan / 1000} ${draw / 1000}" }
+
+    /** How far the picture moved between two small frames of the guided calibration, small pixels; [blocks] with detail. */
+    fun moved(from: Long, to: Long, dx: Float, dy: Float, turn: Float, blocks: Int, followed: Boolean, shrunk: Double) =
+        line { "M $from $to $dx $dy $turn $blocks $followed ${n(shrunk)}" }
 
     fun direct(nanos: Long) = line { "D $nanos" }
 

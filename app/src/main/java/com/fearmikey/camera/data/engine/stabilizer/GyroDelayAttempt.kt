@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * One attempt to measure the gyro's lateness ([GyroDelay]): takes small gray frames, the camera's word on them and
+ * One silent attempt to measure the gyro's lateness ([GyroDelay]) during a clip the app stabilizes: takes small gray frames, the camera's word on them and
  * gyro samples for some seconds, and answers once. A frame is compared with the next one and forgotten; only
  * how far the picture moved is kept, in memory, until the answer.
  */
@@ -22,7 +22,6 @@ internal class GyroDelayAttempt(
     private val axes: PictureAxes,
     /** Pixels of the stream the [FrameView]s are for, over pixels of the small frames. */
     private val shrunk: Double,
-    private val inClip: Boolean,
     /** On this attempt's own thread, once, unless [cancel]led before. */
     private val onDone: (GyroDelay.Outcome, lens: String?, cost: String) -> Unit,
 ) {
@@ -86,7 +85,7 @@ internal class GyroDelayAttempt(
         val begin = Debug.threadCpuTimeNanos()
         if (tracker == 0L) tracker = NativeVisionBridge.nativeMotionCreate()
         if (first == 0L) first = nanos
-        val shift = FloatArray(4)
+        val shift = FloatArray(5)
         val usable = NativeVisionBridge.nativeMotionNext(tracker, gray, width, height, shift)
         if (usable && last != 0L && nanos - last in 1 until MAX_STEP_NS) moved += Moved(last, nanos, shift)
         last = nanos

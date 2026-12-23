@@ -1837,14 +1837,14 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMotion
         JNIEnv* env, jobject, jlong ptr, jbyteArray gray, jint width, jint height, jfloatArray out) {
     auto* tracker = reinterpret_cast<motion::Tracker*>(ptr);
     if (!tracker || !gray || !out || width < 16 || height < 16 || env->GetArrayLength(gray) != width * height ||
-        env->GetArrayLength(out) < 4) return JNI_FALSE;
+        env->GetArrayLength(out) < 5) return JNI_FALSE;
     try {
         cv::Mat frame(height, width, CV_8UC1);
         env->GetByteArrayRegion(gray, 0, width * height, reinterpret_cast<jbyte*>(frame.data));
         motion::Shift shift;
         const bool ok = tracker->next(frame, shift);
-        const jfloat v[4] = {shift.dx, shift.dy, shift.turn, shift.growth};
-        env->SetFloatArrayRegion(out, 0, 4, v);
+        const jfloat v[5] = {shift.dx, shift.dy, shift.turn, shift.growth, static_cast<jfloat>(shift.blocks)};
+        env->SetFloatArrayRegion(out, 0, 5, v);
         return ok ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) {
         LOGE("Picture motion failed: %s", e.what());

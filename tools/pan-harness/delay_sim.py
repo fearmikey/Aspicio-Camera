@@ -54,22 +54,35 @@ class Hand:
             self.p.append(rng.uniform(0, 2 * np.pi, f.size))
         self.pan = pan * RAD
 
+    def tilt(self, rng, size, hz):
+        """On top: tilting on purpose, SIZE degrees HZ times a second, up and down more and then sideways more, never clean."""
+        self.big = (size * RAD, hz, rng.uniform(0, 6.28, 3))
+        return self
+
+    def tilted(self, t):
+        size, hz, p = self.big
+        share = 0.5 + 0.5 * np.sin(2 * np.pi * t / 5 + p[2])
+        way = lambda k: 2 * np.pi * hz * t + 0.9 * np.sin(2 * np.pi * 0.21 * t + p[k]) + 0.6 * np.sin(2 * np.pi * 0.37 * t + p[1 - k])
+        return np.stack([size * np.sin(way(0)) * (0.15 + 0.85 * share), size * np.sin(way(1)) * (1 - 0.85 * share), 0 * t], -1)
+
     def rate(self, t):
         t = np.asarray(t, float)
         r = np.stack([(a * np.sin(self.w * t[..., None] + p)).sum(-1) for a, p in zip(self.a, self.p)], -1)
         r[..., 1] += self.pan
-        return r
+        return r + (self.tilted(t + 5e-5) - self.tilted(t - 5e-5)) / 1e-4 if hasattr(self, "big") else r
 
     def angle(self, t):
         t = np.asarray(t, float)
         r = np.stack([(-a / self.w * np.cos(self.w * t[..., None] + p)).sum(-1) for a, p in zip(self.a, self.p)], -1)
         r[..., 1] += self.pan * t
-        return r
+        return r + self.tilted(t) if hasattr(self, "big") else r
 
 
 def case(out, name, late, want, rng, photos, *, scene="photo", zoom=1.0, deg=1.3, bump=0.5, pan=0.0, seconds=6.0, exposure=8.0, skew=16.0, noise=1.5,
-         mover=0.0, axes="ok", fps=30, ois=0.0, ois_seen=False, lens_lag=0.012, pivot=0.0, glide=False, hz=200, gain=1.0):
+         mover=0.0, axes="ok", fps=30, ois=0.0, ois_seen=False, lens_lag=0.012, pivot=0.0, glide=False, hz=200, gain=1.0, tilt=None):
     hand = Hand(rng, deg, bump, pan)
+    if tilt:
+        hand.tilt(rng, *tilt)
     big = texture(scene, rng, photos)
     cy, cx = np.array(big.shape) / 2
     grid_x, grid_y = np.meshgrid(np.arange(W) - (W - 1) / 2, np.arange(H) - (H - 1) / 2)
@@ -133,6 +146,18 @@ def main():
         jobs.append(pool.apply_async(case, (out, name, late, want, rng, photos), k))
 
     pool = multiprocessing.Pool(initializer=cv2.setNumThreads, initargs=(1,))
+    if photos and photos[0] == "guided":  # delay_sim.py OUT guided N photos...: whole sessions of the guided calibration
+        count = int(photos[1])
+        del photos[:2]
+        for i in range(count):
+            g = np.random.default_rng(5000 + i)
+            kind = ("good", "good", "good", "person", "dim", "steadied")[i % 6]
+            add(f"{kind}_{i}", round(float(g.uniform(-30, 60)), 1), "find", seconds=22.0, tilt=(float(g.uniform(3, 9)), float(g.uniform(0.7, 1.6))),
+                exposure=float(g.uniform(1, 20)) if kind != "dim" else 24.0, skew=float(g.uniform(5, 30)), noise=float(g.uniform(1, 4)) if kind != "dim" else 10.0,
+                pivot=float(g.uniform(-0.03, 0.03)), mover=0.4 if kind == "person" else 0.0, fps=int(g.choice([24, 30])),
+                ois=0.8 if kind == "steadied" else 0.0)
+        open(f"{out}/cases.txt", "w").write("\n".join(j.get() for j in jobs) + "\n")
+        return
     if photos and photos[0] == "random":  # delay_sim.py OUT random N photos...
         count = int(photos[1])
         del photos[:2]

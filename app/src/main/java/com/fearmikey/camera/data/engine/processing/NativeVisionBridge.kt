@@ -36,7 +36,8 @@ object NativeVisionBridge {
     external fun nativeNightRelease(ptr: Long)
 
     // Gyro delay (PictureMotion.cpp): gray copy of an RGBA frame, its long side at most 320, and how far the
-    // picture moved since the frame before: [out] = right, down (pixels), clockwise turn (radians), growth.
+    // picture moved since the frame before: [out] = right, down (pixels), clockwise turn (radians), growth,
+    // and the number of places with enough detail to follow (also when it returns false).
     // One thread at a time per pointer.
     external fun nativeMotionShrink(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, out: ByteArray, outWidth: Int, outHeight: Int): Boolean
     external fun nativeMotionCreate(): Long

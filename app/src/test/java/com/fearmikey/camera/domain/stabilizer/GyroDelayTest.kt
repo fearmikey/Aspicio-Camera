@@ -132,7 +132,7 @@ class GyroDelayTest {
 
     private fun found(ms: Double) = Outcome.Found(ms, 0.4, 1.0, 150, 0.99)
     private val axes = Outcome.Refused(Reason.AXES, speaksAgainstUs = true)
-    private fun GyroDelayBook.add(vararg o: Outcome) = o.forEach { add(it, "2", false, 1_000L) }
+    private fun GyroDelayBook.add(vararg o: Outcome) = o.forEach { add(it, "2", 1_000L) }
 
     @Test fun `three estimates that agree are needed`() {
         val b = GyroDelayBook()
@@ -202,9 +202,115 @@ class GyroDelayTest {
         val c = GyroDelayBook().apply { load(b.save()) }
         assertEquals(b.lateMs, c.lateMs)
         assertEquals(b.describe(), c.describe())
-        for (bad in listOf(null, "", "1|0", "9|0|0|", "1|x|0|", "1|0|0|a,b,c,d", "1|0|0|1.0")) {
+        for (bad in listOf(null, "", "2|0", "1|0|0|", "2|x|0||", "2|0|0||a,b,c", "2|0|0||1.0", "2|0|0|x|")) {
             assertNull(GyroDelayBook().apply { load(bad) }.lateMs)
         }
+    }
+
+    @Test fun `a guided calibration is one witness, clips can overrule it`() {
+        val b = GyroDelayBook(start = 2.6)
+        b.add(axes, axes)
+        b.guided(7.0, 5L)
+        assertEquals("starts afresh", 7.0, b.lateMs!!, 0.0)
+        assertFalse("clips still have a look", b.settled)
+        b.add(found(3.0))
+        assertEquals(7.0, b.lateMs!!, 0.0)
+        b.add(found(3.2))
+        assertNull(b.lateMs)
+        b.add(found(3.1))
+        assertEquals(3.1, b.lateMs!!, 1e-9)
+        assertEquals(7.0, GyroDelayBook().apply { load(b.save()) }.guidedMs!!, 0.0)
+        b.guided(3.0, 6L)
+        assertEquals("doing it again counts", 3.0, b.lateMs!!, 0.0)
+    }
+
+    /** Frames of a guided session at 30 fps until it is over; [change] spoils them. */
+    private fun session(s: Scene, change: (Int, GuidedDelay.Frame) -> GuidedDelay.Frame = { _, f -> f }): Pair<GuidedDelay.State, List<GuidedDelay.Hint>> {
+        val g = GuidedDelay(s.rotation)
+        val hints = ArrayList<GuidedDelay.Hint>()
+        var state: GuidedDelay.State = GuidedDelay.State.Measuring(0f, GuidedDelay.Hint.NONE)
+        var progress = 0f
+        for ((i, step) in s.steps().withIndex()) {
+            state = g.frame(change(i, GuidedDelay.Frame(step.to, step, 60, 8_000_000L, true)))
+            if (state !is GuidedDelay.State.Measuring) break
+            assertTrue("never back", state.progress in progress..0.99f)
+            progress = state.progress
+            hints += state.hint
+        }
+        return state to hints
+    }
+
+    private fun tilting(seed: Int, late: Double, seconds: Double = 47.0, shown: (DoubleArray) -> DoubleArray = { it }) =
+        Scene(seed, late, degS = 12.0, bump = 0.0, seconds = seconds, shown = shown)
+
+    @Test fun `a guided session finds the delay in 12 to 20 seconds`() {
+        for (seed in 0..5) {
+            val late = -25.0 + seed * 15
+            val s = tilting(seed, late, 20.0)
+            val (state, _) = session(s)
+            assertTrue("$seed: $state", state is GuidedDelay.State.Done)
+            state as GuidedDelay.State.Done
+            assertTrue("$seed: $state", abs(state.lateMs - late) < 1 && state.estimates.size >= GuidedDelay.AGREE)
+        }
+    }
+
+    @Test fun `it says what is in the way, and gives up when nothing helps`() {
+        fun f(x: GuidedDelay.Frame, step: GyroDelay.Step? = x.step, blocks: Int = x.blocks, exposure: Long = x.exposureNanos, diopters: Float? = null) =
+            GuidedDelay.Frame(x.nanos, step, blocks, exposure, true, diopters)
+        val cases = listOf<Pair<GuidedDelay.Hint, (GuidedDelay.Frame) -> GuidedDelay.Frame>>(
+            GuidedDelay.Hint.DARK to { x -> f(x, exposure = 33_000_000L) },
+            GuidedDelay.Hint.DETAIL to { x -> f(x, step = null, blocks = 3) },
+            GuidedDelay.Hint.TOO_CLOSE to { x -> f(x, diopters = 2f) },
+        )
+        for ((hint, spoil) in cases) {
+            val (state, hints) = session(tilting(1, 5.0)) { _, x -> spoil(x) }
+            assertEquals(GuidedDelay.State.Failed(hint), state)
+            assertEquals(hint, hints.last())
+        }
+        val still = session(Scene(1, 5.0, degS = 0.2, seconds = 47.0))
+        assertEquals(GuidedDelay.State.Failed(GuidedDelay.Hint.MOVE_MORE), still.first)
+        val wild = session(Scene(1, 5.0, degS = 90.0, seconds = 47.0))
+        assertEquals(GuidedDelay.Hint.MOVE_SLOWER, wild.second.groupingBy { it }.eachCount().maxBy { it.value }.key)
+    }
+
+    @Test fun `a bad start doesn't spoil a session`() {
+        val (state, hints) = session(tilting(2, 5.0, 25.0)) { i, x -> if (i < 150) GuidedDelay.Frame(x.nanos, null, 2, 8_000_000L, true) else x }
+        assertTrue(GuidedDelay.Hint.DETAIL in hints)
+        assertTrue("$state", state is GuidedDelay.State.Done)
+        assertEquals(GuidedDelay.Hint.NONE, hints.last())
+    }
+
+    @Test fun `directions that differ are never averaged away`() {
+        // The hand carries the phone along sideways: that direction shows more movement than the turning explains.
+        val (state, _) = session(tilting(3, 5.0, shown = { v -> doubleArrayOf(v[0], v[1] * 1.1, v[2]) }))
+        assertEquals(GuidedDelay.State.Failed(GuidedDelay.Hint.TOO_CLOSE), state)
+    }
+
+    @Test fun `a camera that keeps steadying is given up on soon`() {
+        val (state, hints) = session(tilting(4, 5.0)) { _, x -> GuidedDelay.Frame(x.nanos, x.step, x.blocks, x.exposureNanos, false) }
+        assertEquals(GuidedDelay.State.Failed(GuidedDelay.Hint.NONE), state)
+        assertTrue(hints.size < 200)
+    }
+
+    @Test fun `an even circle can't pass a turned sensor off as a delay`() {
+        // Sensor turned by 4 degrees, true delay 5 ms: refused, or right.
+        val turned = 0.07
+        val o = GyroDelay.estimate(
+            List(150) { i ->
+                val a = T0 + i * 33_333_333L
+                fun at(t: Long) = 2 * Math.PI * 1.0 * (t - T0) / 1e9
+                fun up(t: Long) = 0.08 * kotlin.math.sin(at(t)) + turned * 0.08 * kotlin.math.cos(at(t))
+                fun side(t: Long) = 0.08 * kotlin.math.cos(at(t)) - turned * 0.08 * kotlin.math.sin(at(t))
+                val b = a + 33_333_333L
+                GyroDelay.Step(a, b, -(side(b) - side(a)) * 225, (up(b) - up(a)) * 225, 0.0, 225.0)
+            },
+        ) { t, out ->
+            val x = 2 * Math.PI * ((t - T0) / 1e9 - 0.005)
+            out[0] = 0.08 * kotlin.math.sin(x)
+            out[1] = 0.08 * kotlin.math.cos(x)
+            true
+        }
+        assertTrue("$o", o is Outcome.Refused || abs((o as Outcome.Found).lateMs - 5) < 1.5)
     }
 
     private companion object {
