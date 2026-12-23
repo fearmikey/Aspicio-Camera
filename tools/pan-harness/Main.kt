@@ -47,6 +47,9 @@ fun main(args: Array<String>) {
         return
     }
     if (args.firstOrNull() == "trip") return trip()
+    if (args.firstOrNull() == "delayhand") return delayHand(args.drop(1))
+    if (args.firstOrNull() == "delaysim") return delaySim(File(args[1]))
+    if (args.firstOrNull() == "delay") return delay(args.drop(1))
     if (args.firstOrNull() == "choice") return choice(File(args[1]))
     if (args.firstOrNull() == "shake") return shake(args.getOrNull(1)?.let(::File))
     if (args.firstOrNull() == "clip") return clip(File(args[1]), args.getOrNull(2)?.let(::File))

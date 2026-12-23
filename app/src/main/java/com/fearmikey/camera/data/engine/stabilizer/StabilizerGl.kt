@@ -28,6 +28,13 @@ internal class StabilizerGl {
     private var storeProgram = 0
     private var storeTransform = 0
     private var warpProgram = 0
+    private var smallProgram = 0
+    private var smallTexture = 0
+    private var smallTarget = 0
+    private val smallBuffers = IntArray(2)
+    private var smallWidth = 0
+    private var smallHeight = 0
+    private var smallCount = 0
     private var frames = IntArray(0)
     private var targets = IntArray(0)
     private var width = 0
@@ -177,6 +184,80 @@ internal class StabilizerGl {
         checkEgl(EGL14.eglSwapBuffers(display, output), "eglSwapBuffers")
     }
 
+    /** Sets up small copies of the camera's frames, [width] x [height], for [small]. */
+    fun openSmall(width: Int, height: Int) {
+        closeSmall()
+        current(idle)
+        if (smallProgram == 0) smallProgram = program(STORE_VERTEX, SMALL_FRAGMENT)
+        val v = IntArray(1)
+        GLES30.glGenTextures(1, v, 0)
+        smallTexture = v[0]
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, smallTexture)
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height)
+        GLES30.glGenFramebuffers(1, v, 0)
+        smallTarget = v[0]
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, smallTarget)
+        GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, smallTexture, 0)
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        check(status == GLES30.GL_FRAMEBUFFER_COMPLETE) { "small frame: framebuffer" }
+        GLES30.glGenBuffers(2, smallBuffers, 0)
+        for (b in smallBuffers) {
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, b)
+            GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, width * height * 4, null, GLES30.GL_STREAM_READ)
+        }
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        smallWidth = width
+        smallHeight = height
+        smallCount = 0
+        checkGl("small frames")
+    }
+
+    fun closeSmall() {
+        if (smallTarget == 0 || display == EGL14.EGL_NO_DISPLAY) return
+        current(idle)
+        GLES30.glDeleteFramebuffers(1, intArrayOf(smallTarget), 0)
+        GLES30.glDeleteTextures(1, intArrayOf(smallTexture), 0)
+        GLES30.glDeleteBuffers(2, smallBuffers, 0)
+        smallTarget = 0
+        smallTexture = 0
+    }
+
+    /**
+     * Has the GPU make a small copy of the camera's current frame, as [transform] turns it, and gives [read] the copy
+     * asked for the time before (RGBA, top row first): by then it is done, so nobody waits for the GPU.
+     */
+    fun small(transform: FloatArray, read: (ByteBuffer) -> Unit) {
+        current(idle)
+        // Upside down for GL is top row first in memory.
+        val turned = transform.copyOf()
+        for (i in 0..3) {
+            turned[4 + i] = -transform[4 + i]
+            turned[12 + i] = transform[12 + i] + transform[4 + i]
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, smallTarget)
+        GLES30.glViewport(0, 0, smallWidth, smallHeight)
+        GLES30.glUseProgram(smallProgram)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+        GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(smallProgram, "transform"), 1, false, turned, 0)
+        GLES30.glUniform4f(GLES30.glGetUniformLocation(smallProgram, "third"),
+            turned[0] / smallWidth / 3, turned[1] / smallWidth / 3, turned[4] / smallHeight / 3, turned[5] / smallHeight / 3)
+        attribute(0, corners)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, smallBuffers[smallCount % 2])
+        GLES30.glReadPixels(0, 0, smallWidth, smallHeight, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        if (smallCount++ > 0) {
+            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, smallBuffers[smallCount % 2])
+            val bytes = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, smallWidth * smallHeight * 4, GLES30.GL_MAP_READ_BIT) as? ByteBuffer
+            if (bytes != null) read(bytes)
+            GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+        }
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        checkGl("small frame")
+    }
+
     /**
      * Times the work of one stabilized frame, off screen: a copy into a stored frame and a warped
      * draw, [width] x [height] each. Reading a pixel back makes the GPU finish. Up to [count] times
@@ -230,6 +311,7 @@ internal class StabilizerGl {
     fun release() {
         if (display == EGL14.EGL_NO_DISPLAY) return
         close()
+        closeSmall()
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         if (idle != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, idle)
         if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
@@ -300,6 +382,21 @@ internal class StabilizerGl {
             in highp vec2 uv;
             out vec4 color;
             void main() { color = vec4(texture(frame, uv).rgb, 1.0); }"""
+
+        /** One small pixel from nine places in the 6 x 6 it covers, each already the mean of four: no aliasing. */
+        const val SMALL_FRAGMENT = """#version 300 es
+            #extension GL_OES_EGL_image_external_essl3 : require
+            precision mediump float;
+            uniform samplerExternalOES frame;
+            uniform highp vec4 third;
+            in highp vec2 uv;
+            out vec4 color;
+            void main() {
+                vec3 sum = vec3(0.0);
+                for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+                    sum += texture(frame, uv + float(i) * third.xy + float(j) * third.zw).rgb;
+                color = vec4(sum / 9.0, 1.0);
+            }"""
         const val WARP_VERTEX = """#version 300 es
             layout(location = 0) in vec4 position;
             layout(location = 1) in vec2 source;

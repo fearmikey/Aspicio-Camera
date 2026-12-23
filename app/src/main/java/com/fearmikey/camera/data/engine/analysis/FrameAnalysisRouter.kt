@@ -17,9 +17,12 @@ class FrameAnalysisRouter(
     private val codes: CodeScanAnalyzer?,
     private val portraitFaces: PortraitFaceAnalyzer? = null,
     private val documents: DocumentAnalyzer? = null,
+    /** Looks at every frame first; has to be quick and must not close it. */
+    private val motion: ((ImageProxy) -> Unit)? = null,
 ) : ImageAnalysis.Analyzer {
     override fun analyze(image: ImageProxy) {
         try {
+            motion?.invoke(image)
             // Portrait first: it only hands the frame to its own threads, and its live blur
             // should not wait for the slower analyzers.
             portraitFaces?.processFrame(image)

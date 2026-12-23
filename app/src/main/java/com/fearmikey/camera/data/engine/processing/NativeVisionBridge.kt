@@ -35,6 +35,14 @@ object NativeVisionBridge {
     external fun nativeNightFinish(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
     external fun nativeNightRelease(ptr: Long)
 
+    // Gyro delay (PictureMotion.cpp): gray copy of an RGBA frame, its long side at most 320, and how far the
+    // picture moved since the frame before: [out] = right, down (pixels), clockwise turn (radians), growth.
+    // One thread at a time per pointer.
+    external fun nativeMotionShrink(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, out: ByteArray, outWidth: Int, outHeight: Int): Boolean
+    external fun nativeMotionCreate(): Long
+    external fun nativeMotionNext(ptr: Long, gray: ByteArray, width: Int, height: Int, out: FloatArray): Boolean
+    external fun nativeMotionRelease(ptr: Long)
+
     // Zoom Enhance burst (ZoomBurst.cpp): multi-frame super-resolution merge of a YUV_420_888
     // burst onto a gridWidth x gridHeight grid (sensor orientation), every frame center-cropped
     // by [crop] first. 0 when it can't be created. One thread at a time per pointer.

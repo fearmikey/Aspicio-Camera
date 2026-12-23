@@ -15,7 +15,6 @@ import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
 import com.fearmikey.camera.domain.stabilizer.FocalChoice
-import com.fearmikey.camera.domain.stabilizer.GyroClock
 import com.fearmikey.camera.domain.stabilizer.GyroTrack
 import com.fearmikey.camera.domain.stabilizer.LoadGovernor
 import com.fearmikey.camera.domain.stabilizer.PanPipeline
@@ -53,14 +52,18 @@ internal class AppStabilizerProcessor(
 
     private val gl = StabilizerGl()
     private val gyro = GyroTrack()
-    private val gyroLate = GyroClock.lateNanos(android.os.Build.MODEL) ?: 0L
+    @Volatile private var gyroLate = GyroDelays.lateNanos(context) ?: 0L
     private val stabilizer = PanStabilizer(gyro, lookAhead)
     private val slots = AppStabilizerBudget.slots(lookAhead)
     private val pipeline = PanPipeline(stabilizer, slots, Frames())
     private val source = GyroSource(context) { t, x, y, z ->
         gyro.add(t - gyroLate, x, y, z)
         trace?.gyro(t, x, y, z)
+        attempt?.gyro(t, x, y, z)
     }
+
+    /** Measures the gyro's lateness from the clip's own frames, which nothing else steadies ([GyroDelays]). */
+    @Volatile private var attempt: GyroDelayAttempt? = null
 
     @Volatile private var reader: FrameViewReader? = null
     @Volatile private var streamLong = 0
@@ -83,6 +86,7 @@ internal class AppStabilizerProcessor(
         var frames = 0; var unknown = 0; var cut = 0; var direct = 0; var estimated = 0; var optical = 0
         /** Time on the GL thread: all of it, taking a frame in, planning, drawing it into the recorder. */
         var allNanos = 0L; var worstNanos = 0L; var drawNanos = 0L; var latchNanos = 0L
+        var smallNanos = 0L; var small = 0
         var lenses = LinkedHashSet<String>()
         var sources = LinkedHashMap<FocalChoice.Source, Int>()
     }
@@ -138,16 +142,20 @@ internal class AppStabilizerProcessor(
         stabilizer.addView(view)
         pipeline.governor.camera(view.startNanos)
         trace?.frame(view)
+        attempt?.view(view)
     }
 
     /** A recording begins: the next frame is its first. */
     fun startClip(name: String) {
+        gyroLate = GyroDelays.lateNanos(context) ?: 0L
         val t = ClipTrace.start(context, name, "STANDARD running as the app's own")
-        t?.phone(reader?.describe().orEmpty() + "speed check: ${AppStabilizerCheck.speed.value}, look-ahead $lookAhead", gyroLate)
+        t?.phone(reader?.describe().orEmpty() + "speed check: ${AppStabilizerCheck.speed.value}, look-ahead $lookAhead" + GyroDelays.report(context), gyroLate)
         handler.post {
             trace?.close()
             trace = t
             stats = Stats()
+            stopWatching()
+            watching = t != null || GyroDelays.wants(context)
             pipeline.start(mayGiveUp = AppStabilizerCheck.force(context) != AppStabilizerCheck.Force.OWN)
         }
     }
@@ -184,6 +192,7 @@ internal class AppStabilizerProcessor(
             val s = stats
             val t = trace
             val governor = pipeline.governor
+            stopWatching()
             trace = null
             if (s.frames > 0) {
                 val text = "Clip: ${s.frames} frames, ${s.unknown} without motion data, ${s.cut} held back at the crop limit, " +
@@ -194,6 +203,8 @@ internal class AppStabilizerProcessor(
                     )
                 Log.i(TAG, text)
                 t?.note(text)
+                if (s.small > 0) "Small frames for the gyro delay: ${s.small}, %.2f ms each on the GL thread".format(java.util.Locale.ROOT, s.smallNanos / 1e6 / s.small)
+                    .let { note -> Log.i(TAG, note); t?.note(note) }
                 if (governor.fellBehind) onFellBehind()
             }
             t?.close()
@@ -272,6 +283,7 @@ internal class AppStabilizerProcessor(
             val planned = pipeline.planNanos
             val drawn = stats.drawNanos
             pipeline.frame(texture.timestamp)
+            watchPicture(texture.timestamp, out.size)
             stats.latchNanos += latch
             trace?.timing(texture.timestamp, begin, latch, pipeline.storeNanos - copied, pipeline.planNanos - planned, stats.drawNanos - drawn)
         }
@@ -279,6 +291,56 @@ internal class AppStabilizerProcessor(
         stats.allNanos += took
         stats.worstNanos = maxOf(stats.worstNanos, took)
         pipeline.governor.spent(took)
+    }
+
+    // GL thread only.
+    private var watching = false
+    private var watched = 0L
+    private val smallSize = IntArray(2)
+
+    /** Hands small copies of the raw frames to [attempt] for some seconds of a clip, if the phone has time to spare. */
+    private fun watchPicture(nanos: Long, size: android.util.Size) {
+        if (!watching) return
+        val governor = pipeline.governor
+        val current = attempt
+        if (current?.done == true || pipeline.flushing || governor.phase != LoadGovernor.Phase.STEADY || (current != null && governor.load > MAX_LOAD_TO_WATCH)) {
+            stopWatching()
+            return
+        }
+        val begin = SystemClock.elapsedRealtimeNanos()
+        try {
+            val shrunk = maxOf(size.width, size.height).toDouble() / GyroDelayAttempt.SMALL_SIDE
+            if (current == null) {
+                if (stats.frames < WATCH_AFTER || governor.load > MAX_LOAD_TO_WATCH) return
+                val axes = PictureAxes.of(outputMatrix, sensorOrientation)
+                gl.openSmall(Math.round(size.width / shrunk).toInt(), Math.round(size.height / shrunk).toInt())
+                watched = 0L
+                val t = trace
+                attempt = GyroDelayAttempt(axes, shrunk, inClip = true) { outcome, lens, cost ->
+                    GyroDelays.add(context, outcome, lens, inClip = true, cost)
+                    t?.let { GyroDelays.report(context).takeLast(1).forEach(it::note) }
+                }
+            }
+            val w = Math.round(size.width / shrunk).toInt()
+            val h = Math.round(size.height / shrunk).toInt()
+            gl.small(outputMatrix) { rgba ->
+                GyroDelayAttempt.shrink(rgba, w, h, w * 4, smallSize)?.let { attempt?.frame(watched, it, w, h) }
+            }
+            watched = nanos
+            stats.small++
+        } catch (e: Exception) {
+            // Only the measurement is lost, never the clip.
+            GyroDelays.remember("clip: stopped, ${e.message}")
+            stopWatching()
+        }
+        stats.smallNanos += SystemClock.elapsedRealtimeNanos() - begin
+    }
+
+    private fun stopWatching() {
+        watching = false
+        attempt?.let { if (!it.done) it.cancel() }
+        attempt = null
+        runCatching { gl.closeSmall() }
     }
 
     private inner class Frames : PanPipeline.Output {
@@ -372,6 +434,10 @@ internal class AppStabilizerProcessor(
     companion object {
         const val TAG = "AppStabilizer"
         private const val START_WAIT_MS = 100L
+
+        /** Frames of a clip before its picture is watched, and the share of the thread's time that may be taken by then. */
+        private const val WATCH_AFTER = 30
+        private const val MAX_LOAD_TO_WATCH = 0.7
 
         /** The stabilizer's crop without a correction, for texture coordinates. */
         private val CENTER_CROP = FloatArray(16).also {
