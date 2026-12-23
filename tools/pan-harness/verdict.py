@@ -120,10 +120,10 @@ def main():
         vt -= vt[0]
         if "seex" in r[0]:
             see = np.nanmedian([[float(x["seex"]), float(x["seey"])] for x in r], axis=0)
-            axes = {a: n for a, n in ((0, "sideways"), (1, "up/down")) if see[a] > 0.1 * see.max()}
-            for a, n in ((0, "sideways"), (1, "up/down")):
+            axes = {a: way for a, way in ((0, "sideways"), (1, "up/down")) if see[a] > 0.1 * see.max()}
+            for a, way in ((0, "sideways"), (1, "up/down")):
                 if a not in axes:
-                    print(f"\nThe picture can't show {n} motion (it has {see[a] / see.max():.0%} of the other direction's detail): not judged.")
+                    print(f"\nThe picture can't show {way} motion (it has {see[a] / see.max():.0%} of the other direction's detail): not judged.")
         else:
             axes = {0: "sideways", 1: "up/down"}
             print("\nThis CSV is from an older motion.py: a subject with stripes can give false alarms. Measure the video again.")
