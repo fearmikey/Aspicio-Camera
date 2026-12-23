@@ -43,11 +43,11 @@ class LoadTest {
     @Test fun `the speed check ignores the warm-up and single slow frames`() {
         assertEquals(3.0, AppStabilizerBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 2.0, 25.0, 3.0, 2.0, 3.0, 2.0, 30.0, 3.0, 3.0, 2.0, 3.0))!!, 0.0)
         assertNull(AppStabilizerBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0)))
-        assertTrue(AppStabilizerBudget.fastEnough(11.0))
+        assertTrue(AppStabilizerBudget.fastEnough(4.0))
         // The emulator, quick now and then but far too slow: measured 2026-12-22.
         assertFalse(AppStabilizerBudget.fastEnough(AppStabilizerBudget.frameMs(listOf(483.2, 283.1, 25.3, 17.3, 172.4, 18.7))!!))
         assertFalse(AppStabilizerBudget.fastEnough(AppStabilizerBudget.frameMs(listOf(400.0, 90.0, 20.0, 8.0, 9.0, 60.0, 8.0, 170.0, 9.0, 80.0, 8.0, 9.0, 8.0, 40.0, 9.0))!!))
-        assertFalse(AppStabilizerBudget.fastEnough(11.1))
+        assertFalse(AppStabilizerBudget.fastEnough(4.1))
     }
 
     @Test fun `the log says why the phone's stabilization records`() {
@@ -101,6 +101,19 @@ class LoadTest {
         assertEquals(Phase.DIRECT, g.phase)
         assertEquals(1, g.giveUps)
         assertTrue(g.fellBehind)
+    }
+
+    @Test fun `a clip that was nearly too much counts, a normal one does not`() {
+        val g = LoadGovernor()
+        g.run(0..400, spentMs = { 21.0 })
+        assertFalse("a flagship in a dim room: ${g.load}", g.fellBehind)
+        val h = LoadGovernor()
+        h.run(0..400, spentMs = { 28.0 })
+        assertEquals("it kept up", 0, h.giveUps)
+        assertTrue(h.fellBehind)
+        val short = LoadGovernor()
+        short.run(0..60, spentMs = { 28.0 })
+        assertFalse("too short to tell", short.fellBehind)
     }
 
     @Test fun `a stall of a second and a half pauses nothing`() {

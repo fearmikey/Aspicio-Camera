@@ -6,7 +6,7 @@ stabilization test data) and, if given, the motion measured in its video, and pr
 
 Works for the app stabilizer clips and for clips the phone stabilized itself. With the CSV it also says how much
 of the hand's shake is left in the picture (1 = all of it) and, for the app stabilizer, how far the gyro's clock
-is off. Needs NumPy.
+is off. Sideways and up/down are judged separately; one the picture can't show (stripes) is left out. Needs NumPy.
 """
 import csv
 import gzip
@@ -24,7 +24,7 @@ def num(x, kind=float):
 
 class Clip:
     def __init__(self, path):
-        self.notes, g, f, p, self.direct, self.phases = [], [], [], [], [], []
+        self.notes, g, f, p, self.direct, self.phases, self.times = [], [], [], [], [], [], []
         for line in gzip.open(path, "rt"):
             w = line.split()
             if w[0] == "G":
@@ -34,10 +34,13 @@ class Clip:
                 f.append(dict(n=int(w[1]), exp=int(w[2]), skew=int(w[3]), focal=float(w[4]), zoom=float(w[7]), lens=w[8], still=w[9] == "true",
                               active=float(r[0]) if r else None, main=float(r[2]) if r else None, source=r[3] if r else None,
                               ois=num(r[5], int) if r else (None if w[9] == "true" else 1), eis=num(r[6], int) if r else None,
-                              ois_asked=num(r[7], int) if len(r) > 7 else None, eis_asked=num(r[8], int) if len(r) > 8 else None))
+                              ois_asked=num(r[7], int) if len(r) > 7 else None, eis_asked=num(r[8], int) if len(r) > 8 else None,
+                              iso=(num(r[9], int) or 0) * (num(r[10], int) or 100) / 100 if len(r) > 10 and r[9] != "-" else None))
             elif w[0] == "P":
                 p.append(dict(n=int(w[1]), cam=[float(x) for x in w[2:5]], shown=[float(x) for x in w[5:8]], applied=float(w[8]), known=w[9] == "true",
                               estimated=w[10] == "true" if len(w) > 10 else None))
+            elif w[0] == "T":
+                self.times.append([int(x) for x in w[1:7]])
             elif w[0] == "D":
                 self.direct.append(int(w[1]))
             else:
@@ -109,11 +112,21 @@ def main():
 
     # ---- the video, if there is one
     pic = left = None
+    axes = {}
     hold = "upright"
     if len(sys.argv) > 2:
         r = list(csv.DictReader(open(sys.argv[2])))
         vt = np.array([float(x["t"]) for x in r])
         vt -= vt[0]
+        if "seex" in r[0]:
+            see = np.nanmedian([[float(x["seex"]), float(x["seey"])] for x in r], axis=0)
+            axes = {a: n for a, n in ((0, "sideways"), (1, "up/down")) if see[a] > 0.1 * see.max()}
+            for a, n in ((0, "sideways"), (1, "up/down")):
+                if a not in axes:
+                    print(f"\nThe picture can't show {n} motion (it has {see[a] / see.max():.0%} of the other direction's detail): not judged.")
+        else:
+            axes = {0: "sideways", 1: "up/down"}
+            print("\nThis CSV is from an older motion.py: a subject with stripes can give false alarms. Measure the video again.")
         m = np.array([[float(x["dx"]), float(x["dy"])] for x in r])
         sorted_keys = sorted(list(drawn) + c.direct)
         times = np.array([(k - c.t0) / 1e9 for k in sorted_keys]) if own else t
@@ -156,15 +169,17 @@ def main():
             hand = np.degrees(rms(fast(np.diff(c.angle(t[k] + mid[k] + c.late), axis=0)))) * 30
             line = (f" {t[i]:5.1f}-{t[j]:5.1f} s {zoom[j]:6.2f}  {lens[i]:>4s} | {MODES[most('eis_asked')]:>7s}/{MODES[most('ois_asked')]:<4s} "
                     f"{MODES[most('eis')]:>9s}/{MODES[most('ois')]:<4s}     | {ratio:5.2f} {str(most('source')):8s} | {hand:4.1f} deg/s, {np.radians(hand) / 30 * np.median(main_px[k]):5.1f} px")
-            remaining = None
+            remaining = {}
             if pic is not None and left is not None:
                 at, _, _ = left
                 sel = np.where((at[1:] >= i + 1) & (at[1:] <= j) & np.isfinite(pic[1:]).all(1))[0]
                 if len(sel) > 20:
                     raw = fast(motion(c.angle(t[at] + mid[at] + c.late), hold, main_px[at])[sel])
                     seen = fast(pic[1:][sel])
-                    remaining = float((raw * seen).sum() / (raw**2).sum())
-                    line += f" | {remaining:+.2f} of it, r {np.corrcoef(raw.ravel(), seen.ravel())[0, 1]:+.2f}, picture {rms(seen):4.1f} px"
+                    for a, way in axes.items():
+                        x, y = raw[:, a], seen[:, a]
+                        remaining[way] = float((x * y).sum() / (x * x).sum())
+                        line += f" | {way} {remaining[way]:+.2f} of it, {rms(x):.1f} -> {rms(y):.1f} px"
             print(line)
             s = dict(a=t[i], b=t[j], zoom=zoom[j], lens=lens[i], ratio=ratio, left=remaining, eis=most("eis"), eis_asked=most("eis_asked"),
                      ois_on=share(lambda x: x["ois"] == 1), ois_asked=most("ois_asked"))
@@ -179,6 +194,14 @@ def main():
             far.append(s)
         i = max(j, i + 1)
 
+    iso = [x["iso"] for x in f if x.get("iso")]
+    ex = np.percentile([x["exp"] / 1e6 for x in f], [5, 50, 95])
+    print(f"\nexposure {ex[0]:.1f} / {ex[1]:.1f} / {ex[2]:.1f} ms (5%, median, 95%), ISO " + (f"{np.median(iso):.0f} (max {max(iso):.0f})" if iso else "not recorded"))
+    if c.times:
+        T = np.array(c.times, float)
+        print("GL thread per frame, ms: fetch %.1f, copy %.1f, plan %.1f, draw %.1f; slowest frames:" % tuple(T[:, 2:].mean(0) / 1e3))
+        for x in T[np.argsort(-T[:, 2:].sum(1))[:3]]:
+            print("   at %.2f s: %s" % ((x[0] - c.t0) / 1e9, " ".join(f"{v / 1e3:.1f}" for v in x[2:])))
     say = verdicts.append
     if own:
         fs = set(n)
@@ -199,19 +222,20 @@ def main():
         else:
             if s["eis_asked"] is not None and s["eis"] != s["eis_asked"]:
                 say(f"MODE NOT KEPT: {where}: asked for {MODES[s['eis_asked']]}, the camera reports {MODES[s['eis']]}.")
-            if s["left"] is not None and s["left"] > 0.6 and s["eis"] in (1, 2):
-                say(f"REPORTED BUT NOT DONE: {where}: the camera reports {MODES[s['eis']]}, yet {s['left'] * 100:.0f}% of the hand's shake is in the picture.")
-        if s["left"] is not None and s["left"] > 0.6:
-            say(f"SHAKE NOT CORRECTED: {where}: {s['left'] * 100:.0f}% of the hand's shake is in the picture.")
-        elif s["left"] is not None and s["left"] < -0.3:
-            say(f"OVERCORRECTED: {where}: the picture shakes against the hand ({s['left']:+.2f}).")
+            if s["left"] and max(s["left"].values()) > 0.6 and s["eis"] in (1, 2):
+                say(f"REPORTED BUT NOT DONE: {where}: the camera reports {MODES[s['eis']]}, yet {max(s['left'].values()) * 100:.0f}% of the hand's shake is in the picture.")
+        for way, v in s["left"].items():
+            if v > 0.6:
+                say(f"SHAKE NOT CORRECTED: {where}: {v * 100:.0f}% of the hand's shake is in the picture, {way}.")
+            elif v < -0.3:
+                say(f"OVERCORRECTED: {where}: the picture shakes against the hand, {way} ({v:+.2f}).")
     print("\nVERDICT")
     print("\n".join(" - " + v for v in dict.fromkeys(verdicts)) if verdicts else " - Nothing wrong found" + ("" if pic is not None else " in the data (the picture itself wasn't checked: no CSV)") + ".")
-    if own and pic is not None:
-        clock(c, drawn, pic, left, hold)
+    if own and pic is not None and left is not None:
+        clock(c, drawn, pic, left, hold, sorted(axes))
 
 
-def clock(c, drawn, m, left, hold):
+def clock(c, drawn, m, left, hold, axes):
     """One number, how much later than assumed the gyro is stamped: picture = -(f/0.88) d(angle(mid + tau) + shown - camera)."""
     at, ix, times = left
     keys = sorted(list(drawn) + c.direct)
@@ -232,14 +256,14 @@ def clock(c, drawn, m, left, hold):
         d = np.diff(c.angle(mid + c.late + tau) @ H + corr, axis=0) * fo[1:, None] * OUT
         return m[1:] - np.stack([-d[:, 1], d[:, 0]], 1)
 
-    every = [np.square(off(x)).sum(1) for x in taus]
+    every = [np.square(off(x)[:, axes]).sum(1) for x in taus]
     print(f"\nGyro clock (the app took it to be {c.late * 1e3:.1f} ms late): how much later still, one number fitted, checked on the other half")
     for name in dict.fromkeys(lens):
         k = np.where(ok & (lens[1:] == name))[0]
         if len(k) < 60:
             continue
         fit = lambda s: float(taus[int(np.argmin([e[s].mean() for e in every]))])
-        err = lambda s, x: float(np.sqrt(every[int(np.argmin(abs(taus - x)))][s].mean() / 2))
+        err = lambda s, x: float(np.sqrt(every[int(np.argmin(abs(taus - x)))][s].mean() / len(axes)))
         a, b = np.array_split(k, 2)
         blocks = np.array_split(k, max(4, len(k) // 15))
         rng = np.random.default_rng(1)

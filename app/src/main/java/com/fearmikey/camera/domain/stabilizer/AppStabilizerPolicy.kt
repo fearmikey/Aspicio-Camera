@@ -3,11 +3,13 @@ package com.fearmikey.camera.domain.stabilizer
 /**
  * Whether a video with Stabilization on Standard is recorded with the app's own stabilizer or left to
  * the phone's. Decided before each recording from facts, never from the phone's name; the user isn't
- * asked or told (the log says why). Further conditions: speed and memory ([AppStabilizerBudget]) and
- * light ([HandBlur]).
+ * asked or told (the log says why). Further conditions: speed and memory ([AppStabilizerBudget]).
  *
- * The zoom is not one: a clip keeps what it starts with, and the phone's stabilization fails in clips
- * that zoom in later (the owner's 10x to 0.5x to 10x, 2026-12-22).
+ * Two things are left out on purpose. The zoom: a clip keeps what it starts with, and the phone's
+ * stabilization fails in clips that zoom in later (the owner's 10x to 0.5x to 10x, 2026-12-22). The
+ * light: this one needs the lens's optical stabilization off, which should cost sharpness in the
+ * dark, but at 1/30 s and 10x, the longest exposure a 30 fps video can have, the owner's clips blurred no
+ * more than with the phone's strongest. Test data records the ISO, should darker scenes differ.
  */
 object AppStabilizerPolicy {
     /** What the settings ask for; known before a camera is bound. */

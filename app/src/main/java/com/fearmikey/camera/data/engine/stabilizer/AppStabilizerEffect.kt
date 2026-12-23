@@ -82,7 +82,7 @@ internal class AppStabilizerProcessor(
     private class Stats {
         var frames = 0; var unknown = 0; var cut = 0; var direct = 0; var estimated = 0; var optical = 0
         /** Time on the GL thread: all of it, taking a frame in, planning, drawing it into the recorder. */
-        var allNanos = 0L; var worstNanos = 0L; var drawNanos = 0L
+        var allNanos = 0L; var worstNanos = 0L; var drawNanos = 0L; var latchNanos = 0L
         var lenses = LinkedHashSet<String>()
         var sources = LinkedHashMap<FocalChoice.Source, Int>()
     }
@@ -188,8 +188,8 @@ internal class AppStabilizerProcessor(
             if (s.frames > 0) {
                 val text = "Clip: ${s.frames} frames, ${s.unknown} without motion data, ${s.cut} held back at the crop limit, " +
                     "${pipeline.dropped + governor.missed} missed, ${s.direct} not stabilized (paused ${governor.giveUps} times, too slow: ${governor.fellBehind}), " +
-                    "${s.estimated} without a matching result, ${s.optical} with optical stabilization on, focal length from ${s.sources}, lens ${s.lenses}, GL thread %.1f ms per frame (store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
-                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, pipeline.storeNanos / 1e6 / s.frames,
+                    "${s.estimated} without a matching result, ${s.optical} with optical stabilization on, focal length from ${s.sources}, lens ${s.lenses}, GL thread %.1f ms per frame (fetch %.1f, store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
+                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, s.latchNanos / 1e6 / s.frames, pipeline.storeNanos / 1e6 / s.frames,
                         pipeline.planNanos / 1e6 / s.frames, s.drawNanos / 1e6 / s.frames, s.worstNanos / 1e6,
                     )
                 Log.i(TAG, text)
@@ -263,11 +263,17 @@ internal class AppStabilizerProcessor(
             // The newest frame. The camera never waits for this thread: Android runs its streams into
             // GL in asynchronous mode, where a new frame replaces one that wasn't picked up in time.
             texture.updateTexImage()
+            val latch = SystemClock.elapsedRealtimeNanos() - begin
             val out = output ?: return
             texture.getTransformMatrix(textureMatrix)
             out.updateTransformMatrix(outputMatrix, textureMatrix)
             stabilizer.configure(out.size.width, out.size.height, PictureAxes.of(outputMatrix, sensorOrientation).also(::logAxes))
+            val copied = pipeline.storeNanos
+            val planned = pipeline.planNanos
+            val drawn = stats.drawNanos
             pipeline.frame(texture.timestamp)
+            stats.latchNanos += latch
+            trace?.timing(texture.timestamp, begin, latch, pipeline.storeNanos - copied, pipeline.planNanos - planned, stats.drawNanos - drawn)
         }
         val took = SystemClock.elapsedRealtimeNanos() - begin
         stats.allNanos += took

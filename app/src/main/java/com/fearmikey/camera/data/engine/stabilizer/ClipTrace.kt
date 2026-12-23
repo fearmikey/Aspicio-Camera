@@ -19,8 +19,8 @@ import java.util.zip.GZIPOutputStream
  *
  * Lines: G nanos x y z (rad/s, device axes) | F nanos exposure skew focalPx firstRow rowSpan zoom
  * lens lensStill, then what focalPx was chosen from: focalActive focalNominal focalMain source
- * focalMm opticalMode electronicMode opticalAsked electronicAsked iso | P nanos camera(3) shown(3) applied known (radians; picture
- * right, down, forward) estimated hold | D nanos (sent straight through) | # phase NAME nanos.
+ * focalMm opticalMode electronicMode opticalAsked electronicAsked iso boost | P nanos camera(3) shown(3) applied known (radians; picture
+ * right, down, forward) estimated hold | T nanos wallNanos latchUs copyUs planUs drawUs (GL thread, per camera frame) | D nanos (sent straight through) | # phase NAME nanos.
  * tools/pan-harness/verdict.py reads it.
  */
 internal class ClipTrace private constructor(private val out: Writer, val file: File) {
@@ -30,12 +30,16 @@ internal class ClipTrace private constructor(private val out: Writer, val file: 
 
     fun frame(v: FrameView) = line {
         "F ${v.startNanos} ${v.exposureNanos} ${v.skewNanos} ${n(v.focalPx)} ${n(v.firstRow)} ${n(v.rowSpan)} ${v.zoom} ${v.lens ?: "-"} ${v.lensStill}" +
-            (v.report?.let { r -> " ${n(r.focalActive)} ${n(r.focalNominal)} ${n(r.focalMain)} ${r.source} ${r.focalMm ?: "-"} ${r.opticalMode ?: "-"} ${r.electronicMode ?: "-"} ${r.opticalAsked ?: "-"} ${r.electronicAsked ?: "-"} ${r.iso ?: "-"}" } ?: "")
+            (v.report?.let { r -> " ${n(r.focalActive)} ${n(r.focalNominal)} ${n(r.focalMain)} ${r.source} ${r.focalMm ?: "-"} ${r.opticalMode ?: "-"} ${r.electronicMode ?: "-"} ${r.opticalAsked ?: "-"} ${r.electronicAsked ?: "-"} ${r.iso ?: "-"} ${r.boost ?: "-"}" } ?: "")
     }
 
     fun drawn(d: PanStabilizer.Drawn) = line {
         "P ${d.nanos} ${d.camera.joinToString(" ", transform = ::n)} ${d.shown.joinToString(" ", transform = ::n)} ${n(d.applied)} ${d.known} ${d.view?.estimated ?: true} ${n(d.hold)}"
     }
+
+    /** The GL thread's work for the camera frame of [nanos], begun at [wall]: fetching it, copying it, planning, drawing. */
+    fun timing(nanos: Long, wall: Long, latch: Long, copy: Long, plan: Long, draw: Long) =
+        line { "T $nanos $wall ${latch / 1000} ${copy / 1000} ${plan / 1000} ${draw / 1000}" }
 
     fun direct(nanos: Long) = line { "D $nanos" }
 

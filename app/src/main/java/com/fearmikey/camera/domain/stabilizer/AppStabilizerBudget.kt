@@ -6,11 +6,13 @@ package com.fearmikey.camera.domain.stabilizer
  */
 object AppStabilizerBudget {
     /**
-     * Longest time the GPU may take for one 1080p frame in the check: a third of the 33 ms a frame
-     * lasts at 30 fps. The rest is for the viewfinder, the recorder's encoder, a phone that gets
-     * warm and slows down, and reading the camera's own picture format, which the check doesn't do.
+     * Longest time the GPU may take for one 1080p frame in the check. The check sees only a small part of
+     * the work: on the one phone measured (Pixel 10 Pro XL) it says 2.4 ms, and a recording keeps
+     * the drawing thread busy for 14 ms per frame, with fetching, planning and handing over to the encoder.
+     * If all of it grows alike, 4 ms stand for about 23 ms of the 33 ms a frame lasts. The first real
+     * recording then decides ([LoadGovernor.fellBehind]).
      */
-    const val MAX_FRAME_MS = 11.0
+    const val MAX_FRAME_MS = 4.0
 
     /** Look-ahead to choose from. All of them meet the jitter target in tools/pan-harness, longer is better. */
     val LOOK_AHEADS = intArrayOf(PanStabilizer.LOOK_AHEAD, 10, 8)

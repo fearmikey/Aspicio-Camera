@@ -756,27 +756,6 @@ class CameraXProvider(
 
     private var loggedAppStabilizer: String? = null
 
-    /** What the light allows, from the exposures the camera reports. */
-    private val handBlur = com.fearmikey.camera.domain.stabilizer.HandBlur()
-    private var handBlurFrames = 0
-
-    /**
-     * Camera thread. A change switches between the app's and the phone's stabilization, in Video by
-     * binding again: never during a recording, and only once it has lasted (HandBlur).
-     */
-    private fun trackHandBlur(result: android.hardware.camera2.TotalCaptureResult) {
-        if (isFrontCamera || (handBlur.tooMuch != null && ++handBlurFrames % 10 != 0)) return
-        if (!LowLightFps.zoomSettled(SystemClock.elapsedRealtime(), lastZoomChangeMs)) return
-        val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
-        if (!handBlur.update(exposure, totalZoom())) return
-        Log.i(TAG, "App stabilizer: ${if (handBlur.tooMuch == true) "too dim for" else "enough light at"} " +
-            "%.1fx, exposure %.1f ms, hand blur %.1f px".format(java.util.Locale.ROOT, totalZoom(), exposure / 1e6, com.fearmikey.camera.domain.stabilizer.HandBlur.pixels(exposure, totalZoom())))
-        mainExecutor.execute {
-            appStabilizerMayHaveChanged()
-            warmUpAppStabilizer()
-        }
-    }
-
     private var deviceBarrier: Triple<CameraSelector, Boolean, String?>? = null
 
     /** Why the settings or the phone itself rule the app's stabilizer out; null = nothing does. */
@@ -810,11 +789,7 @@ class CameraXProvider(
             ?: "its graphics setup is still running".takeIf { appStabilizerStarting != null }
             ?: AppStabilizerCheck.speed.value.let { speed ->
                 val forced = AppStabilizerCheck.forced(context) && speed != AppStabilizerBudget.Speed.Unusable
-                (AppStabilizerBudget.refusal(speed) ?: when (handBlur.tooMuch) {
-                    null -> "the light isn't known yet"
-                    true -> "too dim at this zoom without optical stabilization"
-                    false -> null
-                }).takeUnless { forced }
+                AppStabilizerBudget.refusal(speed).takeUnless { forced }
             }
         if (prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD) logAppStabilizer(refusal)
         return refusal == null
@@ -2117,7 +2092,6 @@ class CameraXProvider(
                 appStabilizer?.onResult(request, result)
                 clipData?.onResult(request, result)
                 trackVideoLowLight(result)
-                trackHandBlur(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return
                 val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return

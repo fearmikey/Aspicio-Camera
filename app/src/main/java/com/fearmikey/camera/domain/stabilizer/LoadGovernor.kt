@@ -34,6 +34,8 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
     private var since = 0L
     private var gaveUpAt = 0L
     private var pausedNanos = 0L
+    private var judgedAt = 0L
+    private var spentNanos = 0L
 
     var phase = Phase.STEADY
         private set
@@ -48,9 +50,12 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
     /** Time spent without full stabilization. */
     private val paused: Long get() = pausedNanos + if (giveUps == 0 || phase == Phase.STEADY) 0L else lastArrival - gaveUpAt
 
-    /** The phone is too slow for this clip, not just busy for a moment. */
+    /** Share of the clip the drawing thread was at work. */
+    val load: Double get() = if (lastArrival > firstArrival) spentNanos.toDouble() / (lastArrival - firstArrival) else 0.0
+
+    /** The phone is too slow for this clip, not just busy for a moment, or it was close to that all the time. */
     val fellBehind: Boolean
-        get() = giveUps >= MAX_GIVE_UPS || paused > maxOf(MIN_PAUSED_NS, ((lastArrival - firstArrival) * MAX_PAUSED).toLong())
+        get() = (lastArrival - firstArrival > LOAD_COUNTS_NS && load > MAX_LOAD) || giveUps >= MAX_GIVE_UPS || paused > maxOf(MIN_PAUSED_NS, ((lastArrival - firstArrival) * MAX_PAUSED).toLong())
 
     /** The camera shot a frame at [nanos] (its result). */
     fun camera(nanos: Long) = synchronized(shot) {
@@ -72,6 +77,9 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
         if (since == 0L) since = nanos
         while (recent.isNotEmpty() && nanos - recent.first().nanos > HISTORY_NS) recent.removeFirst()
         recent.addLast(Entry(nanos))
+        // Going through the history for every frame would itself be a load (it was: several ms on a flagship).
+        if (nanos - judgedAt < JUDGE_NS) return
+        judgedAt = nanos
         when {
             phase == Phase.STEADY && mayGiveUp && behind(nanos) -> {
                 phase = Phase.EASING
@@ -89,6 +97,7 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
     /** The frame that arrived last kept the drawing thread busy for [nanos]. */
     fun spent(nanos: Long) {
         recent.lastOrNull()?.spent = nanos
+        spentNanos += nanos
     }
 
     /** The correction has eased out. */
@@ -112,15 +121,30 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
         // Results may come later than frames: the newest stretch isn't judged yet.
         val end = now - RESULT_LAG_NS
         if (end - count * SLICE_NS < since) return null
-        return List(count) { k ->
-            val to = end - k * SLICE_NS
-            val from = to - SLICE_NS
-            val busy = recent.sumOf { (minOf(to, it.nanos + it.spent) - maxOf(from, it.nanos)).coerceAtLeast(0L) }
-            val came = recent.count { it.nanos > from && it.nanos <= to }
-            // In the dark the camera itself shoots fewer frames: only the ones it did shoot count.
-            val taken = synchronized(shot) { shot.count { it > from && it <= to } }
-            Slice(busy.toDouble() / SLICE_NS, if (taken < MIN_SHOT) 0.0 else 1 - came.toDouble() / taken)
+        val start = end - count * SLICE_NS
+        val busy = LongArray(count)
+        val came = IntArray(count)
+        val taken = IntArray(count)
+        // Slice 0 is the newest; a time belongs to the slice it lies in, its end included.
+        for (i in recent.indices.reversed()) {
+            val e = recent[i]
+            if (e.nanos < start - SLICE_NS * 4) break
+            for (k in 0 until count) {
+                val to = end - k * SLICE_NS
+                val both = minOf(to, e.nanos + e.spent) - maxOf(to - SLICE_NS, e.nanos)
+                if (both > 0) busy[k] += both
+            }
+            if (e.nanos in (start + 1)..end) came[((end - e.nanos) / SLICE_NS).toInt()]++
         }
+        // In the dark the camera itself shoots fewer frames: only the ones it did shoot count.
+        synchronized(shot) {
+            for (i in shot.indices.reversed()) {
+                val at = shot[i]
+                if (at <= start) break
+                if (at <= end) taken[((end - at) / SLICE_NS).toInt()]++
+            }
+        }
+        return List(count) { k -> Slice(busy[k].toDouble() / SLICE_NS, if (taken[k] < MIN_SHOT) 0.0 else 1 - came[k].toDouble() / taken[k]) }
     }
 
     private fun behind(now: Long): Boolean {
@@ -139,6 +163,11 @@ class LoadGovernor(private val mayGiveUp: Boolean = true) {
         /** Pauses per clip; the last one stays. */
         const val MAX_GIVE_UPS = 3
         private const val SLICE_NS = 500_000_000L
+        private const val JUDGE_NS = 250_000_000L
+        /** A clip this long shows the phone's real load. */
+        private const val LOAD_COUNTS_NS = 5_000_000_000L
+        /** Above this share a warmer phone or a busier scene wouldn't keep up. A Pixel 10 Pro XL needed 0.4 to 0.65. */
+        private const val MAX_LOAD = 0.8
         private const val BEHIND_SLICES = 6
         private const val SPARE_SLICES = 4
         private const val SPARE_SLICES_AGAIN = 20
