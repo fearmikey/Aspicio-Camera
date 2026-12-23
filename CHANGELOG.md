@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 - With Zoom Enhance on, the original photo is always the camera's own full-size shot now, never the merged burst.
 - Zoom Enhance no longer smears the background when something large moves in the picture or the hand turns a little between frames, and it keeps the detail the photo already has instead of redrawing it.
 - A far zoom shot is no longer lost when memory runs out while it is finished: the photo is then saved as the camera delivered it.
+- Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
+- When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
 
 ## [1.4.0] - 2026-12-18
 

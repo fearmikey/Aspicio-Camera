@@ -345,8 +345,21 @@ class CameraXProvider(
     ) {
         val bindStartMs = android.os.SystemClock.elapsedRealtime()
         val spec = specFor(lifecycleOwner, surfaceProvider, cameraSelector)
+        val current = boundPreview
+        if (camera != null && spec == boundSpec && current != null && provider.isBound(current)) {
+            // Asked for twice before the first bind ran (while the app starts): nothing to change.
+            Log.i(TAG, "Already bound like this")
+            applyProConfigLive()
+            cameraReadyListener?.invoke()
+            return
+        }
+        // The last session is still being opened (a second switch right after the first): only
+        // unbinding everything is safe then, see SessionGate.
+        val stillOpening = camera != null && !sessionGate.ready
+        if (stillOpening) Log.i(TAG, "The last session is still opening: binding everything anew")
+        val bindNumber = sessionGate.bind()
         val keptPreview = boundPreview?.takeIf {
-            camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
+            !stillOpening && camera != null && boundSpec?.preview == spec.preview && provider.isBound(it)
         }
 
         val aspectStrategy = when (currentPrefs.aspectRatio) {
@@ -414,6 +427,7 @@ class CameraXProvider(
             // JPEG_R images that the 12 MP and extended-zoom paths decode with their gain map.
             if (ultraHdr) captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_JPEG_ULTRA_HDR)
             applyFocusOptions(captureBuilder)
+            watchSession(captureBuilder, bindNumber)
             ultraHdrBound = ultraHdr
             return captureBuilder.build().also {
                 it.flashMode = currentPrefs.effectiveFlashMode.toCameraX()
@@ -552,6 +566,7 @@ class CameraXProvider(
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
                 .setTargetRotation(targetRotation)
                 .setDynamicRange(dynamicRange)
+                .also { watchSession(it, bindNumber) }
                 .build()
         }
         val wantVideo = spec.video && !lensVideoViaCamera2
@@ -677,6 +692,23 @@ class CameraXProvider(
         }
         if (hadFocusHold) focusReleasedListener?.invoke()
     }
+
+    /** The session of the latest bind. */
+    private val sessionGate = com.fearmikey.camera.domain.model.SessionGate()
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
+        Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
+            override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
+            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
+        })
+    }
+
+    /** Written on the camera's thread only. */
+    @Volatile private var deliveredFrames = 0L
+
+    override fun deliveredFrames(): Long = deliveredFrames
 
     /** The bound VideoCapture records 10-bit HLG (HDR video on and supported). Main thread. */
     private var boundVideoHlg = false
@@ -1194,6 +1226,8 @@ class CameraXProvider(
         if (withAudio) pending.withAudioEnabled()
         Log.i(TAG, "Recording: " + videoFormatNote())
 
+        val startedAt = SystemClock.elapsedRealtime()
+        val framesBefore = deliveredFrames
         val recording = pending.start(mainExecutor) { recordEvent ->
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
@@ -1211,7 +1245,10 @@ class CameraXProvider(
                         activeRecording = null
                         val cause = recordEvent.cause
                         val error = if (recordEvent.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA) {
-                            Exception("Video too short", cause)
+                            val ms = SystemClock.elapsedRealtime() - startedAt
+                            val frames = deliveredFrames - framesBefore
+                            Log.w(TAG, "Recording: nothing saved after $ms ms, $frames camera frames")
+                            Exception(com.fearmikey.camera.domain.model.EmptyRecording.message(ms, frames), cause)
                         } else {
                             cause as? Exception ?: Exception("Recording failed (${recordEvent.error})", cause)
                         }
@@ -1551,6 +1588,8 @@ class CameraXProvider(
                 request: android.hardware.camera2.CaptureRequest,
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
+                deliveredFrames++
+                sessionGate.frame(session)
                 trackPinnedFocus(result)
                 sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }
                 if (currentMode == CameraMode.PORTRAIT) logPortraitLens(result)
