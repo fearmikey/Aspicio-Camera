@@ -300,7 +300,9 @@ internal class GuidedCalibration(private val context: Context) {
             if (r != null) {
                 if (r.long == 0) return
                 val view = r.reader.read(request, result, r.long, r.short) ?: return
-                r.views[view.startNanos] = view to result[CaptureResult.LENS_FOCUS_DISTANCE]?.takeIf { r.calibratedFocus }
+                val diopters = result[CaptureResult.LENS_FOCUS_DISTANCE]
+                r.views[view.startNanos] = view to diopters?.takeIf { r.calibratedFocus }
+                if (result.frameNumber % 60 == 0L) r.trace?.note("focused at $diopters diopters, trusted: ${r.calibratedFocus}")
                 r.trace?.frame(view)
                 return
             }

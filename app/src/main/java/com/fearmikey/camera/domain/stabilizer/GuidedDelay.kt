@@ -63,13 +63,15 @@ class GuidedDelay(private val rotation: GyroDelay.Rotation) {
             f.exposureNanos > MAX_EXPOSURE_NS -> Hint.DARK
             turn != null && maxOf(abs(turn[0]), abs(turn[1])) > FAST -> Hint.MOVE_SLOWER
             f.blocks < MIN_BLOCKS -> Hint.DETAIL
-            f.diopters != null && f.diopters > MAX_DIOPTERS -> Hint.TOO_CLOSE
+            f.diopters != null && f.diopters > NEAR_DIOPTERS -> Hint.TOO_CLOSE
             else -> Hint.NONE
         }
         recent.addLast(problem to (turn ?: DoubleArray(2)))
         while (recent.size > 30) recent.removeFirst()
 
-        if (f.step != null && f.unsteadied && problem == Hint.NONE) steps += f.step
+        // Phones only estimate the distance: between one and two meters it is worth a word, not a refusal.
+        val usable = problem == Hint.NONE || (problem == Hint.TOO_CLOSE && f.diopters!! <= TOO_NEAR_DIOPTERS)
+        if (f.step != null && f.unsteadied && usable) steps += f.step
         if (f.unsteadied) everUnsteadied = true
         // Asked to stop steadying, some cameras may not: nothing can be measured then.
         if (!everUnsteadied && f.nanos - start > UNSTEADIED_NS) {
@@ -191,8 +193,9 @@ class GuidedDelay(private val rotation: GyroDelay.Rotation) {
         const val LONGEST_NS = 45_000_000_000L
         const val MAX_EXPOSURE_NS = 25_000_000L
         private const val UNSTEADIED_NS = 5_000_000_000L
-        /** Nearer than two meters. */
-        private const val MAX_DIOPTERS = 0.5f
+        /** Two meters and one meter. */
+        private const val NEAR_DIOPTERS = 0.5f
+        private const val TOO_NEAR_DIOPTERS = 1f
         private const val MIN_BLOCKS = 12
         /** 60 and 3 degrees per second. */
         private const val FAST = 1.05

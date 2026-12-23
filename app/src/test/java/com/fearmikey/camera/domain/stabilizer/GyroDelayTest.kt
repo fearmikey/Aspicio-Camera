@@ -273,6 +273,12 @@ class GyroDelayTest {
         assertEquals(GuidedDelay.Hint.MOVE_SLOWER, wild.second.groupingBy { it }.eachCount().maxBy { it.value }.key)
     }
 
+    @Test fun `one to two meters is only worth a hint`() {
+        val (state, hints) = session(tilting(5, 5.0, 25.0)) { _, x -> GuidedDelay.Frame(x.nanos, x.step, x.blocks, x.exposureNanos, true, 0.8f) }
+        assertEquals(GuidedDelay.Hint.TOO_CLOSE, hints.last())
+        assertTrue("$state", state is GuidedDelay.State.Done)
+    }
+
     @Test fun `a bad start doesn't spoil a session`() {
         val (state, hints) = session(tilting(2, 5.0, 25.0)) { i, x -> if (i < 150) GuidedDelay.Frame(x.nanos, null, 2, 8_000_000L, true) else x }
         assertTrue(GuidedDelay.Hint.DETAIL in hints)
