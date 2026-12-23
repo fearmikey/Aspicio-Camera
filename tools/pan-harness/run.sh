@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Runs the "Smooth pan" path planner (the app's own Kotlin code) over simulated handheld pans with
+# Runs the "the app stabilizer" path planner (the app's own Kotlin code) over simulated handheld pans with
 # a known truth and prints jitter/jump tables (see README.md).
 #   run.sh [motion.csv ...]        the tables; motion.py CSVs of real clips are replayed as camera motion
 #   run.sh trip                    10x -> 0.5x -> 10x with lens changes, wrong lens data and stalls
-#   run.sh shake [x.smoothpan.gz]  how much shake the crop takes; with the gyro of a phone clip as the hand
+#   run.sh shake [x.stabilizer.gz]  how much shake the crop takes; with the gyro of a phone clip as the hand
+#   run.sh choice x.stabilizer.gz   unmeasured gyro offsets at several zooms, and walking: when to leave it to the phone
 #   run.sh tune                    a sweep of the planner's settings
-#   run.sh clip x.smoothpan.gz [x.csv]   a phone clip's test data; with motion.py's CSV of the video also
+#   run.sh clip x.stabilizer.gz [x.csv]   a phone clip's test data; with motion.py's CSV of the video also
 #                                  the gyro's clock offset and the focal length error
 #   run.sh export path.csv         one simulated pan for render.py
 #

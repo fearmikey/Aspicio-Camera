@@ -21,13 +21,13 @@ import com.fearmikey.camera.domain.stabilizer.LoadGovernor
 import com.fearmikey.camera.domain.stabilizer.PanPipeline
 import com.fearmikey.camera.domain.stabilizer.PanStabilizer
 import com.fearmikey.camera.domain.stabilizer.PictureAxes
-import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 /** CameraX hands the recorder's stream (only that one: the viewfinder isn't touched) to [processor]. */
-internal class SmoothPanEffect(val processor: SmoothPanProcessor) :
+internal class AppStabilizerEffect(val processor: AppStabilizerProcessor) :
     CameraEffect(VIDEO_CAPTURE, processor.executor, processor, { processor.fail("CameraX", it) })
 
 /**
@@ -39,23 +39,23 @@ internal class SmoothPanEffect(val processor: SmoothPanProcessor) :
  * [onFailure] (any thread) is called once when it can't go on; the caller binds without it. A
  * failure while recording doesn't stop the recording: frames still go through where possible.
  */
-internal class SmoothPanProcessor(
+internal class AppStabilizerProcessor(
     private val context: Context,
     val lookAhead: Int,
     private val onFailure: (String) -> Unit,
     /** Any thread: the phone was too slow for a clip ([LoadGovernor.fellBehind]). */
     private val onFellBehind: () -> Unit,
 ) : SurfaceProcessor {
-    private val thread = HandlerThread("SmoothPanGL", android.os.Process.THREAD_PRIORITY_VIDEO).apply { start() }
-    private val sensorThread = HandlerThread("SmoothPanGyro", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
+    private val thread = HandlerThread("AppStabilizerGL", android.os.Process.THREAD_PRIORITY_VIDEO).apply { start() }
+    private val sensorThread = HandlerThread("AppStabilizerGyro", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     val executor = Executor { handler.post(it) }
 
     private val gl = StabilizerGl()
     private val gyro = GyroTrack()
-    private val gyroLate = GyroClock.lateNanos(android.os.Build.MODEL)
+    private val gyroLate = GyroClock.lateNanos(android.os.Build.MODEL) ?: 0L
     private val stabilizer = PanStabilizer(gyro, lookAhead)
-    private val slots = SmoothPanBudget.slots(lookAhead)
+    private val slots = AppStabilizerBudget.slots(lookAhead)
     private val pipeline = PanPipeline(stabilizer, slots, Frames())
     private val source = GyroSource(context) { t, x, y, z ->
         gyro.add(t - gyroLate, x, y, z)
@@ -142,13 +142,13 @@ internal class SmoothPanProcessor(
 
     /** A recording begins: the next frame is its first. */
     fun startClip(name: String) {
-        val t = ClipTrace.start(context, name, "SMOOTH_PAN")
-        t?.phone(reader?.describe().orEmpty() + "speed check: ${SmoothPanCheck.speed.value}, look-ahead $lookAhead", gyroLate)
+        val t = ClipTrace.start(context, name, "STANDARD running as the app's own")
+        t?.phone(reader?.describe().orEmpty() + "speed check: ${AppStabilizerCheck.speed.value}, look-ahead $lookAhead", gyroLate)
         handler.post {
             trace?.close()
             trace = t
             stats = Stats()
-            pipeline.start(mayGiveUp = !SmoothPanCheck.forcedThroughout(context))
+            pipeline.start(mayGiveUp = AppStabilizerCheck.force(context) != AppStabilizerCheck.Force.OWN)
         }
     }
 
@@ -240,7 +240,7 @@ internal class SmoothPanProcessor(
             val size = surfaceOutput.size
             gl.open(surface, size.width, size.height, slots)
             pipeline.newStretch()
-            Log.i(TAG, "Output $size, $lookAhead frames of look-ahead (${SmoothPanBudget.bytes(lookAhead, size.width, size.height) / 1_000_000} MB)")
+            Log.i(TAG, "Output $size, $lookAhead frames of look-ahead (${AppStabilizerBudget.bytes(lookAhead, size.width, size.height) / 1_000_000} MB)")
         } catch (e: Throwable) {
             fail("output", e)
         }
@@ -337,7 +337,7 @@ internal class SmoothPanProcessor(
     fun fail(what: String, error: Throwable) {
         if (failed) return
         failed = true
-        Log.e(TAG, "Smooth pan failed ($what): ${error.message}", error)
+        Log.e(TAG, "the app stabilizer failed ($what): ${error.message}", error)
         onFailure("$what: ${error.message}")
     }
 
@@ -364,7 +364,7 @@ internal class SmoothPanProcessor(
     }
 
     companion object {
-        const val TAG = "SmoothPan"
+        const val TAG = "AppStabilizer"
         private const val START_WAIT_MS = 100L
 
         /** The stabilizer's crop without a correction, for texture coordinates. */

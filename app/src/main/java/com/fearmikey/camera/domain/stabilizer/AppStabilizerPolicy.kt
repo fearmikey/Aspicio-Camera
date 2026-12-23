@@ -1,13 +1,18 @@
 package com.fearmikey.camera.domain.stabilizer
 
 /**
- * Whether a video is recorded with the app's own stabilizer (Stabilization > Smooth pan). It is
- * experimental and starts narrow: 1080p, 30 fps, SDR, back camera. Everything else gets Standard.
+ * Whether a video with Stabilization on Standard is recorded with the app's own stabilizer or left to
+ * the phone's. Decided before each recording from facts, never from the phone's name; the user isn't
+ * asked or told (the log says why). Further conditions: speed and memory ([AppStabilizerBudget]) and
+ * light ([HandBlur]).
+ *
+ * The zoom is not one: a clip keeps what it starts with, and the phone's stabilization fails in clips
+ * that zoom in later (the owner's 10x to 0.5x to 10x, 2026-12-22).
  */
-object SmoothPanPolicy {
+object AppStabilizerPolicy {
     /** What the settings ask for; known before a camera is bound. */
     data class Request(
-        val selected: Boolean, val frontCamera: Boolean, val fullHd: Boolean, val fps: Int?, val hdr: Boolean,
+        val standard: Boolean, val frontCamera: Boolean, val fullHd: Boolean, val fps: Int?, val hdr: Boolean,
     )
 
     /** What the phone can do; asked at bind time. */
@@ -17,11 +22,17 @@ object SmoothPanPolicy {
         val sharedClock: Boolean,
         /** LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, null or empty without optical stabilization. */
         val opticalModes: IntArray?,
+        /**
+         * How late the gyro is stamped has been measured ([GyroClock]). Android sets no useful bound for it, and
+         * at 10x 5 to 10 ms unaccounted for leave as much shake as the phone's stabilization or more
+         * (tools/pan-harness, run.sh choice).
+         */
+        val gyroOffsetKnown: Boolean,
     )
 
-    /** Null when Smooth pan can run, else why not (for the log). */
+    /** Null when it can run, else why not (for the log). */
     fun refusal(r: Request): String? = when {
-        !r.selected -> "not selected"
+        !r.standard -> "Stabilization isn't on Standard"
         r.frontCamera -> "front camera"
         !r.fullHd -> "only 1080p so far"
         r.fps == 60 -> "only 30 fps so far"
@@ -32,6 +43,7 @@ object SmoothPanPolicy {
     fun refusal(d: Device): String? = when {
         !d.gyro -> "no gyroscope"
         !d.sharedClock -> "camera and gyroscope don't share a clock"
+        !d.gyroOffsetKnown -> "this phone's gyroscope offset isn't measured"
         d.opticalModes != null && d.opticalModes.isNotEmpty() && OPTICAL_OFF !in d.opticalModes ->
             // The lens would move the picture without the gyro knowing: correcting for shake it already
             // took out puts that shake back in.

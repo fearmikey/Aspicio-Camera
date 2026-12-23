@@ -9,7 +9,7 @@ package com.fearmikey.camera.domain.model
  * cases are unbound (Camera2CameraImpl.tryDetachUseCases: updateCaptureSessionConfig before
  * resetCaptureSession). A fixed wait can't rule that out: CameraX itself may wait 1.5 s for earlier
  * requests before it opens a session. So a bind that comes earlier unbinds everything
- * first, and Smooth pan's own binds wait.
+ * first, and the app stabilizer's own binds wait.
  *
  * [bind] and [unsettle] on the main thread, the rest on the camera's.
  */

@@ -12,11 +12,11 @@ import java.io.File
  * Hands the stabilization test data (ClipTrace) to an app the user picks. Debuggable builds only:
  * release builds write no data, and the FileProvider is declared in the debug manifest.
  */
-object SmoothPanShare {
+object AppStabilizerShare {
     fun files(context: Context): List<File> = if (ClipTrace.enabled(context)) ClipTrace.files(context) else emptyList()
 
     fun share(context: Context) {
-        val uris = files(context).map { FileProvider.getUriForFile(context, "${context.packageName}.smoothpan", it) }
+        val uris = files(context).map { FileProvider.getUriForFile(context, "${context.packageName}.stabilizerdata", it) }
         if (uris.isEmpty()) return
         val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("application/gzip")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))

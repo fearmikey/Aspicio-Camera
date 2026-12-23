@@ -1,10 +1,10 @@
 package com.fearmikey.camera.domain.stabilizer
 
 /**
- * Whether this phone can record with Smooth pan, decided before a recording from what it measures
+ * Whether this phone can record with the app stabilizer, decided before a recording from what it measures
  * and has free, never from its model.
  */
-object SmoothPanBudget {
+object AppStabilizerBudget {
     /**
      * Longest time the GPU may take for one 1080p frame in the check: a third of the 33 ms a frame
      * lasts at 30 fps. The rest is for the viewfinder, the recorder's encoder, a phone that gets
@@ -61,26 +61,17 @@ object SmoothPanBudget {
         data object Unusable : Speed
         /**
          * It passed, but a recording fell behind. Until the app restarts, or after
-         * [MAX_FELL_BEHIND] such clips until Smooth pan is chosen again.
+         * [MAX_FELL_BEHIND] such clips until the app or Android is updated.
          */
         data object FellBehind : Speed
     }
 
-    /** Why the speed keeps Smooth pan from running, for the log; null = it can run. */
+    /** Why the speed keeps the app stabilizer from running, for the log; null = it can run. */
     fun refusal(speed: Speed): String? = when (speed) {
         Speed.Unknown -> "this phone's speed isn't checked yet"
         is Speed.Enough -> null
         is Speed.TooSlow -> "this phone needs %.1f ms per frame, more than %.1f".format(java.util.Locale.ROOT, speed.frameMs, MAX_FRAME_MS)
         Speed.Unusable -> "the graphics setup failed"
         Speed.FellBehind -> "the last recording couldn't keep up"
-    }
-
-    /** The line under the setting when Smooth pan is chosen but Standard records; null = nothing to say. */
-    fun explanation(speed: Speed, memoryShort: Boolean): String? = when {
-        speed is Speed.TooSlow || speed == Speed.Unusable -> "This phone is too slow for Smooth pan: videos use Standard"
-        speed == Speed.FellBehind -> "This phone couldn't keep up: videos use Standard for now. Choose Smooth pan again to retry"
-        memoryShort -> "Not enough free memory for Smooth pan: videos use Standard for now"
-        speed == Speed.Unknown -> "Checking whether this phone is fast enough; until then videos use Standard"
-        else -> null
     }
 }

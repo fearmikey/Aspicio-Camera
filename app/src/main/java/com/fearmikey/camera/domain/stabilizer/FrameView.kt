@@ -30,6 +30,7 @@ data class FrameView(
         val focalMm: Float?, val opticalMode: Int?, val electronicMode: Int?,
         /** What the app asked for, to compare with the above. */
         val opticalAsked: Int? = null, val electronicAsked: Int? = null,
+        val iso: Int? = null,
     )
 
     /** Middle of the exposure of the row at [share] of the video's height along the readout. */

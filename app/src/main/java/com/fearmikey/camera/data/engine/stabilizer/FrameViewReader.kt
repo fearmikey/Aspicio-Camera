@@ -88,6 +88,7 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
                 reported?.focalPx ?: 0.0, nominal?.focalPx ?: 0.0, main?.focalPx ?: 0.0, picked.source,
                 focalMm, optical, result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE],
                 request[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE], request[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE],
+                result[CaptureResult.SENSOR_SENSITIVITY],
             ),
         )
     }
@@ -140,5 +141,5 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
         )
     }
 
-    private companion object { const val TAG = "SmoothPan" }
+    private companion object { const val TAG = "AppStabilizer" }
 }

@@ -60,8 +60,6 @@ import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoFrameRate
 import com.fearmikey.camera.domain.model.VideoStabilization
-import com.fearmikey.camera.data.engine.stabilizer.SmoothPanCheck
-import com.fearmikey.camera.ui.settings.smoothPanNote
 import com.fearmikey.camera.domain.model.VideoResolution
 import com.fearmikey.camera.domain.model.VolumeKeyAction
 import com.fearmikey.camera.domain.model.ZoomEnhance
@@ -219,7 +217,7 @@ class SettingsActivity : ComponentActivity() {
                     onSaveMode = { scope.launch { repository.updateSaveMode(it) } },
                     onVideoResolution = { scope.launch { repository.updateVideoResolution(it) } },
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
-                    onVideoStabilization = { if (it == VideoStabilization.SMOOTH_PAN) SmoothPanCheck.recheck(this); scope.launch { repository.updateVideoStabilization(it) } },
+                    onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
                     onVideoCodec = { scope.launch { repository.updateVideoCodec(it) } },
                     onZoomEnhanceDetail = { scope.launch { repository.updateZoomEnhanceDetail(it) } },
                     onZoomEnhanceDenoise = { scope.launch { repository.updateZoomEnhanceDenoise(it) } },
@@ -381,12 +379,11 @@ fun SettingsList(
             SettingsGroup("Video") {
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
-                val panNote = smoothPanNote(prefs.videoStabilization)
-                SettingsItem(Icons.Outlined.Vibration, "Stabilization", listOfNotNull(prefs.videoStabilization.label, panNote).joinToString(". "), onClick = { dialog = SettingsDialog.STABILIZATION })
+                SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
                 // Debuggable builds only, once a video was recorded.
-                val panData = remember(prefs.videoStabilization) { SmoothPanShare.files(context) }
-                if (panData.isNotEmpty()) {
-                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${panData.size} videos. No location, picture or sound.", onClick = { SmoothPanShare.share(context) })
+                val clipData = remember(prefs.videoStabilization) { AppStabilizerShare.files(context) }
+                if (clipData.isNotEmpty()) {
+                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${clipData.size} videos. No location, picture or sound.", onClick = { AppStabilizerShare.share(context) })
                 }
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })

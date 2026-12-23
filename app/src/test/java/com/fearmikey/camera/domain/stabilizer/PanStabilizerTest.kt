@@ -310,17 +310,4 @@ class PanStabilizerTest {
         val off = drawn.map { it.shown[1] - it.camera[1] }
         assertTrue(off.zipWithNext { a, b -> abs(b - a) }.max() * 13000 < 20)
     }
-
-    @Test fun `smooth pan runs only where it was built for`() {
-        val ok = SmoothPanPolicy.Request(selected = true, frontCamera = false, fullHd = true, fps = null, hdr = false)
-        assertNull(SmoothPanPolicy.refusal(ok))
-        assertNull(SmoothPanPolicy.refusal(ok.copy(fps = 30)))
-        listOf(ok.copy(selected = false), ok.copy(frontCamera = true), ok.copy(fullHd = false), ok.copy(fps = 60), ok.copy(hdr = true))
-            .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
-        val phone = SmoothPanPolicy.Device(gyro = true, sharedClock = true, opticalModes = intArrayOf(0, 1))
-        assertNull(SmoothPanPolicy.refusal(phone))
-        assertNull(SmoothPanPolicy.refusal(phone.copy(opticalModes = null)))
-        listOf(phone.copy(gyro = false), phone.copy(sharedClock = false), phone.copy(opticalModes = intArrayOf(1)))
-            .forEach { assertNotNull(SmoothPanPolicy.refusal(it)) }
-    }
 }

@@ -21,6 +21,8 @@ class ZoomTrip(
     private val gyroLateMs: Double = 0.0,
     /** Pixels per radian assumed / true, on every lens. */
     private val focalError: Double = 1.0,
+    /** The zoom all the time when there is no [trip]; results are in pixels at that zoom. */
+    private val still: Double = 10.0,
 ) {
     /** The hand's shake around the picture's right, down and forward axes: radians and radians per second. */
     interface Hand {
@@ -88,7 +90,7 @@ class ZoomTrip(
     /** 10x until 4 s, 1.8 s glide out, a second at 0.5x, 1.8 s back, then 10x until the end. */
     fun zoom(t: Double): Double {
         fun ease(x: Double) = x.coerceIn(0.0, 1.0).let { it * it * (3 - 2 * it) }
-        if (!trip) return 10.0
+        if (!trip) return still
         val out = ease((t - OUT) / GLIDE) - ease((t - BACK) / GLIDE)
         return 10.0 * 0.05.pow(out)
     }
@@ -180,7 +182,7 @@ class ZoomTrip(
         fun steps(of: List<Pair<Double, DoubleArray>>, axis: Int, scale: Double) = of.zipWithNext { a, b ->
             (b.second[axis] - a.second[axis]) * scale / ((b.first - a.first) * PanSimulation.FPS)
         }.toDoubleArray()
-        val at10 = PanSimulation.FOCAL_10X / (1 - PanStabilizer.CROP)
+        val at10 = PanSimulation.FOCAL_10X * (if (trip) 1.0 else still / 10) / (1 - PanStabilizer.CROP)
         fun between(from: Double, to: Double) = shown.filter { it.first in from..to }
         fun score(v: DoubleArray) = PanSimulation.score(listOf(v))
         val end = between(settled, END)

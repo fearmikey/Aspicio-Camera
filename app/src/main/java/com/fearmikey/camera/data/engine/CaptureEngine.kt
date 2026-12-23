@@ -27,6 +27,8 @@ import com.fearmikey.camera.domain.model.RearLens
  */
 typealias MeteringPointProvider = (x: Float, y: Float, size: Float) -> MeteringPoint?
 
+private val NO_CROP = kotlinx.coroutines.flow.MutableStateFlow(1f)
+
 interface CaptureEngine {
     fun bindToLifecycle(
         lifecycleOwner: LifecycleOwner,
@@ -57,6 +59,12 @@ interface CaptureEngine {
     fun getSlowMotionFrameRates(): List<Int>
     /** Viewfinder frames the camera has delivered since the app started; stands still when it is frozen ([com.fearmikey.camera.domain.model.FreezeWatch]). */
     fun deliveredFrames(): Long = 0L
+
+    /**
+     * How much closer the video being set up is than the camera's picture (1 = the same): the app's own
+     * stabilizer needs room around it. The viewfinder is scaled by it, so it shows what is recorded.
+     */
+    val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> get() = NO_CROP
     fun pauseVideo()
     fun resumeVideo()
     fun captureVideoSnapshot(onSuccess: (String) -> Unit, onError: (Exception) -> Unit)

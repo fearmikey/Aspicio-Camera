@@ -63,7 +63,7 @@ class ZoomTripTest {
         fun left(late: Double) = ZoomTrip(ZoomTrip.none, 1, trip = false, gyroLateMs = late).run().after.jitter
         assertTrue(left(2.6) > 1.5 * left(0.0))
         assertEquals(2_600_000L, GyroClock.lateNanos("Pixel 10 Pro XL"))
-        assertEquals("never measured", 0L, GyroClock.lateNanos("Pixel 9"))
+        assertNull("never measured", GyroClock.lateNanos("Pixel 9"))
     }
 
     @Test fun `rows of the lens in use when its crop isn't reported`() {

@@ -15,8 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.fearmikey.camera.data.engine.stabilizer.SmoothPanCheck
-import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -347,20 +345,6 @@ fun PhotoSettings(
     }
 }
 
-/**
- * Why videos use Standard although Smooth pan is chosen (too slow, too little memory, not checked
- * yet), or null. Also starts the check, so the answer shows right after choosing it.
- */
-@Composable
-fun smoothPanNote(chosen: VideoStabilization): String? {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val speed by SmoothPanCheck.speed.collectAsState()
-    val memoryShort by SmoothPanCheck.memoryShort.collectAsState()
-    val selected = chosen == VideoStabilization.SMOOTH_PAN
-    LaunchedEffect(selected) { if (selected) SmoothPanCheck.request(context, delayMs = 500) }
-    return if (selected && !SmoothPanCheck.forced(context)) SmoothPanBudget.explanation(speed, memoryShort) else null
-}
-
 @Composable
 fun VideoSettings(
     userPreferences: UserPreferences,
@@ -370,7 +354,6 @@ fun VideoSettings(
     onVideoStabilizationChange: (VideoStabilization) -> Unit,
     onVideoFrameRateChange: (VideoFrameRate) -> Unit,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
         if (modeCaps.effectiveLightMode != null) {
             val torchOn = modeCaps.effectiveLightMode == LightMode.FLASH
@@ -412,21 +395,16 @@ fun VideoSettings(
             )
             SettingRowWithIcons(
                 label = "Stabilization",
-                value = userPreferences.videoStabilization.label.substringBefore(" ("),
-                caption = if (userPreferences.videoStabilization == VideoStabilization.SMOOTH_PAN) smoothPanNote(userPreferences.videoStabilization) ?: "Experimental, 1080p at 30 fps" else null,
+                value = userPreferences.videoStabilization.label,
                 currentValue = userPreferences.videoStabilization,
                 options = VideoStabilization.entries,
-                onOptionSelected = {
-                    if (it == VideoStabilization.SMOOTH_PAN) SmoothPanCheck.recheck(context)
-                    onVideoStabilizationChange(it)
-                },
+                onOptionSelected = onVideoStabilizationChange,
                 optionDescription = { it.label },
                 iconProvider = { mode, tint, _ ->
                     when (mode) {
                         VideoStabilization.OFF -> OptionIcon(Icons.Default.Block, tint)
                         VideoStabilization.STANDARD -> OptionIcon(Icons.Default.VideoStable, tint)
                         VideoStabilization.STRONG -> Text("Max", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
-                        VideoStabilization.SMOOTH_PAN -> Text("Pan", color = tint, fontWeight = FontWeight.Black, fontSize = 13.sp)
                     }
                 }
             )

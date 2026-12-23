@@ -5,19 +5,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
-import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget
-import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget.Speed
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget.Speed
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Measures once, in the background, whether this phone's GPU can do Smooth pan's work, and
- * remembers the answer until Android is updated (its graphics driver may change with it) or Smooth
- * pan is chosen anew. Nothing waits for it: until it is done, videos record with Standard.
+ * Measures once, in the background, whether this phone's GPU can do the app stabilizer's work, and
+ * remembers the answer until Android (its graphics driver may change with it) or the app is updated.
+ * Nothing waits for it: until it is done, videos use the phone's stabilization.
  */
-object SmoothPanCheck {
-    private const val TAG = "SmoothPan"
-    private const val PREFS = "smooth_pan_check"
+object AppStabilizerCheck {
+    private const val TAG = "AppStabilizer"
+    private const val PREFS = "app_stabilizer_check"
     private const val KEY = "result"
     private const val KEY_BEHIND = "fell_behind"
 
@@ -30,29 +30,36 @@ object SmoothPanCheck {
     /** A slow phone's viewfinder shouldn't stutter for long: enough is known after this (without the warm-up). */
     private const val ENOUGH_MS = 400.0
 
-    /** `adb shell setprop log.tag.SmoothPanForce VERBOSE`: always run it (DEBUG: but let it give up). Debuggable builds only. */
-    private const val FORCE_TAG = "SmoothPanForce"
+    /**
+     * Debuggable builds only, to compare the two: `adb shell setprop log.tag.AspicioStabilizer VERBOSE`
+     * always records with the app's stabilizer, DEBUG too but lets it pause, ASSERT always with the phone's.
+     * Settings, camera and clock still have to fit.
+     */
+    enum class Force { NO, OWN, OWN_MAY_PAUSE, PHONE }
+
+    private const val FORCE_TAG = "AspicioStabilizer"
+
+    fun force(context: Context): Force = when {
+        !ClipTrace.enabled(context) -> Force.NO
+        Log.isLoggable(FORCE_TAG, Log.VERBOSE) -> Force.OWN
+        Log.isLoggable(FORCE_TAG, Log.DEBUG) -> Force.OWN_MAY_PAUSE
+        !Log.isLoggable(FORCE_TAG, Log.ERROR) -> Force.PHONE
+        else -> Force.NO
+    }
+
+    fun forced(context: Context): Boolean = force(context).let { it == Force.OWN || it == Force.OWN_MAY_PAUSE }
 
     private val _speed = MutableStateFlow<Speed>(Speed.Unknown)
     val speed: StateFlow<Speed> = _speed
-
-    /** The last attempt to record with Smooth pan found too little free memory. */
-    private val _memoryShort = MutableStateFlow(false)
-    val memoryShort: StateFlow<Boolean> = _memoryShort
 
     private var handler: Handler? = null
     @Volatile private var recording = false
     @Volatile private var running = false
 
-    fun forced(context: Context): Boolean = ClipTrace.enabled(context) && Log.isLoggable(FORCE_TAG, Log.DEBUG)
-
-    /** Forced, and not to give up either. */
-    fun forcedThroughout(context: Context): Boolean = ClipTrace.enabled(context) && Log.isLoggable(FORCE_TAG, Log.VERBOSE)
-
     /** Background thread, at app start: the remembered answer, so the first Video bind already knows it. */
     fun preload(context: Context) {
         val stored = remembered(context.applicationContext) ?: return
-        if (_speed.compareAndSet(Speed.Unknown, stored)) Log.i(TAG, "Speed check (remembered): ${SmoothPanBudget.refusal(stored) ?: "fast enough"}")
+        if (_speed.compareAndSet(Speed.Unknown, stored)) Log.i(TAG, "Speed check (remembered): ${AppStabilizerBudget.refusal(stored) ?: "fast enough"}")
     }
 
     /** Main thread. Reads the remembered answer, or measures after [delayMs] when there is none. Returns at once. */
@@ -60,24 +67,12 @@ object SmoothPanCheck {
         if (_speed.value != Speed.Unknown || running) return
         running = true
         val app = context.applicationContext
-        val h = handler ?: Handler(HandlerThread("SmoothPanCheck").apply { start() }.looper)
+        val h = handler ?: Handler(HandlerThread("AppStabilizerCheck").apply { start() }.looper)
             .also { handler = it }
         h.post {
             val stored = remembered(app)
             if (stored != null) finish(stored, "remembered") else h.postDelayed({ measure(app, h) }, delayMs)
         }
-    }
-
-    /** Main thread. Smooth pan was chosen (again): an earlier refusal is looked at afresh. */
-    fun recheck(context: Context) {
-        val before = _speed.value
-        if (before is Speed.Enough || running) return
-        if (before != Speed.Unknown) {
-            _speed.value = Speed.Unknown
-            store(context.applicationContext, null)
-        }
-        _memoryShort.value = false
-        request(context, 0)
     }
 
     /** A recording has the GPU to itself: a check under way stops, and runs after it. */
@@ -97,10 +92,6 @@ object SmoothPanCheck {
         _speed.value = Speed.Unusable
     }
 
-    fun memoryShort(short: Boolean) {
-        _memoryShort.value = short
-    }
-
     private fun measure(context: Context, h: Handler) {
         if (recording) {
             h.postDelayed({ measure(context, h) }, 5_000)
@@ -111,14 +102,14 @@ object SmoothPanCheck {
             gl.start()
             var total = 0.0
             val samples = gl.time(WIDTH, HEIGHT, FRAMES) { ms, count ->
-                if (count > SmoothPanBudget.WARM_UP) total += ms
-                !recording && (count < SmoothPanBudget.WARM_UP + 3 || total < ENOUGH_MS)
+                if (count > AppStabilizerBudget.WARM_UP) total += ms
+                !recording && (count < AppStabilizerBudget.WARM_UP + 3 || total < ENOUGH_MS)
             }
             Log.i(TAG, "Speed check: " + samples.joinToString(" ") { "%.1f".format(java.util.Locale.ROOT, it) } + " ms per 1080p frame")
-            val ms = SmoothPanBudget.frameMs(samples)
+            val ms = AppStabilizerBudget.frameMs(samples)
             when {
                 recording || ms == null -> null
-                SmoothPanBudget.fastEnough(ms) -> Speed.Enough(ms)
+                AppStabilizerBudget.fastEnough(ms) -> Speed.Enough(ms)
                 else -> Speed.TooSlow(ms)
             }
         } catch (e: Throwable) {
@@ -136,15 +127,15 @@ object SmoothPanCheck {
     }
 
     private fun finish(result: Speed, how: String) {
-        Log.i(TAG, "Speed check ($how): " + (SmoothPanBudget.refusal(result) ?: "fast enough, ${(result as? Speed.Enough)?.frameMs?.let { "%.1f".format(java.util.Locale.ROOT, it) }} ms"))
+        Log.i(TAG, "Speed check ($how): " + (AppStabilizerBudget.refusal(result) ?: "fast enough, ${(result as? Speed.Enough)?.frameMs?.let { "%.1f".format(java.util.Locale.ROOT, it) }} ms"))
         running = false
         _speed.value = result
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** Tied to this very phone and Android build: a backup restored elsewhere doesn't count. */
-    private fun id() = "$VERSION ${Build.FINGERPRINT} "
+    /** Tied to this very phone, Android build and app version: a backup restored elsewhere doesn't count. */
+    private fun id() = "$VERSION ${com.fearmikey.camera.BuildConfig.VERSION_CODE} ${Build.FINGERPRINT} "
 
     private fun store(context: Context, result: Speed?) {
         val text = when (result) {
@@ -161,8 +152,8 @@ object SmoothPanCheck {
         if (text == "unusable") return Speed.Unusable
         val ms = text.toDoubleOrNull() ?: return null
         return when {
-            !SmoothPanBudget.fastEnough(ms) -> Speed.TooSlow(ms)
-            prefs(context).getInt(KEY_BEHIND, 0) >= SmoothPanBudget.MAX_FELL_BEHIND -> Speed.FellBehind
+            !AppStabilizerBudget.fastEnough(ms) -> Speed.TooSlow(ms)
+            prefs(context).getInt(KEY_BEHIND, 0) >= AppStabilizerBudget.MAX_FELL_BEHIND -> Speed.FellBehind
             else -> Speed.Enough(ms)
         }
     }

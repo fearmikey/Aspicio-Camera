@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /**
  * Plans where the picture should point, one axis at a time, for the app's own video stabilizer
- * ("Smooth pan"). Input: where the camera really pointed (angles, any unit) for the frame about to
+ * ("the app stabilizer"). Input: where the camera really pointed (angles, any unit) for the frame about to
  * be written and the frames after it (look-ahead). Output: the angle to show for that frame, never
  * further from the camera's than the crop allows.
  *

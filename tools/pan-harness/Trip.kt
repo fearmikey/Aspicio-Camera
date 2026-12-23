@@ -75,3 +75,33 @@ private fun readGyro(file: java.io.File): Pair<DoubleArray, Array<DoubleArray>> 
     return DoubleArray(kept.size) { (kept[it][1].toLong() - t0) / 1e9 } to
         arrayOf(DoubleArray(kept.size) { kept[it][2].toDouble() }, DoubleArray(kept.size) { -kept[it][3].toDouble() }, DoubleArray(kept.size) { -kept[it][4].toDouble() })
 }
+
+/**
+ * For choosing between this stabilizer and the phone's (run.sh choice x.gz): what an unknown gyro offset leaves at
+ * several zooms, and walking at wide zooms.
+ */
+fun choice(phone: java.io.File) {
+    val g = readGyro(phone)
+    println("\nUnmeasured gyro offset, upright: median jitter sideways / up-down px per frame, jumps/s\n\n| hand | zoom | 0 ms | 2.6 ms | 5 ms | 10 ms | 20 ms | -10 ms |\n|---|---|---|---|---|---|---|---|")
+    val hands = listOf<Pair<String, (Int) -> ZoomTrip.Hand>>(
+        "owner's gyro" to { ZoomTrip.Recorded(g.first, g.second) },
+        "4.5 deg/s, mostly 8 Hz" to { ZoomTrip.Tremor(it, 4.5, 4.0) },
+    )
+    for ((name, hand) in hands) for (zoom in listOf(1.0, 2.0, 5.0, 10.0)) {
+        val cells = listOf(0.0, 2.6, 5.0, 10.0, 20.0, -10.0).map { ms ->
+            val r = List(3) { ZoomTrip(ZoomTrip.none, it, 0.0, hand(it), 1080, 1920, false, ms, 1.0, zoom).run() }
+            "%.2f / %.2f, %.2f".format(r.map { it.after.jitter }.average(), r.map { it.afterY.jitter }.average(), r.map { it.after.jumpsPerSecond + it.afterY.jumpsPerSecond }.average())
+        }
+        println("| $name | ${zoom}x | ${cells.joinToString(" | ")} |")
+    }
+    println("\nWalking (one axis, 2.6 ms measured and corrected)\n\n| zoom | steps deg/s | not stabilized px | stabilized px | p90 | jumps/s |\n|---|---|---|---|---|---|")
+    for (zoom in listOf(0.5, 1.0, 2.0, 5.0)) for (walk in listOf(5.0, 15.0)) {
+        val focal = PanSimulation.FOCAL_10X * zoom / 10
+        val limit = PanStabilizer.CROP / 2 * 1080 / focal
+        val shake = PanSimulation.Shake(tremorDegS = 2.0, walkDegS = walk)
+        val runs = List(6) { PanSimulation.axis(8.0, PanSimulation.hold, shake, PanSimulation.Errors(), focal, kotlin.random.Random(it)) }
+        val raw = PanSimulation.score(runs.map { PanSimulation.motion(it.picture, focal) })
+        val out = PanSimulation.score(runs.map { PanSimulation.motion(PanSimulation.shown(it, PanSimulation.plan(it.gyro, limit, PanStabilizer.LOOK_AHEAD), 1.0), focal / (1 - PanStabilizer.CROP)) })
+        println("| ${zoom}x | $walk | %.2f | %.2f | %.2f | %.2f |".format(raw.jitter, out.jitter, out.p90, out.jumpsPerSecond))
+    }
+}

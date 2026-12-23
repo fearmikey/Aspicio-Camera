@@ -99,24 +99,16 @@ class VideoStabilizationTest {
     }
 
     @Test
-    fun smoothPanTurnsTheCamerasStabilizersOffAndNeverBecomesStrong() {
-        val own = VideoStabilizationPolicy.withoutOwn(VideoStabilization.SMOOTH_PAN, ownRunning = true)
-        assertEquals(VideoStabilization.SMOOTH_PAN, own)
-        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.OPTICAL_OFF), choose(own, withPreview))
-        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), choose(own, withPreview, ois = null))
-        for (zoom in listOf(1f, 7f, 10f, 30f)) for (now in listOf(true, false)) {
-            assertEquals(VideoStabilization.SMOOTH_PAN, forZoom(own, zoom, now))
-        }
+    fun theAppsOwnStabilizerTurnsTheCamerasOff() {
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.OPTICAL_OFF), VideoStabilizationPolicy.forOwn(intArrayOf(0, 1)))
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), VideoStabilizationPolicy.forOwn(null))
     }
 
     @Test
-    fun smoothPanThatCannotRunIsStandardWithStrongForFarZoom() {
-        val fallback = VideoStabilizationPolicy.withoutOwn(VideoStabilization.SMOOTH_PAN, ownRunning = false)
-        assertEquals(VideoStabilization.STANDARD, fallback)
-        assertEquals(VideoStabilization.STRONG, forZoom(fallback, 10f))
-        for (setting in listOf(VideoStabilization.OFF, VideoStabilization.STANDARD, VideoStabilization.STRONG)) for (own in listOf(true, false)) {
-            assertEquals(setting, VideoStabilizationPolicy.withoutOwn(setting, own))
-        }
+    fun aStoredSmoothPanIsStandardNow() {
+        assertEquals(VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", null))
+        assertEquals("the old switch doesn't count", VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", false))
+        assertEquals(listOf("Off", "Standard", "Strong"), VideoStabilization.entries.map { it.label })
     }
 
     @Test
@@ -128,13 +120,13 @@ class VideoStabilizationTest {
     fun logLineNamesTheChoice() {
         assertEquals(
             "Video stabilization: STANDARD -> electronic ON, optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])",
-            VideoStabilizationPolicy.describe(VideoStabilization.STANDARD, legacyOnly, withOis, choose(VideoStabilization.STANDARD, legacyOnly)),
+            VideoStabilizationPolicy.describe("STANDARD", legacyOnly, withOis, choose(VideoStabilization.STANDARD, legacyOnly)),
         )
         assertEquals("electronic PREVIEW_STABILIZATION, optical ON", VideoStabilizationPolicy.describeReported(2, 1))
         assertEquals("electronic OFF, optical not reported", VideoStabilizationPolicy.describeReported(0, null))
         assertEquals(
             "Video stabilization: STRONG -> electronic ON, optical camera's choice (camera lists electronic nothing, optical nothing)",
-            VideoStabilizationPolicy.describe(VideoStabilization.STRONG, null, null, choose(VideoStabilization.STRONG, null)),
+            VideoStabilizationPolicy.describe("STRONG", null, null, choose(VideoStabilization.STRONG, null)),
         )
     }
 

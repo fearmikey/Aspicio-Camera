@@ -1,7 +1,7 @@
 package com.fearmikey.camera.domain.stabilizer
 
 import com.fearmikey.camera.domain.stabilizer.LoadGovernor.Phase
-import com.fearmikey.camera.domain.stabilizer.SmoothPanBudget.Speed
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget.Speed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,7 +13,7 @@ class LoadTest {
     private val mb = 1_000_000L
 
     private fun lookAhead(availableMb: Long, thresholdMb: Long = 300, lowRam: Boolean = false) =
-        SmoothPanBudget.lookAhead(lowRam, availableMb * mb, thresholdMb * mb, 1920, 1080)
+        AppStabilizerBudget.lookAhead(lowRam, availableMb * mb, thresholdMb * mb, 1920, 1080)
 
     @Test fun `memory decides how far ahead it looks`() {
         assertEquals(15, lookAhead(8000))
@@ -23,13 +23,13 @@ class LoadTest {
         assertNull(lookAhead(650))
         assertNull(lookAhead(200))
         assertNull("low-RAM phone", lookAhead(8000, lowRam = true))
-        assertEquals(141, SmoothPanBudget.bytes(15, 1920, 1080) / mb)
+        assertEquals(141, AppStabilizerBudget.bytes(15, 1920, 1080) / mb)
     }
 
     @Test fun `every look-ahead on offer meets the target`() {
         val focal = PanSimulation.FOCAL_10X
         val limit = PanStabilizer.CROP / 2 * 1920 / focal
-        for (n in SmoothPanBudget.LOOK_AHEADS) for ((speed, strong) in listOf(12.0 to 1.02, 21.0 to 2.69, 40.0 to 8.92)) {
+        for (n in AppStabilizerBudget.LOOK_AHEADS) for ((speed, strong) in listOf(12.0 to 1.02, 21.0 to 2.69, 40.0 to 8.92)) {
             val score = PanSimulation.score(List(5) {
                 val a = PanSimulation.axis(8.0, PanSimulation.steady(speed), PanSimulation.Shake(), PanSimulation.Errors(), focal, kotlin.random.Random(it))
                 val p = PanSimulation.plan(a.gyro, limit, n)
@@ -41,23 +41,20 @@ class LoadTest {
     }
 
     @Test fun `the speed check ignores the warm-up and single slow frames`() {
-        assertEquals(3.0, SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 2.0, 25.0, 3.0, 2.0, 3.0, 2.0, 30.0, 3.0, 3.0, 2.0, 3.0))!!, 0.0)
-        assertNull(SmoothPanBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0)))
-        assertTrue(SmoothPanBudget.fastEnough(11.0))
+        assertEquals(3.0, AppStabilizerBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0, 2.0, 25.0, 3.0, 2.0, 3.0, 2.0, 30.0, 3.0, 3.0, 2.0, 3.0))!!, 0.0)
+        assertNull(AppStabilizerBudget.frameMs(listOf(90.0, 40.0, 20.0, 3.0)))
+        assertTrue(AppStabilizerBudget.fastEnough(11.0))
         // The emulator, quick now and then but far too slow: measured 2026-12-22.
-        assertFalse(SmoothPanBudget.fastEnough(SmoothPanBudget.frameMs(listOf(483.2, 283.1, 25.3, 17.3, 172.4, 18.7))!!))
-        assertFalse(SmoothPanBudget.fastEnough(SmoothPanBudget.frameMs(listOf(400.0, 90.0, 20.0, 8.0, 9.0, 60.0, 8.0, 170.0, 9.0, 80.0, 8.0, 9.0, 8.0, 40.0, 9.0))!!))
-        assertFalse(SmoothPanBudget.fastEnough(11.1))
+        assertFalse(AppStabilizerBudget.fastEnough(AppStabilizerBudget.frameMs(listOf(483.2, 283.1, 25.3, 17.3, 172.4, 18.7))!!))
+        assertFalse(AppStabilizerBudget.fastEnough(AppStabilizerBudget.frameMs(listOf(400.0, 90.0, 20.0, 8.0, 9.0, 60.0, 8.0, 170.0, 9.0, 80.0, 8.0, 9.0, 8.0, 40.0, 9.0))!!))
+        assertFalse(AppStabilizerBudget.fastEnough(11.1))
     }
 
-    @Test fun `settings say why Standard records`() {
-        assertNull(SmoothPanBudget.explanation(Speed.Enough(3.0), memoryShort = false))
-        assertNull(SmoothPanBudget.refusal(Speed.Enough(3.0)))
+    @Test fun `the log says why the phone's stabilization records`() {
+        assertNull(AppStabilizerBudget.refusal(Speed.Enough(3.0)))
         for (s in listOf(Speed.Unknown, Speed.TooSlow(40.0), Speed.Unusable, Speed.FellBehind)) {
-            assertNotNull(SmoothPanBudget.refusal(s))
-            assertTrue(SmoothPanBudget.explanation(s, false)!!.contains("Standard"))
-        }
-        assertTrue(SmoothPanBudget.explanation(Speed.Enough(3.0), memoryShort = true)!!.contains("memory"))
+            assertNotNull(AppStabilizerBudget.refusal(s))
+            }
     }
 
     private val frame = 33_333_333L

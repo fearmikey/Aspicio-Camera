@@ -2,10 +2,10 @@
 stabilization test data) and, if given, the motion measured in its video, and prints a verdict.
 
     python3 motion.py clip.mp4 clip.csv
-    python3 verdict.py clip.smoothpan.gz [clip.csv]
+    python3 verdict.py clip.stabilizer.gz [clip.csv]
 
-Works for Smooth pan clips and for clips the phone stabilized itself. With the CSV it also says how much
-of the hand's shake is left in the picture (1 = all of it) and, for Smooth pan, how far the gyro's clock
+Works for the app stabilizer clips and for clips the phone stabilized itself. With the CSV it also says how much
+of the hand's shake is left in the picture (1 = all of it) and, for the app stabilizer, how far the gyro's clock
 is off. Needs NumPy.
 """
 import csv
@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-OUT = 1 / 0.88  # Smooth pan's 12% crop, scaled back up
+OUT = 1 / 0.88  # the app stabilizer's 12% crop, scaled back up
 MODES = {0: "OFF", 1: "ON", 2: "PREVIEW", None: "?"}
 
 
@@ -193,7 +193,7 @@ def main():
             if not 0.85 < s["ratio"] < 1.18:
                 say(f"WRONG FOCAL LENGTH: {where}: {s['ratio']:.2f} times what main lens x zoom gives. {'Corrects too little' if s['ratio'] < 1 else 'Corrects too much: this adds shake'}.")
             if s["ois_on"] > 0.1:
-                say(f"OPTICAL STABILIZATION ON: {where}: reported on in {s['ois_on'] * 100:.0f}% of the frames although asked to be off; Smooth pan doesn't correct those.")
+                say(f"OPTICAL STABILIZATION ON: {where}: reported on in {s['ois_on'] * 100:.0f}% of the frames although asked to be off; the app stabilizer doesn't correct those.")
             if s["held"] > 0.05:
                 say(f"CROP TOO SMALL: {where}: {s['held'] * 100:.0f}% of the frames were held back at the edge.")
         else:

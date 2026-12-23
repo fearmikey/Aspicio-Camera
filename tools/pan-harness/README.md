@@ -1,4 +1,4 @@
-# Smooth pan harness
+# Harness for the app's video stabilizer
 
 Runs the path planner of the app's own video stabilizer (Settings > Video > Stabilization > Smooth
 pan) on a desktop: the same Kotlin files the app ships, fed with simulated handheld pans whose truth
@@ -13,9 +13,9 @@ windows; one-frame speed changes over 12 px, 1920-wide video).
     python3 motion.py stab.mp4 stab.csv              # measured from its pixels
     python3 steady.py stab=stab.csv
     tools/pan-harness/run.sh trip                    # 10x -> 0.5x -> 10x: lens changes, wrong lens data, stalls
-    tools/pan-harness/run.sh shake [x.smoothpan.gz]  # how much shake the crop takes; a clip's gyro as the hand
-    python3 verdict.py x.smoothpan.gz [x.csv]        # what went wrong in a phone clip (csv: motion.py of its video)
-    tools/pan-harness/run.sh clip x.smoothpan.gz x.csv   # a clip's test data from the phone
+    tools/pan-harness/run.sh shake [x.stabilizer.gz]  # how much shake the crop takes; a clip's gyro as the hand
+    python3 verdict.py x.stabilizer.gz [x.csv]        # what went wrong in a phone clip (csv: motion.py of its video)
+    tools/pan-harness/run.sh clip x.stabilizer.gz x.csv   # a clip's test data from the phone
 
 Needs a JDK 17+ and the Kotlin compiler Gradle brings along (run `./gradlew` once); the Python
 scripts need OpenCV and NumPy, render.py also ffmpeg.
@@ -35,9 +35,9 @@ stabilization, when on, takes out a share of the shake above 0.5 Hz without the 
 
 15 frames of look-ahead need 141 MB at 1080p. With 10 (99 MB) or 8 (82 MB) the planner still has no
 jumps and stays under Strong's jitter with nominal errors, so phones with less free memory use those
-(`SmoothPanBudget`). At 5 a shaky upright phone is clearly worse; it isn't offered.
+(`AppStabilizerBudget`). At 5 a shaky upright phone is clearly worse; it isn't offered.
 
-## What a phone clip taught (Pixel 10 Pro XL, Smooth pan, 2026-12-22)
+## What a phone clip taught (Pixel 10 Pro XL, 2026-12-22)
 
 - The picture follows the plan; the main lens x zoom ratio is right to 1-2% on the telephoto. The camera
   doesn't report the active lens's crop, so that is what the app uses there (`FocalChoice`).
@@ -47,6 +47,15 @@ jumps and stays under Strong's jitter with nominal errors, so phones with less f
 - 6.6 ms of the telephoto's readout went uncorrected: fast changes of speed leaned the picture. The rows now
   come from the lens in use (`LensView.withRowsOf`), on every phone.
 - Hand at 10x: about 1.3 degrees per second above 3 Hz. Test data of phone clips isn't in this repository.
+
+## When to leave it to the phone's stabilization (run.sh choice)
+
+- Gyro offset not measured: with the owner's hand at 10x, 5 ms leave 1.6 px and 10 ms 3 px with 1.4 jumps/s, as much
+  as the phone's Standard; with a strong tremor (4.5 degrees/s) 5 ms already leave 7 px. Android's compatibility
+  rules only recommend 100 ms or better. So phones without a measured offset keep their own (`AppStabilizerPolicy`).
+- Dim light: only for clips that start zoomed in (`HandBlur` has the derivation; not tried in dim light).
+- Zoom: no limit. A clip keeps what it starts with, and the phone's stabilization is worst in clips that zoom in later.
+  At 1x, walking (15 degrees/s per step) goes from 5.1 px to 0.2 px in the simulation, which has no parallax.
 
 ## Limits
 

@@ -6,7 +6,7 @@ package com.fearmikey.camera.domain.stabilizer
  * ms are the largest leftover shake at 10x.
  *
  * Measured per phone model from a recorded clip and its test data (tools/pan-harness/verdict.py
- * prints it). Phones that weren't measured get 0: guessing could make them worse.
+ * prints it). Phones that weren't measured keep their own stabilization (AppStabilizerPolicy).
  */
 object GyroClock {
     /**
@@ -15,6 +15,6 @@ object GyroClock {
      */
     private val LATE_MS = mapOf("Pixel 10 Pro XL" to 2.6)
 
-    /** To subtract from SensorEvent.timestamp. [model] is Build.MODEL. */
-    fun lateNanos(model: String): Long = ((LATE_MS[model] ?: 0.0) * 1e6).toLong()
+    /** To subtract from SensorEvent.timestamp, null when never measured. [model] is Build.MODEL. */
+    fun lateNanos(model: String): Long? = LATE_MS[model]?.let { (it * 1e6).toLong() }
 }

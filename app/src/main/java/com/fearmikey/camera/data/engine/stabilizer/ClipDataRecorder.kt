@@ -28,7 +28,7 @@ internal class ClipDataRecorder private constructor(
         try {
             reader.read(request, result, 1920, 1080)?.let(trace::frame)
         } catch (e: Exception) {
-            Log.w("SmoothPan", "Test data: ${e.message}")
+            Log.w("AppStabilizer", "Test data: ${e.message}")
         }
     }
 
@@ -36,7 +36,7 @@ internal class ClipDataRecorder private constructor(
         source.stop()
         thread.quitSafely()
         trace.close()
-        Log.i("SmoothPan", "Test data: ${trace.file.name}, ${trace.file.length() / 1024} KB")
+        Log.i("AppStabilizer", "Test data: ${trace.file.name}, ${trace.file.length() / 1024} KB")
     }
 
     companion object {
@@ -45,10 +45,10 @@ internal class ClipDataRecorder private constructor(
             val trace = ClipTrace.start(context, name, setting) ?: return null
             return try {
                 val reader = FrameViewReader(context.getSystemService(CameraManager::class.java), cameraId)
-                trace.phone(reader.describe(), GyroClock.lateNanos(android.os.Build.MODEL))
+                trace.phone(reader.describe(), GyroClock.lateNanos(android.os.Build.MODEL) ?: 0L)
                 ClipDataRecorder(trace, reader, context)
             } catch (e: Exception) {
-                Log.w("SmoothPan", "No test data for this clip: ${e.message}")
+                Log.w("AppStabilizer", "No test data for this clip: ${e.message}")
                 trace.close()
                 null
             }
