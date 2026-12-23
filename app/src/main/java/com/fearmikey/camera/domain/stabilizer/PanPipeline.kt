@@ -90,7 +90,9 @@ class PanPipeline(
         }
         stabilizer.addFrame(slot, nanos)
         storeNanos += output.now() - begin
-        drawDue(MAX_DRAWS)
+        // While the waiting frames are handed over ([flushStep]) the encoder is busy and each draw can
+        // wait for it: two in a row would take longer than a frame, and the camera's next one be lost.
+        drawDue(if (flushing) 1 else MAX_DRAWS)
     }
 
     /** No more look-ahead: the waiting frames go out with [flushStep], later ones as they come. */

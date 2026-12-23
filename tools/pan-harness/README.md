@@ -53,7 +53,8 @@ jumps and stays under Strong's jitter with nominal errors, so phones with less f
 - Gyro offset not measured: with the owner's hand at 10x, 5 ms leave 1.6 px and 10 ms 3 px with 1.4 jumps/s, as much
   as the phone's Standard; with a strong tremor (4.5 degrees/s) 5 ms already leave 7 px. Android's compatibility
   rules only recommend 100 ms or better. So phones without a measured offset keep their own (`AppStabilizerPolicy`).
-- Dim light: only for clips that start zoomed in (`HandBlur` has the derivation; not tried in dim light).
+- Dim light: no reason found so far. In a dim room at 10x the owner's clips blur the same (dark grooves 28-30 px wide in both)
+  and jitter the same as Strong (1.5 and 1.9 px against 1.7 and 1.8). `HandBlur` only acts beyond 10x, provisionally.
 - Zoom: no limit. A clip keeps what it starts with, and the phone's stabilization is worst in clips that zoom in later.
   At 1x, walking (15 degrees/s per step) goes from 5.1 px to 0.2 px in the simulation, which has no parallax.
 

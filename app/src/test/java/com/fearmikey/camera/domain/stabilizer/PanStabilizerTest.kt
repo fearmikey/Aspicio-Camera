@@ -237,6 +237,32 @@ class PanStabilizerTest {
         for (between in 0..3) assertEquals("$between steps", (1L..70L).map { it * 33 * ms }, stop(between))
     }
 
+    @Test fun `never two draws for one frame while stopping`() {
+        var draws = 0
+        val s = PanStabilizer(GyroTrack())
+        s.configure(1920, 1080, PictureAxes.of(matrix(0), 90))
+        val p = PanPipeline(s, 17, object : PanPipeline.Output {
+            override fun store(slot: Int) = Unit
+            override fun draw(frame: PanStabilizer.Drawn, source: FloatArray) { draws++ }
+            override fun drawDirect(nanos: Long) { draws++ }
+            override fun phase(phase: LoadGovernor.Phase, nanos: Long) = Unit
+            override fun failed(error: Exception) = throw error
+            override fun now() = 0L
+        })
+        p.start(mayGiveUp = false)
+        for (i in 1..60) p.frame(i * 33 * ms)
+        p.startFlush()
+        for (i in 61..90) {
+            draws = 0
+            p.frame(i * 33 * ms)
+            assertEquals(1, draws)
+            draws = 0
+            p.flushStep()
+            assertTrue(draws <= 1)
+        }
+        assertEquals(0, p.dropped)
+    }
+
     @Test fun `a short clip comes out whole`() = assertEquals(5, record(5).first.size)
 
     @Test fun `the shaky pan moves evenly in the finished video`() {
