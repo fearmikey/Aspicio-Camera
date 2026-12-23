@@ -120,8 +120,7 @@ internal class ViewfinderDelay(private val context: Context) {
 
     private fun busyPhone(): Boolean {
         val power = context.getSystemService(PowerManager::class.java) ?: return false
-        return power.isPowerSaveMode ||
-            (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE)
+        return power.isPowerSaveMode || power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
     }
 
     private companion object {

@@ -813,6 +813,7 @@ class CameraXProvider(
     private val viewfinderDelay = ViewfinderDelay(context)
 
     /** Main thread. Only where the app's stabilizer would be used if the gyro's lateness were known (or it is due for a look). */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun measureGyroDelay(request: android.hardware.camera2.CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
         val provider = cameraProvider ?: return
         val selector = lastCameraSelector ?: return
