@@ -69,7 +69,7 @@ internal class GuidedCalibration(private val context: Context) {
 
     /** One measurement. Its frames' thread only, unless said otherwise. */
     private inner class Run(val reader: FrameViewReader, val axes: PictureAxes, val calibratedFocus: Boolean, val trace: ClipTrace?) : GyroDelay.Rotation {
-        private val gyro = GyroTrack()
+        private val gyro = GyroTrack(GuidedDelay.GYRO_SAMPLES)
         private val device = DoubleArray(3)
         val guided = GuidedDelay(this)
         val views = java.util.concurrent.ConcurrentHashMap<Long, Pair<FrameView, Float?>>()

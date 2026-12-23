@@ -130,7 +130,7 @@ object GyroDelay {
         }
         val plusMinus = interval(f, seen, weight, turned(f.ms - 1) ?: f.turned, turned(f.ms + 1) ?: f.turned)
         if (plusMinus > maxPlusMinus) return Outcome.Refused(Reason.UNSURE, "%.1f ms +-%.1f".format(java.util.Locale.ROOT, f.ms, plusMinus))
-                val single = each.map { c -> lowest(c, c.indices.filter { !c[it].isNaN() }.minBy { c[it] }) }
+        val single = each.map { c -> lowest(c, c.indices.filter { !c[it].isNaN() }.minBy { c[it] }) }
         return Outcome.Found(f.ms, plusMinus, (m[0] + m[3]) / 2, n, explained.min(), single[0], single[1], m[0], m[3])
     }
 

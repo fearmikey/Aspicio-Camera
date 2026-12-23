@@ -191,6 +191,8 @@ class GuidedDelay(private val rotation: GyroDelay.Rotation) {
         private const val DIRECTIONS_MS = 1.0
         private const val DIRECTIONS_GAIN = 0.06
         const val LONGEST_NS = 45_000_000_000L
+        /** For [GyroTrack]: the whole session at 200 per second, since one measurement may span many bad seconds. */
+        const val GYRO_SAMPLES = 16_384
         const val MAX_EXPOSURE_NS = 25_000_000L
         private const val UNSTEADIED_NS = 5_000_000_000L
         /** Two meters and one meter. */

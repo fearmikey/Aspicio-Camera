@@ -273,6 +273,27 @@ class GyroDelayTest {
         assertEquals(GuidedDelay.Hint.MOVE_SLOWER, wild.second.groupingBy { it }.eachCount().maxBy { it.value }.key)
     }
 
+    @Test fun `a measurement interrupted for half a minute still has its gyro samples`() {
+        val s = tilting(6, 5.0, 47.0)
+        val track = GyroTrack(GuidedDelay.GYRO_SAMPLES)
+        val a = DoubleArray(3)
+        val b = DoubleArray(3)
+        for (i in 0 until 47 * 200) {
+            val t = T0 + i * 5_000_000L
+            s.rotation.at(t - 1_000_000, a)
+            s.rotation.at(t + 1_000_000, b)
+            track.add(t, ((b[0] - a[0]) / 0.002).toFloat(), ((b[1] - a[1]) / 0.002).toFloat(), ((b[2] - a[2]) / 0.002).toFloat())
+        }
+        val g = GuidedDelay { t, out -> track.rotationAt(t, out) }
+        var state: GuidedDelay.State? = null
+        for ((i, step) in s.steps().withIndex()) {
+            // Good for three seconds, dark for 26, then good again.
+            state = g.frame(GuidedDelay.Frame(step.to, step.takeIf { i > 10 }, 60, if (i in 90..870) 40_000_000L else 8_000_000L, true))
+            if (state !is GuidedDelay.State.Measuring) break
+        }
+        assertTrue("$state ${g.notes}", state is GuidedDelay.State.Done && abs(state.lateMs - 5) < 1)
+    }
+
     @Test fun `one to two meters is only worth a hint`() {
         val (state, hints) = session(tilting(5, 5.0, 25.0)) { _, x -> GuidedDelay.Frame(x.nanos, x.step, x.blocks, x.exposureNanos, true, 0.8f) }
         assertEquals(GuidedDelay.Hint.TOO_CLOSE, hints.last())
