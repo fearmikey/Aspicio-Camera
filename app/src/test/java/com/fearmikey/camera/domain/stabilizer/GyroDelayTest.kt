@@ -292,6 +292,7 @@ class GyroDelayTest {
             if (state !is GuidedDelay.State.Measuring) break
         }
         assertTrue("$state ${g.notes}", state is GuidedDelay.State.Done && abs(state.lateMs - 5) < 1)
+        assertTrue("${g.notes}", g.notes.none { "gyro gaps" in it })
     }
 
     @Test fun `one to two meters is only worth a hint`() {
