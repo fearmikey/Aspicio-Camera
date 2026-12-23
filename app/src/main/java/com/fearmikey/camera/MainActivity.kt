@@ -145,6 +145,7 @@ import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
 import com.fearmikey.camera.data.repository.MediaRepository
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.ui.settings.SettingsSheet
+import com.fearmikey.camera.domain.model.FreezeWatch
 import com.fearmikey.camera.domain.model.ViewfinderWatchdog
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -581,6 +582,8 @@ fun CameraScreen(
                     camera2VideoMode = CameraModes.isCamera2Video(uiState.currentMode),
                 ),
                 onViewfinderStalled = { viewModel.restartViewfinder() },
+                deliveredFrames = viewModel::deliveredFrames,
+                cameraBusy = uiState.isRecording || uiState.isProcessing || uiState.isPanoramaCapturing || uiState.astroSession != null,
                 aspectRatio = uiState.userPreferences.aspectRatio,
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
@@ -1248,6 +1251,10 @@ fun CameraPreview(
     camera2HoldsCamera: Boolean = false,
     /** The viewfinder stayed black while CameraX should be streaming: restart the camera. */
     onViewfinderStalled: () -> Unit = {},
+    /** Viewfinder frames the camera has delivered so far. */
+    deliveredFrames: () -> Long = { 0L },
+    /** Recording or capturing: the camera must not be restarted. */
+    cameraBusy: Boolean = false,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -1324,6 +1331,19 @@ fun CameraPreview(
         if (ViewfinderWatchdog.shouldRestart(streaming, watchdogExpected, ViewfinderWatchdog.STALL_MS, watchdogRestarts)) {
             watchdogRestarts++
             latestOnStalled()
+        }
+    }
+    // The same when it counts as streaming but the camera delivers nothing: a frozen picture.
+    val freezeWatch = remember { FreezeWatch() }
+    val latestFrames by rememberUpdatedState(deliveredFrames)
+    val latestBusy by rememberUpdatedState(cameraBusy)
+    LaunchedEffect(streaming, watchdogExpected) {
+        while (streaming && watchdogExpected) {
+            delay(FreezeWatch.TICK_MS.milliseconds)
+            if (freezeWatch.tick(latestFrames(), watching = !latestBusy)) {
+                android.util.Log.w("CameraPreview", "Viewfinder frozen: no camera frame for ${ViewfinderWatchdog.STALL_MS} ms")
+                latestOnStalled()
+            }
         }
     }
 
