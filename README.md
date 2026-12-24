@@ -16,7 +16,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
   | `Camera-<version>-x86.apk` | 32-bit Intel/AMD devices and emulators. |
 
   The APKs are split by ABI because the native libraries (OpenCV, ONNX Runtime) would make a universal APK several times larger. If you're unsure which one your phone needs, an app such as [CPU Info](https://f-droid.org/packages/com.kgurgul.cpuinfo/) or `adb shell getprop ro.product.cpu.abi` shows it.
-- **F-Droid**: the app has been submitted to F-Droid ([inclusion request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/58968)) but isn't available there yet. Once it is, F-Droid installs the right APK for your phone automatically and keeps it updated. F-Droid will publish the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
+- **F-Droid**: the app has been submitted to F-Droid ([inclusion request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/58968)) but isn't available there yet. Once it is, F-Droid installs the right APK for your phone automatically and keeps it updated. F-Droid will only carry the two ARM versions; for Intel/AMD devices, use the GitHub APKs. F-Droid will publish the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
 
 ## Features
 
