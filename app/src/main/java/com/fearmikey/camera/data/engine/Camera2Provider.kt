@@ -33,7 +33,6 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import android.media.ExifInterface
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
@@ -1157,14 +1156,14 @@ class Camera2Provider(
 
     /** What one frame of a stack was shot with, as EXIF attributes for the merged photo. */
     private fun exposureExif(result: CaptureResult): Map<String, String> = buildMap {
-        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let { put(ExifInterface.TAG_EXPOSURE_TIME, (it / 1e9).toString()) }
+        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let { put("ExposureTime", (it / 1e9).toString()) }
         result[CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
             val boost = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
             // The tag is 16 bits wide.
-            put(ExifInterface.TAG_ISO_SPEED_RATINGS, (iso.toLong() * boost / 100).coerceAtMost(65_535).toString())
+            put("ISOSpeedRatings", (iso.toLong() * boost / 100).coerceAtMost(65_535).toString())
         }
-        result[CaptureResult.LENS_APERTURE]?.let { put(ExifInterface.TAG_F_NUMBER, it.toString()) }
-        result[CaptureResult.LENS_FOCAL_LENGTH]?.let { put(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).toLong()}/1000") }
+        result[CaptureResult.LENS_APERTURE]?.let { put("FNumber", it.toString()) }
+        result[CaptureResult.LENS_FOCAL_LENGTH]?.let { put("FocalLength", "${(it * 1000).toLong()}/1000") }
     }
 
     /** Applies [plan] (AE off). The post-RAW boost is always set explicitly when supported. */
