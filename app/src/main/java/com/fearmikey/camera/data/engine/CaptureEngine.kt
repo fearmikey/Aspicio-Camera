@@ -144,9 +144,10 @@ interface CaptureEngine {
 
     /**
      * Night only: the merge so far (main thread), small, upright in portrait and not mirrored,
-     * after each frame that joined it. The viewfinder shows it instead of the raw dark frames.
+     * as frames join it (NightPreviewPacer: fewer on slow phones). The viewfinder shows it instead
+     * of the raw dark frames. Not rendered while [isShown] (any thread) says that nothing shows it.
      */
-    fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit)
+    fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit)
 
     /**
      * Ends the frame burst of the running multi-frame capture now and merges what it has (a

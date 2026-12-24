@@ -58,6 +58,7 @@ import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.NightPreviewPacer
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -112,6 +113,7 @@ class Camera2Provider(
 
     @Volatile private var progressListener: ((Float) -> Unit)? = null
     @Volatile private var nightPreviewListener: ((android.graphics.Bitmap) -> Unit)? = null
+    @Volatile private var nightPreviewShown: () -> Boolean = { true }
 
     private fun reportProgress(progress: Float) {
         progressListener?.invoke(progress.coerceIn(0f, 1f))
@@ -835,6 +837,8 @@ class Camera2Provider(
         var burstSession: CameraCaptureSession? = null
         var plannedFrameMs = 0L
         var referenceAtMs = 0L
+        var burstStartMs = 0L
+        var previewPacer: NightPreviewPacer? = null
         val reportStage = { stage: CaptureStage -> stageListener?.invoke(stage) }
         // Night: the countdown appears at the shutter press with the planned burst time and holds
         // while the camera meters (the plan's own estimate follows once the burst starts).
@@ -885,6 +889,9 @@ class Camera2Provider(
                     TAG, "${kind.label}: ${stacker.frameCount} merged, $dropped lost, " +
                         "burst span ${(lastTimestamp - firstTimestamp) / 1_000_000} ms"
                 )
+                previewPacer?.let {
+                    Log.i(TAG, "Night: ${it.count} previews, slowest ${it.slowestMs} ms, added about ${it.delayMs} ms")
+                }
                 val result = stacker.finish(rotation, digitalGain, maxMergeGain)
                     ?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
                     ?.let { finishBitmap(it, chars) }
@@ -920,6 +927,7 @@ class Camera2Provider(
                 probe(image) // closes the image
                 return@setOnImageAvailableListener
             }
+            val mergeStartMs = android.os.SystemClock.elapsedRealtime()
             stacker.addFrame(image) // closes the image
             received++
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * received / expected)
@@ -932,11 +940,15 @@ class Camera2Provider(
                 reportStage(CaptureStage(CapturePhase.EXPOSING, left * frameMs.coerceAtLeast(1L)))
             }
             // The merge so far, for the viewfinder (Night).
-            if (kind == StackKind.NIGHT && !done && left > 0) {
-                nightPreviewListener?.let { show ->
-                    val upright = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
-                    stacker.preview(upright, digitalGain, maxMergeGain)?.let(show)
-                }
+            val pacer = previewPacer
+            val show = nightPreviewListener
+            val mergeMs = nowMs - mergeStartMs
+            if (pacer != null && show != null && left > 0 && received >= NightExposure.UNALIGNED_FRAMES &&
+                nightPreviewShown() && pacer.wants(mergeMs, nowMs - burstStartMs)
+            ) {
+                val upright = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
+                stacker.preview(upright, digitalGain, maxMergeGain)?.let(show)
+                pacer.rendered(android.os.SystemClock.elapsedRealtime() - nowMs, mergeMs)
             }
             maybeFinish()
         }, backgroundHandler)
@@ -1011,6 +1023,12 @@ class Camera2Provider(
                             NightExposure.FRAME_PACE_NS,
                         ) / 1_000_000
                         burstSession = session
+                        burstStartMs = android.os.SystemClock.elapsedRealtime()
+                        if (night) {
+                            previewPacer = NightPreviewPacer(
+                                maxOf(plan?.frameDurationNs ?: meter.exposureNs ?: 0L, minFrameDurationNs(chars, size)) / 1_000_000
+                            )
+                        }
                         val remaining = expected - received - dropped
                         if (remaining <= 0) {
                             maybeFinish()
@@ -2433,7 +2451,8 @@ class Camera2Provider(
     }
 
     /** Called on the Camera2 background thread, like the progress listener. Night only. */
-    override fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit) {
+    override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) {
+        nightPreviewShown = isShown
         nightPreviewListener = listener
     }
 

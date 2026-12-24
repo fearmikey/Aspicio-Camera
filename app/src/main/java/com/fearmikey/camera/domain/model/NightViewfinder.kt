@@ -16,4 +16,11 @@ object NightViewfinder {
     fun fpsRange(ranges: List<Pair<Int, Int>>): Pair<Int, Int>? =
         ranges.filter { (lower, upper) -> lower >= MIN_FPS && upper in 24..30 }
             .minWithOrNull(compareBy({ it.first }, { -it.second }))
+
+    /**
+     * Whether an opened camera has to be asked for the low-light boost again: only in the modes
+     * that use it, when CameraX has it off ([boostOff]) and the torch doesn't rule it out.
+     */
+    fun reappliesBoost(mode: CameraMode, torchOn: Boolean, boostOff: Boolean): Boolean =
+        boostOff && !torchOn && CameraModes.brightensViewfinder(mode)
 }
