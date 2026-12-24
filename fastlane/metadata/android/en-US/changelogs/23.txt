@@ -1,0 +1,6 @@
+• Steadier 10x video: Standard can use the app's own stabilizer (Pixel 10 Pro XL; other phones after a short calibration)
+• Smoother zoom while recording
+• Sharper 10x photos with Zoom Enhance on
+• Fixed: sound cut short on slow phones, camera freeze after quick mode switches
+• Runs better on phones with less memory; no lost photos when it runs out
+• Quiet What's new notification after updates (optional)
