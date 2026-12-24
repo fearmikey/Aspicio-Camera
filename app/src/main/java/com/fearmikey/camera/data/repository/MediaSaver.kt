@@ -39,6 +39,8 @@ class MediaSaver(private val context: Context) {
         userComment: String? = null,
         takenAt: Long = System.currentTimeMillis(),
         depth: DepthAttachment? = null,
+        /** Clockwise turn left to the EXIF orientation: [bitmap] isn't upright (no memory to turn it). */
+        rotationDegrees: Int = 0,
     ): Uri? {
         val now = takenAt
         val name = "${prefix}_" + FILE_DATE.format(Date(now))
@@ -57,7 +59,7 @@ class MediaSaver(private val context: Context) {
                     throw IllegalStateException("JPEG compression failed")
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
-            writeExif(uri, now, location, userComment)
+            writeExif(uri, now, location, userComment, rotationDegrees)
             if (depth != null) embedDepth(uri, depth)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri

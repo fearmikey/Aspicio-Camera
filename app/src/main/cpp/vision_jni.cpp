@@ -19,6 +19,7 @@
 #include "NightMerge.hpp"
 #include "PalmDetector.hpp"
 #include "PalmHeuristic.hpp"
+#include "PictureMotion.hpp"
 #include "PortraitDepthNet.hpp"
 #include "PortraitEngine.hpp"
 #include "PortraitSegNet.hpp"
@@ -26,6 +27,9 @@
 #include "ZoomBurst.hpp"
 #include "ZoomEnhanceNet.hpp"
 
+#include <malloc.h>
+
+#include <new>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1006,21 +1010,30 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPo
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-// The depth model (ONNX Runtime, PortraitDepthNet.cpp): both the photo's and the viewfinder's
-// session from the one file; ONNX Runtime copies what it keeps, so the buffer can be dropped.
+// The depth model (ONNX Runtime, PortraitDepthNet.cpp): the viewfinder's session (`preview`) or
+// the photo's; ONNX Runtime copies what it keeps, so the buffer can be dropped.
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadPortraitDepthModel(
-        JNIEnv* env, jobject, jobject model) {
+        JNIEnv* env, jobject, jobject model, jboolean preview) {
     const void* bytes = model ? env->GetDirectBufferAddress(model) : nullptr;
     const jlong size = bytes ? env->GetDirectBufferCapacity(model) : 0;
     const auto t0 = std::chrono::steady_clock::now();
-    const bool ok = size > 0 && portrait::loadDepthModel(static_cast<const char*>(bytes), static_cast<size_t>(size));
+    const auto load = preview ? portrait::loadPreviewDepthModel : portrait::loadCaptureDepthModel;
+    const bool ok = size > 0 && load(static_cast<const char*>(bytes), static_cast<size_t>(size));
     if (ok) {
-        LOGI("Portrait: depth model loaded in %.0f ms", millisSince(t0));
+        LOGI("Portrait: %s depth model loaded in %.0f ms", preview ? "viewfinder" : "photo", millisSince(t0));
     } else {
         LOGE("Portrait: depth model failed to load (%lld bytes)", static_cast<long long>(size));
     }
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// Frees Portrait's networks (waits for runs in progress) and hands the memory back to Android.
+JNIEXPORT void JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeUnloadPortraitModels(JNIEnv*, jobject) {
+    portrait::unloadDepthModel();
+    portrait::unloadSegmentationModel();
+    mallopt(M_PURGE, 0);
 }
 
 namespace {
@@ -1321,7 +1334,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomEn
 JNIEXPORT jint JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortraitBokeh(
         JNIEnv* env, jobject, jobject bitmap, jfloatArray faceBoxes, jfloat strength, jfloat focusX, jfloat focusY,
-        jfloatArray depthOut, jint depthWidth, jint depthHeight) {
+        jfloatArray depthOut, jint depthWidth, jint depthHeight, jboolean freeDepthNetwork) {
     // A held tap (normalized); NaN = none.
     const bool tapped = std::isfinite(focusX) && std::isfinite(focusY);
     const cv::Point2f focusPoint(tapped ? focusX : 0.f, tapped ? focusY : 0.f);
@@ -1337,6 +1350,11 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
         const auto t1 = std::chrono::steady_clock::now();
         const cv::Mat disparity = portrait::relativeDisparity(bmp.mat());
         const double depthMs = millisSince(t1);
+        if (freeDepthNetwork) {
+            // The network (about 270 MB) and the blur (about 150 MB) never at the same time.
+            portrait::unloadDepthModel();
+            mallopt(M_PURGE, 0);
+        }
         // "Save depth for other apps": the same depth, stretched back to the photo's shape
         // (depthWidth x depthHeight, row-major), before renderBokeh blurs the frame it came from.
         bool depthExported = false;
@@ -1814,4 +1832,56 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
     delete reinterpret_cast<zoomsr::BurstMerger*>(ptr);
 }
 
-}  // extern "C"
+}  // extern "C"// ---- Gyro delay (PictureMotion.cpp): how far the picture moved between small gray frames
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMotionShrink(
+        JNIEnv* env, jobject, jobject rgba, jint width, jint height, jint rowStride, jbyteArray out, jint outWidth,
+        jint outHeight) {
+    auto* pixels = static_cast<uint8_t*>(rgba ? env->GetDirectBufferAddress(rgba) : nullptr);
+    if (!pixels || !out || width < 16 || height < 16 || rowStride < width * 4) return JNI_FALSE;
+    if (env->GetDirectBufferCapacity(rgba) < static_cast<jlong>(rowStride) * (height - 1) + width * 4LL) return JNI_FALSE;
+    try {
+        cv::Mat small;
+        motion::shrink(cv::Mat(height, width, CV_8UC4, pixels, static_cast<size_t>(rowStride)), small);
+        if (small.cols != outWidth || small.rows != outHeight || !small.isContinuous() ||
+            env->GetArrayLength(out) != small.cols * small.rows) return JNI_FALSE;
+        env->SetByteArrayRegion(out, 0, small.cols * small.rows, reinterpret_cast<const jbyte*>(small.data));
+        return JNI_TRUE;
+    } catch (const std::exception& e) {
+        LOGE("Picture motion: shrink failed: %s", e.what());
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMotionCreate(JNIEnv*, jobject) {
+    return reinterpret_cast<jlong>(new (std::nothrow) motion::Tracker());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMotionNext(
+        JNIEnv* env, jobject, jlong ptr, jbyteArray gray, jint width, jint height, jfloatArray out) {
+    auto* tracker = reinterpret_cast<motion::Tracker*>(ptr);
+    if (!tracker || !gray || !out || width < 16 || height < 16 || env->GetArrayLength(gray) != width * height ||
+        env->GetArrayLength(out) < 5) return JNI_FALSE;
+    try {
+        cv::Mat frame(height, width, CV_8UC1);
+        env->GetByteArrayRegion(gray, 0, width * height, reinterpret_cast<jbyte*>(frame.data));
+        motion::Shift shift;
+        const bool ok = tracker->next(frame, shift);
+        const jfloat v[5] = {shift.dx, shift.dy, shift.turn, shift.growth, static_cast<jfloat>(shift.blocks)};
+        env->SetFloatArrayRegion(out, 0, 5, v);
+        return ok ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& e) {
+        LOGE("Picture motion failed: %s", e.what());
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMotionRelease(JNIEnv*, jobject, jlong ptr) {
+    delete reinterpret_cast<motion::Tracker*>(ptr);
+}
+
+

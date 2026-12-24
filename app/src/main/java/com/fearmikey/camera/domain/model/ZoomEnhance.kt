@@ -39,14 +39,29 @@ enum class ZoomEnhanceDenoise(val label: String, val strength: Float) {
     HIGH("High", 0.5f),
 }
 
-/** What [ZoomEnhance.autoDetail] looks at; read from the system by the data layer. */
+/** What [ZoomEnhance.autoDetail] and [DeviceLimits.of] look at; read from the system by the data layer. */
 data class DeviceSpecs(
     val totalRamBytes: Long,
     val cpuCores: Int,
     /** Build.VERSION.MEDIA_PERFORMANCE_CLASS (0 when the phone declares none or before Android 12). */
     val mediaPerformanceClass: Int,
     val isLowRamDevice: Boolean,
-)
+    /** Java heap Android gives an app, in MB (0 = unknown). */
+    val memoryClassMb: Int = 0,
+) {
+    fun encode(): String = listOf(totalRamBytes, cpuCores, mediaPerformanceClass, isLowRamDevice, memoryClassMb).joinToString(";")
+
+    companion object {
+        /** [encode]'s text read back; null when it is anything else. */
+        fun decode(text: String?): DeviceSpecs? {
+            val p = text?.split(';')?.takeIf { it.size == 5 } ?: return null
+            return DeviceSpecs(
+                p[0].toLongOrNull() ?: return null, p[1].toIntOrNull() ?: return null, p[2].toIntOrNull() ?: return null,
+                p[3].toBooleanStrictOrNull() ?: return null, p[4].toIntOrNull() ?: return null,
+            )
+        }
+    }
+}
 
 /**
  * One photo's enhancement: the network input size (the photo is resized to it, upscaled 4x

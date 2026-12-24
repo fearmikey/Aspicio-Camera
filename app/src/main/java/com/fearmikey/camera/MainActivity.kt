@@ -112,6 +112,9 @@ import com.fearmikey.camera.ui.camera.detectViewfinderTaps
 import com.fearmikey.camera.ui.camera.formatZoom
 import com.fearmikey.camera.data.engine.CameraXProvider
 import com.fearmikey.camera.data.engine.DeviceChecker
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
+import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
+import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.domain.model.CameraShortcut
 import com.fearmikey.camera.ui.onboarding.OnboardingScreen
 import com.fearmikey.camera.data.engine.Camera2Provider
@@ -290,7 +293,7 @@ open class MainActivity : ComponentActivity() {
             if ((event?.repeatCount ?: 0) > 0 &&
                 viewModel.uiState.value.userPreferences.volumeKeyAction == com.fearmikey.camera.domain.model.VolumeKeyAction.SHUTTER
             ) return true
-            if (viewModel.onVolumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP)) return true
+            if (viewModel.onVolumeKey(up = keyCode == KeyEvent.KEYCODE_VOLUME_UP, held = (event?.repeatCount ?: 0) > 0)) return true
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -442,7 +445,19 @@ private fun SetupScreen(viewModel: CameraViewModel) {
         viewModel.uiState.map { it.userPreferences }.distinctUntilChanged()
     }.collectAsState(initial = viewModel.uiState.value.userPreferences)
     val deviceCheck by viewModel.deviceCheck.collectAsState()
+    // The optional calibration of stabilization, where it can make a difference and the phone is fast enough.
+    val context = LocalContext.current
+    val speed by AppStabilizerCheck.speed.collectAsState()
+    val calibrations by GyroDelays.changes.collectAsState()
+    val calibrationUseful by produceState(false) {
+        value = withContext(Dispatchers.IO) { CalibrationOffer.possible(context) && CalibrationOffer.useful(context) }
+        if (value) AppStabilizerCheck.request(context, delayMs = 500)
+    }
+    val calibrated = remember(calibrations) { CalibrationOffer.done(context) != null }
     OnboardingScreen(
+        calibrationOffered = calibrationUseful && CalibrationOffer.fastEnough(context, speed),
+        calibrated = calibrated,
+        onCalibrate = { StabilizerCalibrationActivity.open(context) },
         locationTagging = prefs.locationTagging,
         zoomEnhance = prefs.zoomEnhance,
         deviceCheck = deviceCheck,
@@ -587,8 +602,9 @@ fun CameraScreen(
                 aspectRatio = uiState.userPreferences.aspectRatio,
                 // The flow's value, not the Compose state: it is current even between frames, so
                 // several pinch events in one frame each build on the previous one.
-                zoomLevel = { viewModel.zoomState.value.level },
+                zoomLevel = { viewModel.pinchZoomBase },
                 viewfinderCrop = viewModel.viewfinderCrop,
+                recordingCrop = viewModel.recordingCrop,
                 isFrontCamera = uiState.isFrontCamera,
                 gridMode = uiState.userPreferences.gridMode,
                 showLeveler = uiState.userPreferences.showLeveler,
@@ -899,8 +915,8 @@ fun CameraScreen(
                 },
                 zoomLevel = { zoomState.value.level },
                 zoomPresets = uiState.zoomPresets,
-                // Presets glide to the new zoom (pinch stays immediate via setZoom).
-                onZoomChanged = { viewModel.animateZoomTo(it) },
+                // Presets glide to the new zoom (pinch goes through setZoom).
+                onZoomChanged = { viewModel.selectZoomPreset(it) },
                 zoomTarget = { zoomState.value.target },
                 // During a panorama sweep only the shutter stays; Camera2 recordings (slow
                 // motion, time lapse) fix the zoom when they start.
@@ -1197,6 +1213,8 @@ fun CameraPreview(
      * TextureView, no recomposition), and taps are mapped back into the uncropped frame.
      */
     viewfinderCrop: StateFlow<Float> = NoViewfinderCrop,
+    /** Closer still, to show what the app's stabilizer records (CaptureEngine.recordingCrop, 1 = no difference). */
+    recordingCrop: StateFlow<Float> = NoViewfinderCrop,
     isFrontCamera: Boolean,
     gridMode: com.fearmikey.camera.domain.model.GridMode,
     showLeveler: Boolean,
@@ -1269,7 +1287,10 @@ fun CameraPreview(
     var totalDragX by remember { mutableFloatStateOf(0f) }
     val focusState by focusFlow.collectAsState()
     // Read in the draw phase (graphicsLayer) and in the tap mapping, not during composition.
-    val cropState = viewfinderCrop.collectAsState()
+    val zoomCrop = viewfinderCrop.collectAsState()
+    val videoCrop = recordingCrop.collectAsState()
+    val shownVideoCrop = animateFloatAsState(videoCrop.value, label = "recordingCrop")
+    val cropState = remember { derivedStateOf { zoomCrop.value * shownVideoCrop.value } }
 
     // While the camera rebinds (camera flip, Portrait/Panorama, returning from a Night/HDR
     // burst) PreviewView would freeze or go black. Hold a blurred copy of the last frame and
@@ -1486,7 +1507,7 @@ fun CameraPreview(
                 faceUp = faceUp,
                 modifier = Modifier.fillMaxSize()
             )
-            ExtendedZoomHint(cropState, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+            ExtendedZoomHint(zoomCrop, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
             viewfinderOverlay()
 
             focusState?.let { focus ->

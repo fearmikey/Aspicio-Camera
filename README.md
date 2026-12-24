@@ -16,7 +16,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
   | `Camera-<version>-x86.apk` | 32-bit Intel/AMD devices and emulators. |
 
   The APKs are split by ABI because the native libraries (OpenCV, ONNX Runtime) would make a universal APK several times larger. If you're unsure which one your phone needs, an app such as [CPU Info](https://f-droid.org/packages/com.kgurgul.cpuinfo/) or `adb shell getprop ro.product.cpu.abi` shows it.
-- **F-Droid**: the app has been submitted to F-Droid ([inclusion request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/58968)) but isn't available there yet. Once it is, F-Droid installs the right APK for your phone automatically and keeps it updated. F-Droid will publish the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
+- **F-Droid**: the app has been submitted to F-Droid ([inclusion request](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/58968)) but isn't available there yet. Once it is, F-Droid installs the right APK for your phone automatically and keeps it updated. F-Droid will only carry the two ARM versions; for Intel/AMD devices, use the GitHub APKs. F-Droid will publish the same signed APKs as the GitHub releases, so you can switch between the two without reinstalling.
 
 ## Features
 
@@ -36,7 +36,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
-- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
+- **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong; Standard uses the app's own gyro stabilizer where the phone is suited to it), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
 - **Save depth for other apps**: Portrait photos can carry their depth map and the unblurred photo (Dynamic Depth), so gallery apps can change the blur later.
