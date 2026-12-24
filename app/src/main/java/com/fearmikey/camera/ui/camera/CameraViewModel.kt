@@ -815,8 +815,8 @@ class CameraViewModel(
         val prefs = state.userPreferences
         val raw = prefs.saveMode == ImageSaveMode.RAW_JPEG
         val unavailable = when {
-            prefs.hdrPhoto && raw -> "HDR and RAW aren't"
-            prefs.hdrPhoto -> "HDR isn't"
+            prefs.hdrPhotoActive && raw -> "HDR and RAW aren't"
+            prefs.hdrPhotoActive -> "HDR isn't"
             raw -> "RAW isn't"
             else -> return
         }

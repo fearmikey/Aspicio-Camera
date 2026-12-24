@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -463,13 +464,16 @@ fun MoreSettings(
             )
             ToggleIconRow(
                 label = "HDR",
-                checked = userPreferences.hdrPhoto,
+                checked = userPreferences.hdrPhotoActive,
+                enabled = userPreferences.limits.hdr != FeatureLevel.OFF,
                 offIcon = Icons.Default.HdrOff,
                 onIcon = Icons.Default.HdrOn,
                 caption = when {
+                    userPreferences.limits.hdr == FeatureLevel.OFF -> "Needs more memory than this phone has"
                     !userPreferences.hdrPhoto -> null
                     userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> "Not used with RAW + JPEG"
                     modeCaps.hdrPausedByFlash -> "Not used while the flash is on"
+                    userPreferences.limits.hdr == FeatureLevel.LIGHT -> "4 MP photos, to save memory"
                     else -> null
                 },
                 onCheckedChange = onHdrToggle,
@@ -526,6 +530,7 @@ fun <T> SettingRowWithIcons(
     onOptionSelected: (T) -> Unit,
     optionDescription: (T) -> String,
     caption: String? = null,
+    enabled: Boolean = true,
     iconProvider: @Composable (T, Color, Color) -> Unit,
 ) {
     Row(
@@ -540,10 +545,11 @@ fun <T> SettingRowWithIcons(
                 Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.alpha(if (enabled) 1f else 0.4f)) {
             options.forEach { option ->
                 OptionButton(
                     selected = option == currentValue,
+                    enabled = enabled,
                     description = optionDescription(option),
                     onClick = { onOptionSelected(option) },
                 ) { content, container -> iconProvider(option, content, container) }
@@ -561,6 +567,7 @@ private fun ToggleIconRow(
     onIcon: ImageVector,
     onCheckedChange: (Boolean) -> Unit,
     caption: String? = null,
+    enabled: Boolean = true,
 ) {
     SettingRowWithIcons(
         label = label,
@@ -570,6 +577,7 @@ private fun ToggleIconRow(
         options = listOf(false, true),
         onOptionSelected = onCheckedChange,
         optionDescription = { if (it) "$label on" else "$label off" },
+        enabled = enabled,
         iconProvider = { on, tint, _ -> OptionIcon(if (on) onIcon else offIcon, tint) },
     )
 }
@@ -578,6 +586,7 @@ private fun ToggleIconRow(
 private fun OptionButton(
     selected: Boolean,
     description: String,
+    enabled: Boolean,
     onClick: () -> Unit,
     content: @Composable (Color, Color) -> Unit,
 ) {
@@ -600,7 +609,7 @@ private fun OptionButton(
                 role = Role.RadioButton
                 this.selected = selected
             }
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         content(tint, container)

@@ -3,6 +3,7 @@ package com.fearmikey.camera
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import com.fearmikey.camera.data.engine.processing.PortraitNetworks
 import com.fearmikey.camera.data.repository.LauncherIconSwitcher
 
 class CameraApp : Application() {
@@ -11,15 +12,17 @@ class CameraApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PortraitNetworks.attach(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
 
             override fun onActivityStarted(activity: Activity) {
-                started++
+                if (started++ == 0) PortraitNetworks.setForeground(true)
             }
 
             override fun onActivityStopped(activity: Activity) {
                 started = (started - 1).coerceAtLeast(0)
+                if (started == 0) PortraitNetworks.setForeground(false)
                 // Not on a rotation: the activity starts again right away.
                 if (started == 0 && !activity.isChangingConfigurations) iconSwitcher.applyPending()
             }
@@ -30,5 +33,10 @@ class CameraApp : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        PortraitNetworks.onTrimMemory(level)
     }
 }

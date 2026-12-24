@@ -35,6 +35,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.DocumentScanner
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
+import com.fearmikey.camera.data.engine.processing.PortraitNetworks
 import com.fearmikey.camera.data.engine.processing.PanoramaFrameAnalyzer
 import com.fearmikey.camera.data.engine.processing.PanoramaSession
 import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
@@ -48,6 +49,7 @@ import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.data.repository.UnderwaterPhoto
 import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.PanoramaProgress
@@ -461,6 +463,8 @@ class CameraXProvider(
         // a frame still in the works cannot reappear after the clear.
         portraitAnalyzer?.close()
         portraitAnalyzer = null
+        PortraitNetworks.setOpen(wantPortraitFaces, currentPrefs.limits.portraitKeepMs)
+        if (spec.video) PortraitNetworks.makeRoom()
         portraitFacesListener?.let { l -> mainExecutor.execute { l(PortraitFaceFrame.EMPTY) } }
         if (wantGesture || wantCodes || wantPortraitFaces || wantDocuments) {
             gestureAnalyzer?.close()
@@ -482,7 +486,10 @@ class CameraXProvider(
                 prepareBlur = { processor.preparePortrait() },
                 blurStrength = { PortraitAperture.blurStrength(currentPrefs.portraitAperture) },
                 // The depth network, about once a second, grades it by distance like the photo.
-                prepareDepth = { processor.preparePortraitDepth() },
+                // Not where memory or cores are short: people are then blurred around evenly.
+                prepareDepth = if (currentPrefs.limits.portraitDepth == FeatureLevel.FULL) {
+                    { processor.preparePortraitDepth() }
+                } else null,
                 performanceHints = context.getSystemService(android.os.PerformanceHintManager::class.java),
                 // A photo being blurred needs the cores (and OpenCV's worker threads) more.
                 paused = { pendingPortraits.get() > 0 },
@@ -565,6 +572,8 @@ class CameraXProvider(
             // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
+                // Its own threads, or the encoders wait for the main thread and lose sound.
+                .setExecutor(RecorderExecutor.shared)
                 .build()
             return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)
@@ -2252,12 +2261,15 @@ class CameraXProvider(
 
     /**
      * Captures in memory, decodes, and returns an upright bitmap (mirrored for selfies if
-     * requested), downscaled in the same pass to at most [maxPixels].
+     * requested), downscaled in the same pass to at most [maxPixels]. The frame stays open until
+     * the bitmap is ready, so that a shot without enough memory still has its JPEG.
      */
     private fun captureUprightBitmap(
         onBitmap: suspend (Bitmap) -> Unit,
         onError: (Exception) -> Unit,
         maxPixels: Long = Long.MAX_VALUE,
+        /** Memory ran out before the bitmap was ready: saves the camera's JPEG instead. Null = the shot fails. */
+        onOutOfMemory: (suspend (ImageProxy) -> Unit)? = null,
     ) {
         val capture = imageCapture ?: run {
             setShutterDone()
@@ -2269,10 +2281,9 @@ class CameraXProvider(
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
                 scope.launch(Dispatchers.Default) {
-                    try {
+                    val ready = try {
                         val raw = image.toBitmap()
                         val rotation = image.imageInfo.rotationDegrees
-                        image.close()
                         val pixels = raw.width.toLong() * raw.height
                         val scale = if (pixels > maxPixels) {
                             kotlin.math.sqrt(maxPixels.toDouble() / pixels).toFloat()
@@ -2286,9 +2297,21 @@ class CameraXProvider(
                             Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
                                 .also { if (it !== raw) raw.recycle() }
                         } else raw
-                        onBitmap(cropToViewfinder(upright))
+                        cropToViewfinder(upright)
                     } catch (e: Exception) {
+                        withContext(Dispatchers.Main) { onError(e) }
+                        null
+                    } catch (e: OutOfMemoryError) {
+                        Log.e(TAG, "No memory to decode the photo", e)
+                        if (onOutOfMemory != null) onOutOfMemory(image)
+                        else withContext(Dispatchers.Main) { onError(Exception("Not enough memory", e)) }
+                        null
+                    } finally {
                         image.close()
+                    }
+                    try {
+                        if (ready != null) onBitmap(ready)
+                    } catch (e: Exception) {
                         withContext(Dispatchers.Main) { onError(e) }
                     }
                 }
@@ -2305,7 +2328,8 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
-        val saveDepth = currentPrefs.portraitSaveDepth
+        val saveDepth = currentPrefs.portraitSaveDepthActive
+        val depthLevel = currentPrefs.limits.portraitDepth
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
         // A held tap picks the subject when there is no face (a pet beside the middle of the frame).
@@ -2323,6 +2347,8 @@ class CameraXProvider(
             // the app (or swiping it away) right after the shot doesn't lose it.
             val appContext = context.applicationContext
             com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
+            // Also while it waits for the photo before it.
+            PortraitNetworks.shotStarted()
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
             val uri = try {
                 portraitQueue.withLock {
@@ -2340,13 +2366,20 @@ class CameraXProvider(
                     }
                     // "Save depth for other apps": the unblurred photo goes into the depth photo,
                     // so it is encoded before the blur (which works on the bitmap in place).
-                    val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
+                    val originalJpeg = if (saveDepth) {
+                        try {
+                            jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY)
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "Portrait depth: no memory for the photo without blur", e)
+                            null
+                        }
+                    } else null
                     val depthBuffer = if (saveDepth) {
                         val (w, h) = DynamicDepth.depthSize(bitmap.width, bitmap.height)
                         PortraitSegmenter.DepthBuffer(w, h)
                     } else null
                     val started = SystemClock.elapsedRealtime()
-                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer)
+                    val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer, depthLevel)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
                     val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
@@ -2370,12 +2403,38 @@ class CameraXProvider(
                 }
             } finally {
                 pendingPortraits.decrementAndGet()
+                PortraitNetworks.shotDone()
                 com.fearmikey.camera.BackgroundSaveService.release(appContext)
             }
             withContext(Dispatchers.Main) {
                 if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save portrait"))
             }
-        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS)
+        }, onError = onError, maxPixels = PORTRAIT_MAX_PIXELS, onOutOfMemory = { image ->
+            saveUnprocessed(image, "PORTRAIT", location, shutterAt, onSuccess, onError, currentPrefs.mirrorSelfies && isFrontCamera)
+        })
+    }
+
+    /**
+     * The photo of a shot that ran out of memory: the camera's own JPEG from [image] (the caller
+     * closes it), full size and as the sensor delivered it, without the app's processing.
+     */
+    private suspend fun saveUnprocessed(
+        image: ImageProxy,
+        prefix: String,
+        location: Location?,
+        takenAt: Long,
+        onSuccess: (String) -> Unit,
+        onError: (Exception) -> Unit,
+        mirrored: Boolean = false,
+    ) {
+        val uri = if (!PhotoColor.isJpegFormat(image.format)) null else {
+            Log.w(TAG, "Saving the camera's JPEG as it is (${image.width}x${image.height})")
+            val jpeg = image.planes[0].buffer.duplicate().apply { rewind() }
+            mediaSaver.saveCameraJpeg(jpeg, prefix, location, image.imageInfo.rotationDegrees, mirrored, takenAt)
+        }
+        withContext(Dispatchers.Main) {
+            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+        }
     }
 
     /** [bitmap] as JPEG bytes in memory. */
@@ -2449,12 +2508,15 @@ class CameraXProvider(
                         // The frame goes back to CameraX as soon as it is binned: an enhanced
                         // photo is finished long after the next shots.
                         val binned = try {
-                            processor.processPixelBinning(image)
-                                ?.let { cropToViewfinder(it, extra) }
-                                ?: throw Exception("Pixel binning failed")
+                            processor.processPixelBinning(image, prefs.limits.maxDecodePixels)?.let { cropToViewfinder(it, extra) }
+                                .also { if (it == null) saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError) }
+                        } catch (e: OutOfMemoryError) {
+                            Log.e(TAG, "No memory for the 12 MP photo", e)
+                            saveUnprocessed(image, "IMG", location, shutterAt, onSuccess, onError)
+                            null
                         } finally {
                             image.close()
-                        }
+                        } ?: return@launch
                         val plan = lensStops?.let {
                             ZoomEnhance.plan(
                                 binned.width, binned.height, zoom, it,
