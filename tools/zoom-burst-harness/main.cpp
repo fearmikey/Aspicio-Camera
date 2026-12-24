@@ -1,9 +1,11 @@
 // Desktop harness for Zoom Enhance's burst merge (app/src/main/cpp/ZoomBurst.cpp) and its
 // upscaler (ZoomEnhanceNet.cpp). Not part of the Android build. Driven by burst.py:
 //
+//   zoom_burst selftest
+//       a large moving subject and the tone match, checked against known answers
 //   zoom_burst merge <out.ppm> <gridW> <gridH> <crop> <sharpen> <frame.ppm>...
 //       merges the frames (all one size) onto the grid; prints timings and frame counts
-//   zoom_burst enhance <model.onnx> <in.ppm> <inputW> <inputH> <outW> <outH> <denoise> <out.ppm>
+//   zoom_burst enhance <model.onnx> <in.ppm> <inputW> <inputH> <outW> <outH> <denoise> <out.ppm> [keepSigma]
 //       Zoom Enhance: <in> resized to the network input, 4x, resized to <out>'s size
 //
 // PPM (P6) in and out, so the harness needs only OpenCV core + imgproc (and ONNX Runtime).
@@ -68,9 +70,9 @@ int merge(int argc, char** argv) {
     }
     const double total = millisSince(start);
     const zoomsr::Stats& s = merger.stats();
-    std::printf("merge: %d received, %d merged, %d left out; prepare %.1f ms, align %.1f ms, merge %.1f ms, "
+    std::printf("merge: %d received, %d merged, %d left out, matched %.2f; prepare %.1f ms, align %.1f ms, merge %.1f ms, "
                 "finish %.1f ms, total %.1f ms (frames %dx%d -> grid %dx%d)\n",
-                s.received, s.merged, s.leftOut, s.prepareMs, s.alignMs, s.mergeMs, s.finishMs, total,
+                s.received, s.merged, s.leftOut, s.matched, s.prepareMs, s.alignMs, s.mergeMs, s.finishMs, total,
                 frames[0].cols, frames[0].rows, grid.width, grid.height);
     writePpm(outPath, out);
     return 0;
@@ -88,10 +90,12 @@ int enhance(int argc, char** argv) {
     const cv::Size input(std::atoi(argv[4]), std::atoi(argv[5]));
     const cv::Size outSize(std::atoi(argv[6]), std::atoi(argv[7]));
     const float denoise = static_cast<float>(std::atof(argv[8]));
+    zoom::Finish finish;
+    if (argc > 10) finish.keepSigma = static_cast<float>(std::atof(argv[10]));
     cv::Mat rgba, dst(outSize, CV_8UC4);
     cv::cvtColor(rgb, rgba, cv::COLOR_RGB2RGBA);
     zoom::Stats stats;
-    if (!zoom::enhance(rgba, input, denoise, dst, &stats)) {
+    if (!zoom::enhance(rgba, input, denoise, finish, dst, &stats)) {
         std::cerr << "enhance failed\n";
         return 3;
     }
@@ -101,6 +105,78 @@ int enhance(int argc, char** argv) {
     cv::cvtColor(dst, out, cv::COLOR_RGBA2RGB);
     writePpm(argv[9], out);
     return 0;
+}
+
+// Checks with a known answer; exit code 4 when one fails.
+int selftest() {
+    int failed = 0;
+    auto check = [&](bool ok, const char* what, double value) {
+        std::printf("%s %s (%.2f)\n", ok ? "ok  " : "FAIL", what, value);
+        failed += !ok;
+    };
+    cv::RNG rng(7);
+    auto texture = [&](cv::Size size) {
+        cv::Mat small(size.height / 4, size.width / 4, CV_8UC3), m;
+        rng.fill(small, cv::RNG::UNIFORM, 0, 256);
+        cv::resize(small, m, size, 0, 0, cv::INTER_CUBIC);
+        return m;
+    };
+    // A still background and a contrasty subject over half of the frame that moves 6 pixels per
+    // frame: the background must stay as sharp as in one frame.
+    const cv::Size size(1200, 900);
+    const cv::Mat back = texture(size) * 0.4 + cv::Scalar::all(60);
+    const cv::Mat subject = texture(cv::Size(700, 800));
+    zoomsr::BurstMerger merger(size);
+    for (int k = 0; k < 8; ++k) {
+        cv::Mat f = back.clone();
+        subject.copyTo(f(cv::Rect(200 + 6 * k, 50, 700, 800)));
+        merger.addFrame(f);
+    }
+    cv::Mat merged;
+    const bool ok = merger.finish(merged);
+    const cv::Rect still(1000, 100, 180, 700);
+    zoomsr::BurstMerger alone(size);  // the background by itself, through the same sharpening
+    for (int k = 0; k < 8; ++k) alone.addFrame(back);
+    cv::Mat want;
+    alone.finish(want);
+    const double diff = ok ? cv::norm(merged(still), want(still), cv::NORM_L1) / (still.area() * 3.0) : 1e9;
+    double moved = 0;  // what a merge locked onto the subject would get
+    {
+        cv::Mat sum = cv::Mat::zeros(still.size(), CV_32FC3), f;
+        for (int k = 0; k < 8; ++k) {
+            back(still - cv::Point(6 * k, 0)).convertTo(f, CV_32FC3);
+            sum += f / 8;
+        }
+        back(still).convertTo(f, CV_32FC3);
+        moved = cv::norm(sum, f, cv::NORM_L1) / (still.area() * 3.0);
+    }
+    check(merger.stats().merged > 4 && diff < 0.1 * moved, "background next to a large moving subject: mean error", diff);
+    std::printf("info locked onto the subject it would be (%.2f)\n", moved);
+    // Tone: the burst is darker and warmer than the still.
+    cv::Mat photo, dark;
+    cv::GaussianBlur(texture(size), dark, cv::Size(0, 0), 6);
+    cv::Mat lut(1, 256, CV_8UC3);
+    for (int v = 0; v < 256; ++v) {
+        const double g = std::pow(v / 255.0, 0.7) * 255;
+        lut.at<cv::Vec3b>(0, v) = cv::Vec3b(cv::saturate_cast<uchar>(g * 0.95), cv::saturate_cast<uchar>(g), cv::saturate_cast<uchar>(g));
+    }
+    cv::Mat bright;
+    cv::LUT(dark, lut, bright);
+    cv::cvtColor(bright, photo, cv::COLOR_RGB2RGBA);
+    const double before = cv::norm(dark, bright, cv::NORM_L1) / (size.area() * 3.0);
+    zoomsr::matchTone(dark, photo);
+    const double after = cv::norm(dark, bright, cv::NORM_L1) / (size.area() * 3.0);
+    check(before > 15 && after < 2, "tone matched to the still: mean error", after);
+    // A burst that is blown out over a third of the picture: reported, and brought to the
+    // still's level rather than left white.
+    cv::Mat blown(300, 400, CV_8UC3, cv::Scalar(120, 90, 80)), still2(300, 400, CV_8UC4, cv::Scalar(100, 80, 70, 255));
+    blown(cv::Rect(0, 0, 133, 300)).setTo(cv::Scalar(255, 160, 140));
+    still2(cv::Rect(0, 0, 133, 300)).setTo(cv::Scalar(180, 140, 120, 255));
+    const double share = zoomsr::matchTone(blown, still2);
+    check(std::abs(share - 0.33) < 0.02, "blown-out share of the burst", share);
+    const double left = std::abs(blown.at<cv::Vec3b>(150, 50)[0] - 180.0);
+    check(left <= 3, "blown-out area takes the still's level: error", left);
+    return failed ? 4 : 0;
 }
 
 }  // namespace
@@ -113,9 +189,11 @@ int main(int argc, char** argv) {
     int rc = 1;
     if (mode == "merge") rc = merge(argc, argv);
     if (mode == "enhance") rc = enhance(argc, argv);
+    if (mode == "selftest") rc = selftest();
     if (rc == 1) {
-        std::cerr << "usage: zoom_burst merge <out.ppm> <gridW> <gridH> <crop> <sharpen> <frame.ppm>...\n"
-                     "       zoom_burst enhance <model.onnx> <in.ppm> <inW> <inH> <outW> <outH> <denoise> <out.ppm>\n";
+        std::cerr << "usage: zoom_burst selftest\n"
+                     "       zoom_burst merge <out.ppm> <gridW> <gridH> <crop> <sharpen> <frame.ppm>...\n"
+                     "       zoom_burst enhance <model.onnx> <in.ppm> <inW> <inH> <outW> <outH> <denoise> <out.ppm> [keepSigma]\n";
     }
     return rc;
 }

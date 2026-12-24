@@ -61,7 +61,7 @@ class ZoomEnhancer(
         val backend = backendState?.chosen ?: ZoomEnhanceBackend.CPU
         // A hardware backend's driver can take the whole app down: mark the run first.
         if (backend != ZoomEnhanceBackend.CPU) saveBackendState(backendState?.copy(pending = backend))
-        val ok = NativeVisionBridge.nativeZoomEnhance(input, plan.inputWidth, plan.inputHeight, plan.denoise, out)
+        val ok = NativeVisionBridge.nativeZoomEnhance(input, plan.inputWidth, plan.inputHeight, plan.denoise, plan.keepSigma, out)
         val elapsed = SystemClock.elapsedRealtime() - started
         if (backend != ZoomEnhanceBackend.CPU) afterHardwareRun(backend)
         if (input !== source) input.recycle()

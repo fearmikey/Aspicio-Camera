@@ -1271,12 +1271,15 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeLoadZo
 // inputWidth x inputHeight network input; see zoom::enhance.
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomEnhance(
-        JNIEnv* env, jobject, jobject src, jint inputWidth, jint inputHeight, jfloat denoise, jobject out) {
+        JNIEnv* env, jobject, jobject src, jint inputWidth, jint inputHeight, jfloat denoise,
+        jfloat keepSigma, jobject out) {
     LockedBitmap source(env, src);
     LockedBitmap target(env, out);
     if (!source.ok() || !target.ok()) return JNI_FALSE;
     zoom::Stats stats;
-    const bool ok = zoom::enhance(source.mat(), cv::Size(inputWidth, inputHeight), denoise, target.mat(), &stats);
+    zoom::Finish finish;
+    finish.keepSigma = keepSigma;
+    const bool ok = zoom::enhance(source.mat(), cv::Size(inputWidth, inputHeight), denoise, finish, target.mat(), &stats);
     gZoomLastRun = stats;
     if (ok) {
         LOGI("Zoom Enhance: %dx%d -> %dx%d (input %dx%d, denoise %.2f): %d tiles on %s%s, network %.0f ms, total %.0f ms",
@@ -1774,27 +1777,31 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
 }
 
 /**
- * Finishes the merge: [gridOut] gets the merged image at the grid size and [photoOut] the same
- * resized to the photo's size (cubic), both turned upright by [rotationDegrees] (their sizes
- * are the rotated ones). Writes the frame counts to [counts] (received, merged, left out).
+ * Finishes the merge: [gridOut] gets the merged image at the grid size, turned upright by
+ * [rotationDegrees] (its size is the rotated one) and in the tone of [photo], the upright
+ * still taken with the burst. Writes {frames received, frames merged, share
+ * of the picture the merged frames matched, share blown out in the merge only; both in
+ * percent} to [counts].
  */
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBurstFinish(
-        JNIEnv* env, jobject, jlong ptr, jint rotationDegrees, jobject gridOut, jobject photoOut, jintArray counts) {
+        JNIEnv* env, jobject, jlong ptr, jint rotationDegrees, jobject photo, jobject gridOut,
+        jintArray counts) {
     auto* merger = reinterpret_cast<zoomsr::BurstMerger*>(ptr);
     if (!merger) return JNI_FALSE;
+    LockedBitmap still(env, photo);
     LockedBitmap grid(env, gridOut);
-    LockedBitmap photo(env, photoOut);
-    if (!grid.ok() || !photo.ok()) return JNI_FALSE;
+    if (!still.ok() || !grid.ok()) return JNI_FALSE;
     try {
         cv::Mat rgb;
         if (!merger->finish(rgb)) return JNI_FALSE;
         const zoomsr::Stats& s = merger->stats();
-        LOGI("Zoom burst: %d of %d frames merged (%d left out) at %dx%d; prepare %.0f ms, align %.0f ms, "
-             "merge %.0f ms, finish %.0f ms",
-             s.merged, s.received, s.leftOut, rgb.cols, rgb.rows, s.prepareMs, s.alignMs, s.mergeMs, s.finishMs);
+        LOGI("Zoom burst: %d of %d frames merged (%d left out, %.0f%% matched) at %dx%d; prepare %.0f ms, "
+             "align %.0f ms, merge %.0f ms, finish %.0f ms",
+             s.merged, s.received, s.leftOut, s.matched * 100, rgb.cols, rgb.rows, s.prepareMs, s.alignMs, s.mergeMs,
+             s.finishMs);
         if (counts && env->GetArrayLength(counts) >= 3) {
-            const jint c[3] = {s.received, s.merged, s.leftOut};
+            const jint c[3] = {s.received, s.merged, static_cast<jint>(std::lround(s.matched * 100))};
             env->SetIntArrayRegion(counts, 0, 3, c);
         }
         rotateInPlace(rgb, rotationDegrees);
@@ -1802,12 +1809,16 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
             LOGE("Zoom burst: grid bitmap size mismatch");
             return JNI_FALSE;
         }
+        const cv::Scalar before = cv::mean(rgb);
+        const double blown = zoomsr::matchTone(rgb, still.mat());
+        const cv::Scalar after = cv::mean(rgb);
+        LOGI("Zoom burst: tone matched to the photo, mean RGB %.0f %.0f %.0f -> %.0f %.0f %.0f, %.0f%% blown out",
+             before[0], before[1], before[2], after[0], after[1], after[2], blown * 100);
+        if (counts && env->GetArrayLength(counts) >= 4) {
+            const jint percent = static_cast<jint>(std::lround(blown * 100));
+            env->SetIntArrayRegion(counts, 3, 1, &percent);
+        }
         writeRgbToRgba(rgb, grid.mat());
-        cv::Mat big;
-        const cv::Size photoSize(photo.mat().cols, photo.mat().rows);
-        const bool shrink = photoSize.width <= rgb.cols && photoSize.height <= rgb.rows;
-        cv::resize(rgb, big, photoSize, 0, 0, shrink ? cv::INTER_AREA : cv::INTER_CUBIC);
-        writeRgbToRgba(big, photo.mat());
         return JNI_TRUE;
     } catch (const std::exception& e) {
         LOGE("Zoom burst: finish failed: %s", e.what());

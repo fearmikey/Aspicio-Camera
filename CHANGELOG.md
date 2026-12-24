@@ -24,6 +24,10 @@ All notable changes to this project will be documented in this file.
 
 - Videos could lose much of their sound before the end on slow or busy phones. The sound no longer waits for the screen while recording. Applies to Video mode and to videos recorded by holding the shutter.
 - A shot is no longer lost, and the app no longer closes, when memory runs out during an HDR, 12 MP or Portrait photo. The app then saves a simpler version, at worst the photo as the camera delivered it.
+- Soft, smeared photos at 10x with Zoom Enhance on. On phones with a high-resolution 5x telephoto (such as Pixel Pros), 10x is sharp without upscaling, but the app could take the lens for an ordinary one and save a merged low-resolution burst instead, also as the original. 10x is now a normal full-size photo there, and Zoom Enhance starts further in.
+- With Zoom Enhance on, the original photo is always the camera's own full-size shot now, never the merged burst.
+- Zoom Enhance no longer smears the background when something large moves in the picture or the hand turns a little between frames, and it keeps the detail the photo already has instead of redrawing it.
+- A far zoom shot is no longer lost when memory runs out while it is finished: the photo is then saved as the camera delivered it.
 - Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
 - When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
 

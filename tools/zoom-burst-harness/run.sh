@@ -8,6 +8,9 @@
 # else the one in the onnxruntime Python package python3 imports) with the headers the app's
 # build unpacks (./gradlew :app:unpackOnnxRuntime, or ORT_INCLUDE_DIR), python3 with Pillow
 # and NumPy. Extra arguments go to burst.py bench (e.g. --zoom 4,6,8 --noise day,dim).
+#
+# "run.sh handheld [args]" runs handheld.py instead: realistic hand motion, a moving subject and
+# 10x to 30x cases on full 12 MP frames (needs opencv-python and photos of 4080x3072 or more).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -20,9 +23,17 @@ cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release -DORT_LIBRARY="$ORT
     ${ORT_INCLUDE_DIR:+-DORT_INCLUDE_DIR="$ORT_INCLUDE_DIR"} ${OpenCV_DIR:+-DOpenCV_DIR="$OpenCV_DIR"} > /dev/null
 cmake --build "$here/build" -j > /dev/null
 mkdir -p "$here/out" "$here/photos"
+"$here/build/zoom_burst" selftest
 python3 "$here/burst.py" chart "$here/build/chart.png"
 
 shopt -s nullglob nocaseglob
-photos=("$here"/photos/*.jpg "$here"/photos/*.jpeg "$here"/photos/*.png "$here/build/chart.png")
+photos=("$here"/photos/*.jpg "$here"/photos/*.jpeg "$here"/photos/*.png)
+if [[ "${1:-}" == handheld ]]; then
+    shift
+    [[ ${#photos[@]} -gt 0 ]] || { echo "Put sharp photos of at least 4080x3072 in $here/photos" >&2; exit 1; }
+    exec python3 "$here/handheld.py" "$here/build/zoom_burst" \
+        "$repo/app/src/main/assets/models/realesr_general_x4v3_dni.onnx" "$here/out" "${photos[@]}" "$@"
+fi
+photos+=("$here/build/chart.png")
 python3 "$here/burst.py" bench "$here/build/zoom_burst" "$repo/app/src/main/assets/models/realesr_general_x4v3_dni.onnx" \
     "$here/out" "${photos[@]}" "$@"

@@ -64,6 +64,7 @@ import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.LatestOnlyQueue
 import com.fearmikey.camera.domain.model.LowLightFps
 import com.fearmikey.camera.domain.model.ViewfinderExposure
+import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ZoomBurst
 import com.fearmikey.camera.domain.model.ZoomEnhance
 import com.fearmikey.camera.domain.model.ZoomEnhancePlan
@@ -237,7 +238,7 @@ class CameraXProvider(
     /** Per camera id: zoom preset ratios and the zoom label scale (ZoomPresets). */
     private val zoomPresetCache = mutableMapOf<String, Pair<List<Float>, Float>>()
     /** Per camera id: the lens stops Zoom Enhance measures digital zoom from (ZoomPresets.enhanceStops). */
-    private val enhanceStopCache = mutableMapOf<String, List<Float>>()
+    private val enhanceStopCache = mutableMapOf<String, LensStops>()
 
     private val actionSound = MediaActionSound().apply {
         // Preloaded so the chimes play without decode latency.
@@ -2854,6 +2855,9 @@ class CameraXProvider(
                             enhanceAndSave(binned, plan, zoom, location, shutterAt, onSuccess, onError)
                             return@launch
                         }
+                        if (lensStops != null) {
+                            Log.i(TAG, "Zoom Enhance not used at ${zoom}x: ${ZoomEnhance.digitalZoom(zoom, lensStops.stops)}x past a lens, one ${binned.width}x${binned.height} photo")
+                        }
                         val uri = mediaSaver.saveJpeg(binned, "IMG", location)
                         binned.recycle()
                         withContext(Dispatchers.Main) {
@@ -2878,8 +2882,9 @@ class CameraXProvider(
      * Zoom Enhance: saves [photo] as usual, then hands the shutter back (like Portrait) and
      * saves an upscaled copy (IMG_ENHANCED_, dated 1 ms later so it is the newest item and
      * the thumbnail), one photo at a time behind the next shots. If the enhancement fails the
-     * original is the result. Recycles [photo]. [source] is what the network upscales (a
-     * merged burst at its grid size; by default [photo]), always to [photo]'s size.
+     * original is the result. Recycles [photo]. [makeSource], called once the original is
+     * saved, gives what the network upscales instead of [photo] (a merged burst at its grid
+     * size), always to [photo]'s size.
      */
     private suspend fun enhanceAndSave(
         photo: Bitmap,
@@ -2889,8 +2894,8 @@ class CameraXProvider(
         shutterAt: Long,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
-        source: Bitmap = photo,
-        noteSuffix: String = "",
+        onOriginalSaved: () -> Unit = {},
+        makeSource: (() -> EnhanceSource?)? = null,
     ) {
         val handOff = pendingEnhancements.incrementAndGet() <= ENHANCE_MAX_PENDING
         // Hold the process until the copy is saved, so leaving the app right away doesn't lose it.
@@ -2899,26 +2904,36 @@ class CameraXProvider(
         try {
             if (handOff) withContext(Dispatchers.Main) { captureHandedOffListener?.invoke() }
             val original = mediaSaver.saveJpeg(photo, "IMG", location, takenAt = shutterAt)
-            val enhanced = enhanceQueue.withLock {
-                val result = processor.enhanceZoom(source, plan, photo.width, photo.height)
-                if (result == null) {
-                    Log.w(TAG, "Zoom Enhance failed; keeping the original only")
-                    null
-                } else {
-                    // Same framing as the photo: it keeps the photo's color space and gain map.
-                    ImageTags.carry(photo, result.bitmap)
-                    Log.i(
-                        TAG,
-                        "Zoom Enhance: ${zoom}x (${plan.digitalZoom}x digital), ${photo.width}x${photo.height} " +
-                            "via ${plan.inputWidth}x${plan.inputHeight}, denoise ${plan.denoise}, ${result.elapsedMs} ms"
-                    )
-                    mediaSaver.saveJpeg(
-                        result.bitmap, "IMG_ENHANCED", location,
-                        userComment = ZoomEnhancer.captureNote(plan, zoom, result.elapsedMs) + noteSuffix,
-                        takenAt = shutterAt + 1,
-                    ).also { result.bitmap.recycle() }
+            onOriginalSaved()
+            var source: EnhanceSource? = null
+            val enhanced = try {
+                source = makeSource?.invoke()
+                val used = source?.plan ?: plan
+                enhanceQueue.withLock {
+                    val result = processor.enhanceZoom(source?.bitmap ?: photo, used, photo.width, photo.height)
+                    if (result == null) {
+                        Log.w(TAG, "Zoom Enhance failed; keeping the original only")
+                        null
+                    } else {
+                        // Same framing as the photo: it keeps the photo's color space and gain map.
+                        ImageTags.carry(photo, result.bitmap)
+                        Log.i(
+                            TAG,
+                            "Zoom Enhance: ${zoom}x (${used.digitalZoom}x digital), ${photo.width}x${photo.height} " +
+                                "via ${used.inputWidth}x${used.inputHeight}, denoise ${used.denoise}, ${result.elapsedMs} ms"
+                        )
+                        mediaSaver.saveJpeg(
+                            result.bitmap, "IMG_ENHANCED", location,
+                            userComment = ZoomEnhancer.captureNote(used, zoom, result.elapsedMs) + (source?.note ?: ""),
+                            takenAt = shutterAt + 1,
+                        ).also { result.bitmap.recycle() }
+                    }
                 }
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "No memory for the enhanced copy; keeping the original only", e)
+                null
             }
+            source?.bitmap?.recycle()
             photo.recycle()
             val uri = enhanced ?: original
             withContext(Dispatchers.Main) {
@@ -2934,7 +2949,7 @@ class CameraXProvider(
     class ZoomShot(
         val prefs: UserPreferences,
         val zoom: Float,
-        val lensStops: List<Float>,
+        val lensStops: LensStops,
         val digitalZoom: Float,
         val iso: Int?,
         val location: Location?,
@@ -2950,8 +2965,8 @@ class CameraXProvider(
         val prefs = currentPrefs
         if (currentMode != CameraMode.PHOTO || !prefs.zoomEnhanceActive || isFrontCamera) return null
         val stops = currentLensStops()
-        val digital = ZoomEnhance.digitalZoom(zoomRatio, stops)
-        if (!ZoomBurst.applies(prefs, isFrontCamera, com.fearmikey.camera.domain.model.CapturePipeline.PHOTO, digital, manualControls)) return null
+        val digital = ZoomEnhance.digitalZoom(zoomRatio, stops.stops)
+        if (!ZoomBurst.applies(prefs, isFrontCamera, com.fearmikey.camera.domain.model.CapturePipeline.PHOTO, zoomRatio, stops, manualControls)) return null
         return ZoomShot(prefs, zoomRatio, stops, digital, previewIso, locationProvider(), System.currentTimeMillis())
     }
 
@@ -2959,51 +2974,98 @@ class CameraXProvider(
     override fun plansZoomBurst(): Boolean = false
 
     /**
-     * Finishes a Zoom Enhance burst that Camera2 shot (the camera is CameraX's again): the
-     * merge at its grid size is what Zoom Enhance upscales, stretched to the photo size it is
-     * saved as the original. Same hand-off, queue and files as a single-photo Zoom Enhance
-     * ([enhanceAndSave]). Owns [merger].
+     * Finishes a Zoom Enhance burst that Camera2 shot (the camera is CameraX's again): its
+     * full-size photo ([photoJpeg]) is saved as the original, and the merged frames
+     * (or, when they don't fit together, that photo) are what Zoom Enhance upscales for the copy.
+     * Same hand-off, queue and files as a single-photo Zoom Enhance ([enhanceAndSave]).
+     * Owns [merger].
      */
-    fun finishZoomBurst(merger: ZoomBurstMerger, shot: ZoomShot, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
+    fun finishZoomBurst(
+        merger: ZoomBurstMerger,
+        photoJpeg: ByteArray,
+        shot: ZoomShot,
+        onSuccess: (String) -> Unit,
+        onError: (Exception) -> Unit,
+    ) {
         scope.launch(Dispatchers.Default) {
+            var saved = false
             try {
-                val merged = merger.finish() ?: throw Exception("Zoom burst merge failed")
-                val photo = merged.photo
-                val grid = merged.grid
-                val base = ZoomEnhance.plan(
-                    photo.width, photo.height, shot.zoom, shot.lensStops,
-                    shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
-                )
-                if (base == null) {
-                    grid.recycle()
-                    val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
-                    photo.recycle()
-                    withContext(Dispatchers.Main) {
-                        if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+                ZoomBurst.photoOrJpeg(
+                    decode = { merger.uprightPhoto(photoJpeg) },
+                    saved = { saved },
+                    saveJpeg = { saveBurstJpeg(merger, photoJpeg, shot, onSuccess, onError) },
+                ) { photo ->
+                    val plan = ZoomEnhance.plan(
+                        photo.width, photo.height, shot.zoom, shot.lensStops,
+                        shot.prefs.zoomEnhanceDetail, shot.prefs.zoomEnhanceDenoise, shot.iso, deviceSpecs,
+                    )
+                    if (plan == null) {
+                        val uri = mediaSaver.saveJpeg(photo, "IMG", shot.location, takenAt = shot.shutterAt)
+                        saved = true
+                        photo.recycle()
+                        withContext(Dispatchers.Main) {
+                            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+                        }
+                        return@launch
                     }
-                    return@launch
+                    enhanceAndSave(
+                        photo, plan, shot.zoom, shot.location, shot.shutterAt, onSuccess, onError,
+                        onOriginalSaved = { saved = true },
+                    ) { mergedSource(merger, plan, photo, shot) }
                 }
-                val plan = ZoomBurst.enhancePlan(
-                    base, photo.width, photo.height, grid.width, ZoomBurst.DETAIL_GAIN,
-                    merged.merged, shot.iso, shot.prefs.zoomEnhanceDenoise,
-                )
-                val note = ", burst ${merged.merged} of ${merged.received} frames"
-                enhanceAndSave(photo, plan, shot.zoom, shot.location, shot.shutterAt, onSuccess, onError, source = grid, noteSuffix = note)
-                grid.recycle()
             } catch (e: Exception) {
                 Log.e(TAG, "Zoom burst failed", e)
-                merger.release()
                 withContext(Dispatchers.Main) { onError(e) }
+            } catch (e: OutOfMemoryError) { // after the photo was saved
+                Log.e(TAG, "Zoom burst: out of memory after saving the photo", e)
+                withContext(Dispatchers.Main) { onError(Exception("Not enough memory", e)) }
+            } finally {
+                merger.release()
             }
         }
     }
 
+    /** No memory to decode the burst's photo: the camera's own JPEG is the photo, without an enhanced copy. */
+    private suspend fun saveBurstJpeg(
+        merger: ZoomBurstMerger, jpeg: ByteArray, shot: ZoomShot, onSuccess: (String) -> Unit, onError: (Exception) -> Unit,
+    ) {
+        Log.w(TAG, "Zoom burst: photo not decoded; saving the camera's JPEG as it is")
+        val uri = mediaSaver.saveCameraJpeg(
+            java.nio.ByteBuffer.wrap(jpeg), "IMG", shot.location, merger.rotationDegrees, takenAt = shot.shutterAt,
+        )
+        withContext(Dispatchers.Main) {
+            if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
+        }
+    }
+
+    /** The merged burst as Zoom Enhance's source, or null (use the photo) when too little of it fits together. */
+    private fun mergedSource(merger: ZoomBurstMerger, plan: ZoomEnhancePlan, photo: Bitmap, shot: ZoomShot): EnhanceSource? {
+        val merged = merger.finish(photo)
+        val use = merged != null && ZoomBurst.mergeIsUsable(merged.merged, merged.matchedPercent, merged.blownPercent)
+        Log.i(
+            TAG, "Zoom burst: ${merged?.merged ?: 0} of ${merged?.received ?: 0} frames merged, " +
+                "${merged?.matchedPercent ?: 0}% matched, ${merged?.blownPercent ?: 0}% blown out -> enhancing the ${if (use) "merge" else "single photo"}"
+        )
+        if (merged == null || !use) {
+            merged?.grid?.recycle()
+            return null
+        }
+        val burstPlan = ZoomBurst.enhancePlan(
+            plan, photo.width, photo.height, merged.grid.width, ZoomBurst.DETAIL_GAIN,
+            merged.merged, shot.iso, shot.prefs.zoomEnhanceDenoise,
+        )
+        return EnhanceSource(merged.grid, burstPlan, ", burst ${merged.merged} of ${merged.received} frames")
+    }
+
+    /** What Zoom Enhance upscales instead of the photo itself. */
+    private class EnhanceSource(val bitmap: Bitmap, val plan: ZoomEnhancePlan, val note: String)
+
     /** The current camera's lens stops for Zoom Enhance (ZoomPresets.enhanceStops); 1x until known. */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun currentLensStops(): List<Float> {
-        val info = camera?.cameraInfo ?: return listOf(1f)
+    private fun currentLensStops(): LensStops {
+        val info = camera?.cameraInfo ?: return LensStops(listOf(1f))
         val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId
-        return enhanceStopCache[id] ?: zoomPresetCache[id]?.first ?: listOf(1f)
+        return enhanceStopCache[id] ?: LensStops(zoomPresetCache[id]?.first ?: listOf(1f))
     }
 
     private fun FlashMode.toCameraX(): Int = when (this) {

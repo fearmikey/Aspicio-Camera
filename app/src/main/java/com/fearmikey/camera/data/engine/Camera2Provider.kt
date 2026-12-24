@@ -1159,42 +1159,52 @@ class Camera2Provider(
 
     /**
      * Zoom Enhance's burst (multi-frame super-resolution, see [ZoomBurst]): meters on an
-     * offscreen surface like the stacks, then shoots [ZoomBurst.FRAMES] short YUV frames of the
-     * zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
+     * offscreen surface like the stacks, then shoots one full-size JPEG with the camera's own
+     * processing (the photo that is saved) and right after it [ZoomBurst.FRAMES] short YUV frames
+     * of the zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
      * ISP noise reduction minimal and sharpening off (the merge sharpens once), and streams them
-     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger once every
-     * frame has arrived or been lost, after the camera is closed; the caller finishes the merge
-     * and saves (it owns the merger then). [digitalZoom] is the zoom past the lens stop.
+     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger and the JPEG
+     * once every frame has arrived or been lost, after the camera is closed; the caller finishes
+     * the merge and saves (it owns the merger then). Without the JPEG the burst fails.
+     * [digitalZoom] is the zoom past the lens stop.
      */
-    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger) -> Unit, onError: (Exception) -> Unit) {
+    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger, ByteArray) -> Unit, onError: (Exception) -> Unit) {
         // Set on the camera thread before the first frame; handed over only on success.
         var merger: ZoomBurstMerger? = null
+        var photo: ByteArray? = null
         runCapture(
             onSuccess = {
                 val m = merger
-                if (m != null) onCaptured(m) else onError(Exception("Zoom burst produced no merge"))
+                val p = photo
+                if (m != null && p != null) {
+                    onCaptured(m, p)
+                } else {
+                    m?.release()
+                    onError(Exception("Zoom burst produced no photo"))
+                }
             },
             onError = { e ->
                 merger?.release()
                 onError(e)
             },
-        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, ok, err) }
+        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, { photo = it }, ok, err) }
     }
 
     private fun zoomBurst(
         camera: CameraDevice,
         digitalZoom: Float,
         onMerger: (ZoomBurstMerger) -> Unit,
+        onPhoto: (ByteArray) -> Unit,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
     ) {
         val chars = characteristics(camera)
-        // The photo is what a 12 MP Camera2 still would be; the stream only needs the crop's detail.
-        val photo = pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS)
+        // The photo is an ordinary 12 MP still; the burst stream only needs the crop's detail.
+        val photo = pickSize(chars, ImageFormat.JPEG, MAX_NIGHT_PIXELS)
         val cameraMaxZoom = chars[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]?.upper ?: currentZoomRatio
         val plan = ZoomBurst.plan(photo.width, photo.height, digitalZoom, currentZoomRatio, cameraMaxZoom)
         val size = pickSize(chars, ImageFormat.YUV_420_888, plan.streamMaxPixels)
-        val merger = ZoomBurstMerger(plan, photo.width, photo.height, outputRotation(chars), photoAspect())
+        val merger = ZoomBurstMerger(plan, outputRotation(chars), photoAspect())
         if (!merger.isValid) {
             onError(Exception("Zoom burst: merge not available"))
             return
@@ -1204,11 +1214,15 @@ class Camera2Provider(
         var received = 0
         var dropped = 0
         var done = false
+        var photoDone = false
         val expected = plan.frames
+        val tap = tapMetering(chars)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+        val photoReader = ImageReader.newInstance(photo.width, photo.height, ImageFormat.JPEG, 1)
         val (texture, warmup) = createWarmupSurface(chars)
         val cleanup = {
             reader.close()
+            photoReader.close()
             warmup.release()
             texture.release()
         }
@@ -1220,10 +1234,10 @@ class Camera2Provider(
             }
         }
         val maybeFinish = finish@{
-            if (done || received + dropped < expected) return@finish
+            if (done || !photoDone || received + dropped < expected) return@finish
             done = true
             cleanup()
-            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}")
+            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}, photo ${photo.width}x${photo.height}")
             if (received == 0) onError(Exception("Zoom burst: every frame was lost")) else onSuccess("")
         }
         reader.setOnImageAvailableListener({ r ->
@@ -1236,12 +1250,20 @@ class Camera2Provider(
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * (received + dropped) / expected)
             maybeFinish()
         }, backgroundHandler)
-        // runCapture's own timeout closes the camera; this frees the reader too (posted later, runs second).
+        photoReader.setOnImageAvailableListener({ r ->
+            val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
+            val bytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            if (done) return@setOnImageAvailableListener
+            onPhoto(bytes)
+            photoDone = true
+            maybeFinish()
+        }, backgroundHandler)
+        // runCapture's own timeout closes the camera; this frees the readers too (posted later, runs second).
         backgroundHandler?.postDelayed({ fail(java.util.concurrent.TimeoutException("Zoom burst timed out")) }, CAPTURE_TIMEOUT_MS)
 
         try {
             createSession(
-                camera, listOf(warmup, reader.surface),
+                camera, listOf(warmup, reader.surface, photoReader.surface),
                 onConfigured = { session ->
                     warmUp(camera, session, warmup) { meter ->
                         reportProgress(PROGRESS_METERED)
@@ -1273,16 +1295,28 @@ class Camera2Provider(
                                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
                                 if (stackPlan != null) applyStackExposure(this, stackPlan, meter) else set(CaptureRequest.CONTROL_AE_LOCK, true)
                             }.build()
-                            session.captureBurst(List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
+                            // First, closest to the shutter press: what a single photo would be.
+                            val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                addTarget(photoReader.surface)
+                                applyCommon(this)
+                                set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                                tap?.let { applyTapMetering(this, chars, it) }
+                                lockedFocus(chars)?.let { applyLockedFocus(this, it) }
+                            }.build()
+                            session.captureBurst(listOf(still) + List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
                                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                                     // A captured image still arrives at the reader; otherwise count it lost.
-                                    if (!f.wasImageCaptured()) {
-                                        dropped++
-                                        maybeFinish()
+                                    if (f.wasImageCaptured()) return
+                                    if (r === still) {
+                                        fail(Exception("Zoom burst: the photo failed (${f.reason})"))
+                                        return
                                     }
+                                    dropped++
+                                    maybeFinish()
                                 }
 
                                 override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest, target: Surface, frameNumber: Long) {
+                                    if (target == photoReader.surface) fail(Exception("Zoom burst: the photo was lost"))
                                     if (target != reader.surface) return
                                     dropped++
                                     maybeFinish()

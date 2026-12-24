@@ -59,9 +59,11 @@ object NativeVisionBridge {
         uvRowStride: Int,
         uvPixelStride: Int,
     ): Boolean
-    // Merged image into [gridOut] (grid size) and [photoOut] (any size, cubic), both turned
-    // upright by rotationDegrees; [counts] gets received, merged, left out.
-    external fun nativeZoomBurstFinish(ptr: Long, rotationDegrees: Int, gridOut: Bitmap, photoOut: Bitmap, counts: IntArray): Boolean
+    // Merged image into [gridOut] (grid size), turned upright by rotationDegrees and with the
+    // brightness and color of [photo] (the upright still taken with the burst); [counts]
+    // gets frames received, frames merged, percent of the picture the merged frames matched,
+    // percent blown out in the merge but not in [photo].
+    external fun nativeZoomBurstFinish(ptr: Long, rotationDegrees: Int, photo: Bitmap, gridOut: Bitmap, counts: IntArray): Boolean
     external fun nativeZoomBurstRelease(ptr: Long)
 
     // HDR: MTB alignment + Mertens exposure fusion. All inputs and output share one size.
@@ -107,7 +109,7 @@ object NativeVisionBridge {
     // Zoom Enhance: [src] resized to inputWidth x inputHeight, upscaled 4x by the network
     // (denoise 0 = weak-denoise weights .. 1 = strong) and resized into [out]. False when no
     // model is loaded or a step fails ([out] may then be half written).
-    external fun nativeZoomEnhance(src: Bitmap, inputWidth: Int, inputHeight: Int, denoise: Float, out: Bitmap): Boolean
+    external fun nativeZoomEnhance(src: Bitmap, inputWidth: Int, inputHeight: Int, denoise: Float, keepSigma: Float, out: Bitmap): Boolean
 
     // Zoom Enhance backends (ZoomEnhanceBackend ids; zoom::probeBackend): {ok (0/1), ms, cpuMs,
     // maxDiff, meanDiff} for one test tile on [backend] vs the CPU. Needs the model loaded.

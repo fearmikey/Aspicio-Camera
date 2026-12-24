@@ -154,11 +154,11 @@ class HybridCaptureEngine(
         cameraXProvider.unbind()
         camera2Provider.captureZoomBurst(
             shot.digitalZoom,
-            onCaptured = { merger ->
+            onCaptured = { merger, photo ->
                 onMain {
                     zoomBurstFailures = 0
                     cameraXProvider.restore()
-                    cameraXProvider.finishZoomBurst(merger, shot, onSuccess, onError)
+                    cameraXProvider.finishZoomBurst(merger, photo, shot, onSuccess, onError)
                 }
             },
             onError = { error ->
