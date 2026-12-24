@@ -16,6 +16,8 @@
 
 #include "HandLandmarks.hpp"
 #include "HdrFusion.hpp"
+#include "NightAlign.hpp"
+#include "NightDenoise.hpp"
 #include "NightMerge.hpp"
 #include "PalmDetector.hpp"
 #include "PalmHeuristic.hpp"
@@ -138,7 +140,7 @@ inline double linearToSrgb(double c) {
 
 // Night tone mapping parameters (linear light unless noted). See nightToneMap.
 constexpr double kNightKey = 0.14;         // target log-average luminance (a third of a stop under middle grey)
-constexpr double kNightHighTarget = 0.8;   // ...but the 90th percentile lands at most here (pre shoulder)
+constexpr double kNightHighTarget = 0.5;   // ...but the 90th percentile lands at most here (pre shoulder)
 constexpr double kNightHighPercentile = 0.90;
 // A small lit area in a black frame (a doorway down a dark hallway) is past the 90th percentile:
 // the 99th percentile of the pixels that are not clipped lights lands at most here (pre shoulder).
@@ -197,6 +199,7 @@ const std::array<float, 256>& srgb8ToLinear() {
 
 struct FinishParams {
     int chromaDenoiseScale = 0;  // 0 = off, else chroma median at 1/scale resolution
+    bool lumaDenoise = false;    // as much as the measured noise asks for (NightDenoise.cpp)
     double saturation = 1.0;     // chroma scale
     double sharpenAmount = 0.0;
     int sharpenCoring = kNightSharpenCoring;  // 16-bit luma differences below this are left alone
@@ -218,14 +221,26 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
         cv::split(ycc, ch);
     }
     const cv::Size full = ch[0].size();
+    int chromaScale = params.chromaDenoiseScale;
+    if (params.lumaDenoise) {
+        const double noise = night::lumaNoise(ch[0]) / 257.0;
+        const double strength = night::denoiseStrength(noise);
+        LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
+        try {
+            night::denoiseLuma(ch[0], strength);
+        } catch (const cv::Exception& e) {  // out of memory: a noisy photo is better than none
+            LOGE("Night noise reduction failed: %s", e.what());
+        }
+        if (strength >= 1.0) chromaScale = std::max(chromaScale, 8);
+    }
     const bool saturate = std::abs(params.saturation - 1.0) > 1e-3;
     for (int c = 1; c <= 2; ++c) {
-        if (params.chromaDenoiseScale > 0) {
-            const cv::Size reduced(std::max(1, full.width / params.chromaDenoiseScale),
-                                   std::max(1, full.height / params.chromaDenoiseScale));
+        if (chromaScale > 0) {
+            const cv::Size reduced(std::max(1, full.width / chromaScale), std::max(1, full.height / chromaScale));
             cv::Mat small;
             cv::resize(ch[c], small, reduced, 0, 0, cv::INTER_AREA);
             cv::medianBlur(small, small, 5);
+            if (chromaScale >= 8) cv::GaussianBlur(small, small, cv::Size(0, 0), 2.0);
             cv::resize(small, ch[c], full, 0, 0, cv::INTER_LINEAR);
         }
         // 16-bit YCrCb chroma is centered on 32768.
@@ -446,6 +461,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cv::
     const double noiseStops = std::min(stops + captureStops, std::log2(kNightMaxGain));
     FinishParams finish;
     finish.chromaDenoiseScale = noiseStops >= std::log2(kNightStrongChromaGain) ? 4 : 2;
+    finish.lumaDenoise = true;
     finish.saturation = 1.0 + (kNightSaturation - 1.0) * look;
     finish.sharpenAmount = kNightSharpenAmount / (1.0 + 0.25 * noiseStops);
     finish.sharpenCoring = static_cast<int>(kNightSharpenCoring * (1.0 + 0.5 * noiseStops));
@@ -560,7 +576,6 @@ struct NightStacker {
     // aligned to it, checked and merged with per-region weights into `robust`.
     struct Pending {
         cv::Mat rgb;
-        cv::Mat y;      // full-resolution luma (the reference's patches come from it)
         cv::Mat small;  // 1/4-scale luma
         double sharpness = 0.0;
     };
@@ -568,6 +583,7 @@ struct NightStacker {
     bool referenceSet = false;
     double referenceSharpness = 0.0;
     night::RobustSum robust;
+    night::Aligner aligner;
     int leftOut = 0;
 
     NightStacker(int w, int h, bool longExp) : width(w), height(h), longExposure(longExp) {}
@@ -702,17 +718,16 @@ struct NightStacker {
         });
     }
 
-    // Whole-frame shift that aligns a frame (luma `y`, 1/4-scale `small`) to the reference:
-    // MTB on the 1/4-scale frame (accurate to ~4 px), refined to sub-pixel on the reference's
-    // patches. False when the shake is too large to trust.
-    bool alignShift(const cv::Mat& y, const cv::Mat& small, cv::Point2d& shift) const {
-        const cv::Point coarse = mtb->calculateShift(refSmall, small);
+    // Night: whole-frame shift that aligns a frame (1/4-scale luma `small`) to the reference
+    // (NightAlign.cpp). False when the shake is too large to trust.
+    bool alignShift(const cv::Mat& small, cv::Point2d& shift) const {
+        const cv::Point2d s = aligner.align(small);
         const double maxShift = 0.04 * small.cols;
-        if (std::abs(coarse.x) > maxShift || std::abs(coarse.y) > maxShift) {
-            LOGI("Night: rejecting frame with shift %d,%d", coarse.x, coarse.y);
+        if (std::abs(s.x) > maxShift || std::abs(s.y) > maxShift) {
+            LOGI("Night: rejecting frame with shift %.1f,%.1f", s.x, s.y);
             return false;
         }
-        shift = refineShift(y, cv::Point2d(coarse.x * kAlignScale, coarse.y * kAlignScale));
+        shift = s * static_cast<double>(kAlignScale);
         return true;
     }
 
@@ -727,7 +742,7 @@ struct NightStacker {
     // Night: a frame after the reference. Left out when it is much blurrier than the reference
     // (shake during its exposure) or mostly does not match it; otherwise merged with
     // per-region weights, so regions that still differ after alignment don't ghost.
-    void mergeNightFrame(const cv::Mat& rgb, const cv::Mat& y, const cv::Mat& small, double frameSharpness) {
+    void mergeNightFrame(const cv::Mat& rgb, const cv::Mat& small, double frameSharpness) {
         const double ratio = referenceSharpness > 0.0 ? frameSharpness / referenceSharpness : 1.0;
         if (ratio < night::kMinSharpness) {
             ++leftOut;
@@ -735,7 +750,7 @@ struct NightStacker {
             return;
         }
         cv::Point2d shift;
-        if (!alignShift(y, small, shift)) {
+        if (!alignShift(small, shift)) {
             ++leftOut;
             return;
         }
@@ -759,27 +774,28 @@ struct NightStacker {
             if (pending[i].sharpness > pending[best].sharpness) best = i;
         }
         Pending& ref = pending[best];
-        setReference(ref.y, ref.small);
+        refSmall = ref.small.clone();
+        aligner.setReference(refSmall);
         referenceSharpness = ref.sharpness;
         referenceSet = true;
         robust.add(ref.rgb, cv::Mat());
         LOGI("Night: reference is frame %d of %d (sharpness %.1f)", static_cast<int>(best) + 1,
              static_cast<int>(pending.size()), ref.sharpness);
         for (size_t i = 0; i < pending.size(); ++i) {
-            if (i != best) mergeNightFrame(pending[i].rgb, pending[i].y, pending[i].small, pending[i].sharpness);
+            if (i != best) mergeNightFrame(pending[i].rgb, pending[i].small, pending[i].sharpness);
         }
         pending.clear();
     }
 
     // Night: one frame from the burst.
-    void addNightFrame(cv::Mat&& rgb, const cv::Mat& y, const cv::Mat& small) {
+    void addNightFrame(cv::Mat&& rgb, const cv::Mat& small) {
         const double frameSharpness = night::sharpness(small);
         if (!referenceSet) {
-            pending.push_back({std::move(rgb), y.clone(), small.clone(), frameSharpness});
+            pending.push_back({std::move(rgb), small.clone(), frameSharpness});
             if (static_cast<int>(pending.size()) >= night::kReferenceCandidates) flushPending();
             return;
         }
-        mergeNightFrame(rgb, y, small, frameSharpness);
+        mergeNightFrame(rgb, small, frameSharpness);
     }
 };
 
@@ -837,7 +853,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
 
         if (!s->longExposure) {
             // Counted as received; NightStacker logs which frames the merge leaves out.
-            s->addNightFrame(std::move(rgb), yMat, small);
+            s->addNightFrame(std::move(rgb), small);
             s->frames++;
             return JNI_TRUE;
         }

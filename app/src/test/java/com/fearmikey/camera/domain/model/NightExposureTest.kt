@@ -38,7 +38,8 @@ class NightExposureTest {
         val plan = NightExposure.plan(metered, limits)
         assertEquals(66_666_664L, plan.exposureNs) // 4x the metered time
         assertEquals(NightExposure.FRAMES_MIN, plan.frames)
-        assertEquals(NightExposure.meteredAmount(metered) * NightExposure.CAPTURE_GAIN, plan.amount(), plan.amount() * 0.02)
+        // Exactly as metered: brighter frames washed out the walls of a lit room.
+        assertEquals(NightExposure.meteredAmount(metered), plan.amount(), plan.amount() * 0.02)
     }
 
     @Test
@@ -73,8 +74,8 @@ class NightExposureTest {
         val plan = NightExposure.plan(metered, limits, brighten = 64.0)
         assertEquals(NightExposure.MAX_SENSITIVITY, plan.sensitivity(), 300.0)
         assertEquals(1f, plan.digitalGain, 0.05f)
-        // Everything is on the sensor: nothing left for the merge to add.
-        assertEquals(1f, plan.maxMergeGain, 0.05f)
+        // The averaged frames may be brightened two more stops.
+        assertEquals(4f, plan.maxMergeGain, 0.1f)
         // Asking for even more changes nothing (the test-frame loop ends there).
         assertEquals(plan, NightExposure.plan(metered, limits, brighten = 256.0).copy(frames = plan.frames))
     }
@@ -94,8 +95,19 @@ class NightExposureTest {
         assertEquals(3200, plan.iso)
         assertEquals(null, plan.boost)
         assertEquals(NightExposure.MAX_MERGE_GAIN.toFloat(), plan.digitalGain, 0.01f)
-        // 25600 / 3200: the merge may go that far, and at least as far as it has to.
-        assertEquals(8f, plan.maxMergeGain, 0.01f)
+        // 102400 / 3200: the merge may go that far, and at least as far as it has to.
+        assertEquals(32f, plan.maxMergeGain, 0.01f)
+    }
+
+    @Test
+    fun zoomedInTheDark_framesKeepMoreOfTheirLength() {
+        val at5x = limits.copy(handheldMaxNs = 33_000_000L, zoom = 5f, handheldMax1xNs = 125_000_000L)
+        val dark = NightExposure.plan(NightExposure.Metered(66_000_000L, 6400, 100), at5x, brighten = 16.0)
+        assertEquals(149_000_000.0, dark.exposureNs.toDouble(), 1e6) // 1/3 s / sqrt(5), was 88 ms
+        assertTrue(dark.frames * dark.exposureNs <= NightExposure.BURST_BUDGET_NS)
+        // Enough light: still the short handheld frames.
+        val lit = NightExposure.plan(NightExposure.Metered(16_666_666L, 400, 100), at5x)
+        assertEquals(33_000_000L, lit.exposureNs)
     }
 
     @Test

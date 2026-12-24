@@ -29,6 +29,7 @@ class MediaSaver(private val context: Context) {
      * [depth]: Portrait's "Save depth for other apps" (depth map + unblurred photo), written as
      * Dynamic Depth after the EXIF ([DynamicDepth.embed]); the photo is saved without it if
      * that fails.
+     * [exif]: further EXIF attributes (ExifInterface tag to value), e.g. the exposure.
      */
     fun saveJpeg(
         bitmap: Bitmap,
@@ -38,6 +39,7 @@ class MediaSaver(private val context: Context) {
         userComment: String? = null,
         takenAt: Long = System.currentTimeMillis(),
         depth: DepthAttachment? = null,
+        exif: Map<String, String> = emptyMap(),
     ): Uri? {
         val now = takenAt
         val name = "${prefix}_" + FILE_DATE.format(Date(now))
@@ -56,7 +58,7 @@ class MediaSaver(private val context: Context) {
                     throw IllegalStateException("JPEG compression failed")
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
-            writeExif(uri, now, location, userComment)
+            writeExif(uri, now, location, userComment, exif)
             if (depth != null) embedDepth(uri, depth)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
@@ -114,7 +116,7 @@ class MediaSaver(private val context: Context) {
         put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
     }
 
-    private fun writeExif(uri: Uri, timestamp: Long, location: Location?, userComment: String?) {
+    private fun writeExif(uri: Uri, timestamp: Long, location: Location?, userComment: String?, extra: Map<String, String>) {
         try {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 val exif = ExifInterface(pfd.fileDescriptor)
@@ -132,6 +134,7 @@ class MediaSaver(private val context: Context) {
                 exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
                 exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
                 if (userComment != null) exif.setAttribute(ExifInterface.TAG_USER_COMMENT, userComment)
+                extra.forEach { (tag, value) -> exif.setAttribute(tag, value) }
                 if (location != null) writeGps(exif, location)
                 exif.saveAttributes()
             }

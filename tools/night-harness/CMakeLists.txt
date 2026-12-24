@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(night_harness CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(OpenCV REQUIRED core imgproc photo)
+set(CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/main/cpp)
+add_executable(night_harness main.cpp ${CPP}/NightMerge.cpp ${CPP}/NightAlign.cpp ${CPP}/NightDenoise.cpp)
+target_include_directories(night_harness PRIVATE ${CPP})
+target_link_libraries(night_harness ${OpenCV_LIBS})

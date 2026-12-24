@@ -2,6 +2,7 @@ package com.fearmikey.camera.domain.model
 
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Exposure planning for the Night stack: how long each frame exposes, with how much gain, and
@@ -30,8 +31,10 @@ object NightExposure {
     const val FRAME_PACE_NS = 250_000_000L
     /** At most this many times the metered exposure time (bright scenes keep short frames). */
     const val EXPOSURE_STRETCH = 4L
-    /** Frames slightly brighter than auto-exposure wanted; the merge brightens further. */
+    /** Dim scenes: frames slightly brighter than auto-exposure wanted; the merge brightens further. */
     const val CAPTURE_GAIN = 1.25
+    /** ISO-seconds from which [CAPTURE_GAIN] applies. A lit room only got washed-out walls from it. */
+    const val DIM_ISO_SECONDS = 150.0
     /** Past this ISO-equivalent gain a frame gets a longer exposure than the usual handheld limit. */
     const val LONG_FRAME_ISO = 3200.0
     /** Brightness the sensor settings could not reach, applied in the merge. */
@@ -43,6 +46,12 @@ object NightExposure {
      * dim. (Pixel's Night Sight shot the owner's dark-hallway comparison at ISO 16500, 0.38 s.)
      */
     const val MAX_SENSITIVITY = 25_600.0
+
+    /**
+     * Ceiling with the merge's gain included: averaging the frames and noise reduction carry two
+     * stops more than a single frame. Without them a dark room at 5x came out nearly black.
+     */
+    const val MAX_MERGED_SENSITIVITY = 4 * MAX_SENSITIVITY
 
     /** A test frame is fine as it is when it asks for less than this. */
     const val PROBE_TOLERANCE = 1.3
@@ -59,6 +68,10 @@ object NightExposure {
         val boostRange: IntRange?,
         /** Longest hand-holdable exposure for an ordinary frame (already divided by the zoom). */
         val handheldMaxNs: Long,
+        /** Zoom ratio, 1 or more. */
+        val zoom: Float = 1f,
+        /** [handheldMaxNs] at 1x. */
+        val handheldMax1xNs: Long = handheldMaxNs,
         val hasOis: Boolean,
         /** Shortest frame duration of the capture stream at the stack's size. */
         val minFrameNs: Long,
@@ -73,7 +86,7 @@ object NightExposure {
         val boost: Int?,
         /** Minimum gain for the merge: brightness the sensor settings could not reach. */
         val digitalGain: Float,
-        /** Most the merge may brighten: up to [MAX_SENSITIVITY] in total, never less than [digitalGain]. */
+        /** Most the merge may brighten: up to [MAX_MERGED_SENSITIVITY] in total, never less than [digitalGain]. */
         val maxMergeGain: Float,
         val frames: Int,
     )
@@ -85,10 +98,12 @@ object NightExposure {
     /**
      * Longest frame in the dark. With optical stabilization 8/3 of the handheld limit (1/3 s at
      * 1x): OIS holds the image still within the frame and alignment takes care of the drift
-     * between frames. Without it every frame is smeared by hand shake, so only twice the limit.
+     * between frames. Zoomed in it falls with the square root of the zoom: strictly by the zoom a
+     * dark 5x photo had 1/11 s frames, a fifth of what Pixel Camera used for the same scene.
+     * Without it every frame is smeared by hand shake, so only twice the limit.
      */
     fun longestFrameNs(limits: Limits): Long =
-        if (limits.hasOis) limits.handheldMaxNs * 8 / 3 else limits.handheldMaxNs * 2
+        if (limits.hasOis) maxOf(limits.handheldMaxNs, (limits.handheldMax1xNs / sqrt(limits.zoom.coerceAtLeast(1f))).toLong()) * 8 / 3 else limits.handheldMaxNs * 2
 
     /**
      * [brighten]: how much brighter than the metered exposure the frames have to be (1 while
@@ -96,7 +111,8 @@ object NightExposure {
      */
     fun plan(metered: Metered, limits: Limits, brighten: Double = 1.0): Plan {
         val amount = meteredAmount(metered) * brighten.coerceAtLeast(1.0)
-        val target = amount * CAPTURE_GAIN
+        val captureGain = if (amount / 1e9 >= DIM_ISO_SECONDS) CAPTURE_GAIN else 1.0
+        val target = amount * captureGain
 
         var exposure = (metered.exposureNs * EXPOSURE_STRETCH).coerceAtMost(limits.handheldMaxNs)
         // Dark: rather a longer frame than more gain.
@@ -108,7 +124,7 @@ object NightExposure {
         exposure = exposure.coerceIn(limits.exposureRangeNs.first, limits.exposureRangeNs.last)
 
         // A test frame can ask for more than the light supports; what AE itself metered stands.
-        val metered1x = meteredAmount(metered) * CAPTURE_GAIN / exposure
+        val metered1x = meteredAmount(metered) * captureGain / exposure
         val sensitivity = (target / exposure).coerceAtMost(maxOf(MAX_SENSITIVITY, metered1x))
         val iso = sensitivity.toInt().coerceIn(limits.isoRange.first, limits.isoRange.last)
         var remaining = sensitivity / iso
@@ -116,7 +132,7 @@ object NightExposure {
         if (boost != null) remaining /= boost / 100.0
         val digitalGain = remaining.coerceIn(1.0, MAX_MERGE_GAIN)
         val delivered = iso * (boost ?: 100) / 100.0
-        val maxMergeGain = (MAX_SENSITIVITY / delivered).coerceAtLeast(digitalGain)
+        val maxMergeGain = (MAX_MERGED_SENSITIVITY / delivered).coerceAtLeast(digitalGain)
 
         // Darker scenes get more frames (averaging N cuts the noise by sqrt(N)), as far as the
         // time budget allows.

@@ -33,6 +33,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import android.media.ExifInterface
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
@@ -727,6 +728,8 @@ class Camera2Provider(
             isoRange = isoRange.lower..isoRange.upper,
             boostRange = boostRange?.let { it.lower..it.upper },
             handheldMaxNs = handheldMaxExposureNs(chars),
+            zoom = currentZoomRatio.coerceAtLeast(1f),
+            handheldMax1xNs = if (hasOis(chars)) HANDHELD_MAX_EXPOSURE_NS else HANDHELD_MAX_EXPOSURE_NO_OIS_NS,
             hasOis = hasOis(chars),
             minFrameNs = minFrameDurationNs(chars, size),
         )
@@ -823,6 +826,7 @@ class Camera2Provider(
         var maxMergeGain = Float.MAX_VALUE
         var firstTimestamp = 0L
         var lastTimestamp = 0L
+        var shotExif = emptyMap<String, String>()
         var done = false
         // Early finish (finishCaptureEarly) and the countdown estimate.
         var stopped = false
@@ -884,7 +888,7 @@ class Camera2Provider(
                     ?.let { finishBitmap(it, chars) }
                     ?: throw Exception("Merge produced no frames")
                 reportProgress(PROGRESS_MERGED)
-                val uri = mediaSaver.saveJpeg(result, kind.prefix, location)
+                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = shotExif)
                 result.recycle()
                 if (uri != null) {
                     reportProgress(1f)
@@ -1014,7 +1018,12 @@ class Camera2Provider(
                         session.captureBurst(List(remaining) { request(plan) }, object : CameraCaptureSession.CaptureCallback() {
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                                 val ts = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
-                                if (firstTimestamp == 0L) firstTimestamp = ts
+                                if (firstTimestamp == 0L) {
+                                    firstTimestamp = ts
+                                    shotExif = exposureExif(result)
+                                    val lens = result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID]
+                                    Log.i(TAG, "${kind.label}: lens $lens, zoom $currentZoomRatio, $shotExif")
+                                }
                                 lastTimestamp = ts
                             }
 
@@ -1144,6 +1153,18 @@ class Camera2Provider(
             .maxByOrNull { it.width * it.height }
             ?: sizes.maxByOrNull { it.width * it.height }
             ?: Size(640, 480)
+    }
+
+    /** What one frame of a stack was shot with, as EXIF attributes for the merged photo. */
+    private fun exposureExif(result: CaptureResult): Map<String, String> = buildMap {
+        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let { put(ExifInterface.TAG_EXPOSURE_TIME, (it / 1e9).toString()) }
+        result[CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
+            val boost = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
+            // The tag is 16 bits wide.
+            put(ExifInterface.TAG_ISO_SPEED_RATINGS, (iso.toLong() * boost / 100).coerceAtMost(65_535).toString())
+        }
+        result[CaptureResult.LENS_APERTURE]?.let { put(ExifInterface.TAG_F_NUMBER, it.toString()) }
+        result[CaptureResult.LENS_FOCAL_LENGTH]?.let { put(ExifInterface.TAG_FOCAL_LENGTH, "${(it * 1000).toLong()}/1000") }
     }
 
     /** Applies [plan] (AE off). The post-RAW boost is always set explicitly when supported. */
