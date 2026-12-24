@@ -17,6 +17,9 @@ namespace portrait {
 // leaving any previously loaded model in place, when it cannot be parsed.
 bool loadSegmentationModel(const char* data, size_t size);
 
+// Frees the model, after any run in progress.
+void unloadSegmentationModel();
+
 bool segmentationModelLoaded();
 
 // Probability (CV_32F, 0..1, at the network's own resolution) that each pixel of an RGBA

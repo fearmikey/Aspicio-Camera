@@ -30,6 +30,17 @@ object HdrBracket {
         else -> Merge.NONE
     }
 
+    /**
+     * Whether the undecoded JPEG kept from a frame that didn't fit in memory ([spareIndex], null =
+     * none) makes a better photo than the [arrived] decoded frames: always without any, and
+     * instead of a single dark or bright one when it is the normal (middle) exposure.
+     */
+    fun preferSpare(arrived: Int, spareIndex: Int?, frames: Int): Boolean =
+        spareIndex != null && (arrived == 0 || (arrived == 1 && spareIndex == frames / 2))
+
+    /** Which undecoded JPEG to keep: the first, or the normal exposure once that one fails too. */
+    fun keepAsSpare(index: Int, spareIndex: Int?, frames: Int): Boolean = spareIndex == null || index == frames / 2
+
     /** True once every bracket is accounted for: its image arrived or it was reported lost. */
     fun allAccountedFor(accounted: Int, expected: Int): Boolean = accounted >= expected
 
