@@ -20,6 +20,7 @@ add_library(panorama_engine SHARED
         ScanEngine.cpp
         panorama_jni.cpp
         vision_jni.cpp
+        YuvDecode.cpp
         ZoomBurst.cpp
         ZoomEnhanceNet.cpp)
 

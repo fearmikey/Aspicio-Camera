@@ -37,6 +37,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.NightStacker
+import com.fearmikey.camera.data.engine.processing.isFullRange
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
@@ -44,8 +45,8 @@ import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
-import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.ExposureExif
+import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.HdrBracket
@@ -62,6 +63,7 @@ import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -745,7 +747,7 @@ class Camera2Provider(
 
     /**
      * 8-bit luma histogram of a YUV frame, from every [PROBE_SAMPLE_STEP]th pixel each way
-     * (~200k samples of a 12 MP frame). Does not close [image].
+     * (~200k samples of a 12 MP frame), 0 = black and 255 = white. Does not close [image].
      */
     private fun lumaHistogram(image: Image): IntArray {
         val histogram = IntArray(256)
@@ -762,7 +764,7 @@ class Camera2Provider(
             }
             row += PROBE_SAMPLE_STEP
         }
-        return histogram
+        return if (image.isFullRange()) histogram else YuvRange.expandLuma(histogram)
     }
 
     /**

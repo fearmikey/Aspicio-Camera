@@ -25,6 +25,7 @@
 #include "PortraitEngine.hpp"
 #include "PortraitSegNet.hpp"
 #include "ScanEngine.hpp"
+#include "YuvDecode.hpp"
 #include "ZoomBurst.hpp"
 #include "ZoomEnhanceNet.hpp"
 
@@ -92,42 +93,6 @@ void rotateInPlace(cv::Mat& img, int degrees) {
         case 270: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); break;
         default: break;
     }
-}
-
-// Converts a YUV_420_888 image (as three plane pointers with strides) to RGB.
-bool yuv420ToRgb(const uint8_t* y, const uint8_t* u, const uint8_t* v,
-                 int width, int height, int yRowStride, int uvRowStride, int uvPixelStride,
-                 cv::Mat& rgbOut) {
-    cv::Mat yMat(height, width, CV_8UC1, const_cast<uint8_t*>(y), static_cast<size_t>(yRowStride));
-    if (uvPixelStride == 2) {
-        // Semi-planar. NV21 if V comes first in memory, else NV12.
-        if (v < u) {
-            cv::Mat uv(height / 2, width / 2, CV_8UC2, const_cast<uint8_t*>(v), static_cast<size_t>(uvRowStride));
-            cv::cvtColorTwoPlane(yMat, uv, rgbOut, cv::COLOR_YUV2RGB_NV21);
-        } else {
-            cv::Mat uv(height / 2, width / 2, CV_8UC2, const_cast<uint8_t*>(u), static_cast<size_t>(uvRowStride));
-            cv::cvtColorTwoPlane(yMat, uv, rgbOut, cv::COLOR_YUV2RGB_NV12);
-        }
-        return true;
-    }
-    if (uvPixelStride == 1) {
-        // Fully planar: pack into a contiguous I420 buffer.
-        cv::Mat i420(height + height / 2, width, CV_8UC1);
-        yMat.copyTo(i420(cv::Rect(0, 0, width, height)));
-        uint8_t* dst = i420.ptr<uint8_t>(height);
-        const int cw = width / 2;
-        const int ch = height / 2;
-        for (int r = 0; r < ch; ++r) {
-            std::memcpy(dst + r * cw, u + r * uvRowStride, static_cast<size_t>(cw));
-        }
-        dst += cw * ch;
-        for (int r = 0; r < ch; ++r) {
-            std::memcpy(dst + r * cw, v + r * uvRowStride, static_cast<size_t>(cw));
-        }
-        cv::cvtColor(i420, rgbOut, cv::COLOR_YUV2RGB_I420);
-        return true;
-    }
-    return false;
 }
 
 inline double srgbToLinear(double c) {
@@ -833,7 +798,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightC
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightAddFrame(
         JNIEnv* env, jobject, jlong ptr, jobject yBuf, jobject uBuf, jobject vBuf,
-        jint yRowStride, jint uvRowStride, jint uvPixelStride) {
+        jint yRowStride, jint uvRowStride, jint uvPixelStride, jboolean fullRange) {
     auto* s = reinterpret_cast<NightStacker*>(ptr);
     if (!s) return JNI_FALSE;
     auto* y = static_cast<uint8_t*>(env->GetDirectBufferAddress(yBuf));
@@ -843,7 +808,8 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
 
     try {
         cv::Mat rgb;
-        if (!yuv420ToRgb(y, u, v, s->width, s->height, yRowStride, uvRowStride, uvPixelStride, rgb)) {
+        if (!yuv::toRgb(y, u, v, s->width, s->height, yRowStride, uvRowStride, uvPixelStride,
+                        fullRange ? yuv::Range::kFull : yuv::Range::kLimited, rgb)) {
             return JNI_FALSE;
         }
 
@@ -1779,7 +1745,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBurstAddFrame(
         JNIEnv* env, jobject, jlong ptr, jobject yBuf, jobject uBuf, jobject vBuf, jint width, jint height,
-        jint yRowStride, jint uvRowStride, jint uvPixelStride) {
+        jint yRowStride, jint uvRowStride, jint uvPixelStride, jboolean fullRange) {
     auto* merger = reinterpret_cast<zoomsr::BurstMerger*>(ptr);
     if (!merger) return JNI_FALSE;
     auto* y = static_cast<uint8_t*>(env->GetDirectBufferAddress(yBuf));
@@ -1788,7 +1754,10 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
     if (!y || !u || !v) return JNI_FALSE;
     try {
         cv::Mat rgb;
-        if (!yuv420ToRgb(y, u, v, width, height, yRowStride, uvRowStride, uvPixelStride, rgb)) return JNI_FALSE;
+        if (!yuv::toRgb(y, u, v, width, height, yRowStride, uvRowStride, uvPixelStride,
+                        fullRange ? yuv::Range::kFull : yuv::Range::kLimited, rgb)) {
+            return JNI_FALSE;
+        }
         return merger->addFrame(rgb) ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) {
         LOGE("Zoom burst: add frame failed: %s", e.what());

@@ -10,11 +10,12 @@ All notable changes to this project will be documented in this file.
 
 ### Improved
 
-- Night photos are clearer in the dark, most of all zoomed in: the frames are lined up correctly even when they are mostly noise and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is removed without touching clean photos, and very dark scenes come out brighter. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
+- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
 
 ### Fixed
 
+- Night, Long exposure and Zoom Enhance burst photos had too much contrast: the darkest tones turned black and the brightest white. They now keep the brightness the camera recorded.
 - Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown runs down evenly instead of jumping to its last second, and the dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
 - Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
 - When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
