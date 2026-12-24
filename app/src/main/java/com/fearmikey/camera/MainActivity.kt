@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -146,6 +147,7 @@ import com.fearmikey.camera.data.repository.MediaRepository
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.ui.settings.SettingsSheet
 import com.fearmikey.camera.domain.model.FreezeWatch
+import com.fearmikey.camera.domain.model.ViewfinderCover
 import com.fearmikey.camera.domain.model.ViewfinderWatchdog
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -619,8 +621,9 @@ fun CameraScreen(
                 },
                 onPreviewViewReady = { previewView = it },
                 // Night capture: the frozen viewfinder stays sharp behind the hold-still UI.
-                holdSharp = uiState.isHoldStillCapture,
-                isHoldSharpNow = { viewModel.uiState.value.isHoldStillCapture },
+                nightCapture = uiState.holdStillCapture,
+                nightCaptureNow = { viewModel.uiState.value.holdStillCapture },
+                isRecording = uiState.isRecording,
                 nightPreview = viewModel.nightPreview,
                 recordingPreview = {
                     // Camera2 recordings and Night bursts release CameraX: their own live view
@@ -1229,15 +1232,18 @@ fun CameraPreview(
     /** Receives the PreviewView once it is created (for mapping analysis coordinates onto it). */
     onPreviewViewReady: (PreviewView) -> Unit = {},
     /**
-     * The frame held while the camera is away from CameraX is shown sharp instead of blurred:
-     * a Night capture keeps the (frozen) viewfinder visible behind its hold-still UI.
+     * Number of the running Night-type capture, or null: the frame held while the camera is away
+     * from CameraX is then the viewfinder at its press, shown sharp instead of blurred behind the
+     * hold-still UI (ViewfinderCover).
      */
-    holdSharp: Boolean = false,
+    nightCapture: Int? = null,
     /**
-     * [holdSharp] read when the frame is grabbed. That happens in a stream-state callback
-     * which can run before the recomposition that delivers the new [holdSharp].
+     * [nightCapture] read when the frame is grabbed. That happens in a stream-state callback
+     * which can run before the recomposition that delivers the new [nightCapture].
      */
-    isHoldSharpNow: () -> Boolean = { holdSharp },
+    nightCaptureNow: () -> Int? = { nightCapture },
+    /** A video is being recorded: no still picture may cover its live view. */
+    isRecording: Boolean = false,
     /** The Night merge so far (upright, not mirrored); replaces the held frame once there is one. */
     nightPreview: StateFlow<android.graphics.Bitmap?> = NoNightPreview,
     /** Drawn on top of the viewfinder, sized and centered to it (e.g. the panorama guide). */
@@ -1279,36 +1285,53 @@ fun CameraPreview(
     // burst) PreviewView would freeze or go black. Hold a blurred copy of the last frame and
     // cross-fade it away once frames flow again.
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
-    var heldFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var heldFrame by remember { mutableStateOf<HeldFrame?>(null) }
     var streaming by remember { mutableStateOf(false) }
     val heldAlpha = remember { Animatable(0f) }
-    // Sharp at once for a Night capture (animating to it flashed a blurred frame at the press).
+    val heldSharp = ViewfinderCover.sharp(nightCapture, heldFrame?.of)
     val heldBlur by animateDpAsState(
-        if (holdSharp) 0.dp else 20.dp,
-        if (holdSharp) androidx.compose.animation.core.snap() else tween(220),
+        if (heldSharp) 0.dp else 20.dp,
+        if (heldSharp) androidx.compose.animation.core.snap() else tween(220),
         label = "heldBlur",
     )
     // A Night capture's raw frames (black while metering, then mostly noise) stay covered: by the
     // held frame, then by the merge so far, until CameraX streams again. The merge is upright for
     // an unrotated display; elsewhere the live frames show.
     val displayUpright = LocalView.current.display?.rotation.let { it == null || it == android.view.Surface.ROTATION_0 }
-    var coverLive by remember { mutableStateOf(false) }
-    LaunchedEffect(holdSharp, heldFrame == null) {
-        if (holdSharp) coverLive = true else if (heldFrame == null) coverLive = false
+    val cover = ViewfinderCover.aboveLiveView(nightCapture, heldFrame?.of, isRecording, displayUpright)
+    // The merge belongs to the capture the frame is held for. Collected only while it is shown:
+    // the engine doesn't render it otherwise.
+    val heldFor = heldFrame?.of?.capture
+    var nightFrame by remember(heldFor) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(nightPreview, heldFor, cover, lifecycleOwner) {
+        if (heldFor == null || !cover) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { nightPreview.collect { nightFrame = it } }
     }
-    val nightFrame by nightPreview.collectAsState()
-    // Read while drawing. The effect above runs a frame late: until then the picture underneath
+    // Read while drawing: an effect runs a frame late, and until then the picture underneath
     // would flash through.
-    val coverAlpha = { if (holdSharp || !streaming) 1f else heldAlpha.value }
-    val latestHoldSharpNow by rememberUpdatedState(isHoldSharpNow)
+    val coverAlpha = { if (ViewfinderCover.opaque(nightCapture, streaming, heldFrame?.of)) 1f else heldAlpha.value }
+    val latestNightCaptureNow by rememberUpdatedState(nightCaptureNow)
+    fun hold(grab: ViewfinderCover.Grab, capture: Int?) {
+        val view = previewViewRef ?: return
+        val old = heldFrame
+        heldFrame = when (grab) {
+            ViewfinderCover.Grab.KEEP -> return
+            ViewfinderCover.Grab.SHARP ->
+                snapshotForTransition(view, fullSize = true)?.let { HeldFrame(it, ViewfinderCover.Held(capture, sharp = true)) }
+            ViewfinderCover.Grab.SOFT ->
+                (if (capture == null) snapshotForTransition(view) else (old?.image ?: snapshotForTransition(view))?.let(::softened))
+                    ?.let { HeldFrame(it, ViewfinderCover.Held(capture, sharp = false)) }
+        } ?: old
+    }
     DisposableEffect(previewViewRef, lifecycleOwner) {
         val view = previewViewRef ?: return@DisposableEffect onDispose {}
         val observer = androidx.lifecycle.Observer<PreviewView.StreamState> { state ->
             if (state == PreviewView.StreamState.STREAMING) {
                 streaming = true
             } else {
+                val capture = latestNightCaptureNow()
+                hold(ViewfinderCover.onStreamStopped(capture, wasStreaming = streaming, held = heldFrame?.of), capture)
                 streaming = false
-                if (heldFrame == null) heldFrame = snapshotForTransition(view, fullSize = latestHoldSharpNow())
             }
         }
         view.previewStreamState.observe(lifecycleOwner, observer)
@@ -1316,14 +1339,15 @@ fun CameraPreview(
     }
     // A Night capture grabs its frame at the press, while the viewfinder still streams: taken when
     // the stream had already stopped, the raw picture of the capture showed first.
-    LaunchedEffect(holdSharp) {
-        if (holdSharp && streaming && heldFrame == null) {
-            heldFrame = previewViewRef?.let { snapshotForTransition(it, fullSize = true) }
-        }
+    LaunchedEffect(nightCapture, streaming) {
+        hold(ViewfinderCover.onCapture(nightCapture, streaming, heldFrame?.of), nightCapture)
     }
-    LaunchedEffect(heldFrame, streaming, holdSharp) {
+    LaunchedEffect(isRecording) {
+        if (isRecording) heldFrame = heldFrame?.let { it.copy(of = ViewfinderCover.forRecording(it.of)) }
+    }
+    LaunchedEffect(heldFrame, streaming, nightCapture) {
         if (heldFrame == null) return@LaunchedEffect
-        if (!streaming || holdSharp) {
+        if (ViewfinderCover.opaque(nightCapture, streaming, heldFrame?.of)) {
             heldAlpha.snapTo(1f)
         } else {
             heldAlpha.animateTo(0f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
@@ -1485,7 +1509,7 @@ fun CameraPreview(
 
             val held: @Composable () -> Unit = { heldFrame?.let { frame ->
                 Image(
-                    bitmap = frame,
+                    bitmap = frame.image,
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier
@@ -1495,17 +1519,18 @@ fun CameraPreview(
                             alpha = coverAlpha()
                             scaleToCrop(cropState.value)
                         }
-                        .blur(heldBlur)
+                        // Sharp at once: the animation's value comes a frame late.
+                        .blur(if (heldSharp) 0.dp else heldBlur)
                 )
             } }
-            val cover = (holdSharp || coverLive) && displayUpright
             if (!cover) held()
             // One call site: moving it would recreate the surface the capture draws on.
             recordingPreview()
-            if (cover) {
+            // Keyed: the next capture must not start with this one's picture fading out.
+            if (cover) key(heldFor) {
                 held()
                 androidx.compose.animation.Crossfade(
-                    targetState = nightFrame.takeIf { heldFrame != null },
+                    targetState = nightFrame,
                     animationSpec = tween(200),
                     label = "nightPreview",
                     modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
@@ -1678,6 +1703,17 @@ fun RotatableIcon(
         tint = tint
     )
 }
+
+/** An older viewfinder picture as mere patches of light, also where Android can't blur (before 12). */
+private fun softened(image: ImageBitmap): ImageBitmap {
+    val full = image.asAndroidBitmap()
+    return android.graphics.Bitmap.createScaledBitmap(
+        full, (full.width / 24).coerceIn(1, 48), (full.height / 24).coerceIn(1, 96), true
+    ).asImageBitmap()
+}
+
+/** The frame CameraPreview holds over a gap in the viewfinder, and what it was taken for. */
+private data class HeldFrame(val image: ImageBitmap, val of: ViewfinderCover.Held)
 
 /**
  * Copy of the current viewfinder frame for [CameraPreview]'s rebind cross-fade. Quarter size
