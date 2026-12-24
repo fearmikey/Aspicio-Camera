@@ -7,14 +7,14 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * "Save depth for other apps": Portrait photos written as Android's Dynamic Depth 1.0 depth
+ * "Editable blur" (once "Save depth for other apps"): Portrait photos written as Android's Dynamic Depth 1.0 depth
  * photos (the format the camera framework's DEPTH_JPEG output uses, read by galleries such as
  * Google Photos to change the blur afterwards). The file stays a normal JPEG: the blurred photo
  * is the primary image every viewer shows; the unblurred photo (Image "Original") and the depth
  * map follow it, appended after the JPEG's end and listed in the XMP container directory.
  *
  * Layout written by [embed], following AOSP's DepthPhotoProcessor / libdynamic_depth:
- * - a standard XMP APP1 segment that only carries `xmpNote:HasExtendedXMP` (the MD5 of the
+ * - a standard XMP APP1 segment with the [PhotoType] and `xmpNote:HasExtendedXMP` (the MD5 of the
  *   extended packet, as libdynamic_depth readers look for the Device element only there);
  * - extended XMP APP1 segment(s) with the Device element: Profile DepthPhoto (camera 0),
  *   Container directory (Primary, Original, Depth items), Camera 0 with its Image and DepthMap;
@@ -137,10 +137,10 @@ $items          </rdf:Seq>
 """
     }
 
-    /** The standard XMP packet: only points at the extended one ([guid] = its MD5). */
-    fun standardXmp(guid: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
+    /** A standard XMP packet whose only content is [attributes] (with their namespaces). */
+    internal fun standardXmp(attributes: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-    <rdf:Description rdf:about="" xmlns:xmpNote="http://ns.adobe.com/xmp/note/" xmpNote:HasExtendedXMP="$guid"/>
+    <rdf:Description rdf:about="" $attributes/>
   </rdf:RDF>
 </x:xmpmeta>
 """
@@ -154,16 +154,18 @@ $items          </rdf:Seq>
      * inserted after its leading APP0/APP1 segments and [originalJpeg] (optional) and
      * [depthJpeg] appended after its end. Null when [primaryJpeg] isn't a JPEG this can extend
      * safely: not starting with SOI, truncated segments, or already carrying XMP (another
-     * feature's metadata would need merging).
+     * feature's metadata would need merging). The standard packet points at the extended one and
+     * names the [type] of photo.
      */
-    fun embed(primaryJpeg: ByteArray, depthJpeg: ByteArray, originalJpeg: ByteArray?): ByteArray? {
+    fun embed(primaryJpeg: ByteArray, depthJpeg: ByteArray, originalJpeg: ByteArray?, type: PhotoType? = null): ByteArray? {
         val insertAt = metadataInsertOffset(primaryJpeg) ?: return null
         val extended = deviceXmp(depthJpeg.size, originalJpeg?.size).toByteArray(Charsets.UTF_8)
         val guid = guid(extended)
-        val standard = standardXmp(guid).toByteArray(Charsets.UTF_8)
+        val link = "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" xmpNote:HasExtendedXMP=\"$guid\""
+        val standard = standardXmp(listOfNotNull(link, type?.xmpAttributes()).joinToString(" "))
         val out = ByteArrayOutputStream(primaryJpeg.size + extended.size + depthJpeg.size + (originalJpeg?.size ?: 0) + 1024)
         out.write(primaryJpeg, 0, insertAt)
-        writeSegment(out, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), standard)
+        writeStandardXmp(out, standard)
         val extHeader = XMP_EXTENSION_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + guid.toByteArray(Charsets.US_ASCII)
         val chunk = EXTENDED_MAX_SEGMENT - extHeader.size - 8
         var offset = 0
@@ -207,6 +209,9 @@ $items          </rdf:Seq>
         "            <rdf:li>\n              <Container:Item Item:Mime=\"$mime\" Item:Length=\"$length\" Item:DataURI=\"$uri\"/>\n            </rdf:li>\n"
 
     private fun num(v: Double) = String.format(Locale.US, "%.6f", v)
+
+    internal fun writeStandardXmp(out: ByteArrayOutputStream, packet: String) =
+        writeSegment(out, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), packet.toByteArray(Charsets.UTF_8))
 
     private fun writeSegment(out: ByteArrayOutputStream, marker: Int, header: ByteArray, payload: ByteArray) {
         val length = 2 + header.size + payload.size

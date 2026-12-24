@@ -157,7 +157,7 @@ object NativeVisionBridge {
     // (2 | 8 = the network's mask merged with it), 16 = [depthOut] holds the depth.
     // [depthOut] (may be null): receives the depth network's relative disparity (larger =
     // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
-    // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
+    // ("Editable blur", DynamicDepth). Untouched without a depth model.
     external fun nativePortraitBokeh(
         bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,
         depthOut: FloatArray?, depthWidth: Int, depthHeight: Int,

@@ -56,6 +56,7 @@ import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -661,8 +662,8 @@ class Camera2Provider(
      * light with a highlight roll-off. Long exposure: back-to-back frames at base ISO, averaged
      * in linear light for motion blur, with light-trail recovery.
      */
-    private enum class StackKind(val label: String, val prefix: String, val fallbackFrames: Int) {
-        NIGHT("Night", "NIGHT", NightExposure.FRAMES_MIN),
+    private enum class StackKind(val label: String, val prefix: String, val fallbackFrames: Int, val type: PhotoType? = null) {
+        NIGHT("Night", "NIGHT", NightExposure.FRAMES_MIN, PhotoType.NIGHT),
         LONG_EXPOSURE("Long exposure", "LONG", LONG_EXPOSURE_FRAMES_MIN),
     }
 
@@ -887,7 +888,7 @@ class Camera2Provider(
                     ?.let { finishBitmap(it, chars) }
                     ?: throw Exception("Merge produced no frames")
                 reportProgress(PROGRESS_MERGED)
-                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = shotExif)
+                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = shotExif, type = kind.type)
                 result.recycle()
                 if (uri != null) {
                     reportProgress(1f)

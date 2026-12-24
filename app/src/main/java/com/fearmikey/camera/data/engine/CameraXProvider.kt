@@ -2199,7 +2199,7 @@ class CameraXProvider(
                             takenAt = shutterAt,
                         )
                     }
-                    // "Save depth for other apps": the unblurred photo goes into the depth photo,
+                    // "Editable blur": the unblurred photo goes into the depth photo,
                     // so it is encoded before the blur (which works on the bitmap in place).
                     val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
                     val depthBuffer = if (saveDepth) {
@@ -2224,6 +2224,7 @@ class CameraXProvider(
                         ),
                         takenAt = shutterAt + 1,
                         depth = depth,
+                        type = com.fearmikey.camera.domain.model.PhotoType.PORTRAIT,
                     )
                     if (portrait !== bitmap) bitmap.recycle()
                     portrait.recycle()

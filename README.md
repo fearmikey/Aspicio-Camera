@@ -39,7 +39,7 @@ Aspicio Camera needs Android 12 (API 31) or higher.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong), torch, 10-bit **HDR video** (HLG), H.264 or H.265 format, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
 - **Macro focus** mode.
 - **Underwater** mode: restores the reds and greens water takes out (camera color control where the phone allows it, else photos are corrected after saving).
-- **Save depth for other apps**: Portrait photos can carry their depth map and the unblurred photo (Dynamic Depth), so gallery apps can change the blur later.
+- **Editable blur**: Portrait photos carry their depth map and the unblurred photo (Dynamic Depth), so the blur can be changed or removed later in Google Photos and other gallery apps that read depth photos.
 - **RAW + JPEG** (DNG) capture.
 - **Ultra HDR** photos (JPEG with a gain map, Android 14+) in Photo mode, and **Rich color** (Display P3) for HDR, Night, Long exposure and RAW + JPEG photos where the camera offers them.
 - **Palm timer**: hold up an open hand, palm toward the camera, for half a second to start a 3-second countdown (two small on-device networks, MediaPipe's palm detector and hand landmark model run with ONNX Runtime, so peace signs, pointing fingers and thumbs-up don't start it; no network access).

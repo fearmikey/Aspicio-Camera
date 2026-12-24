@@ -149,7 +149,7 @@ class UserPreferencesRepository(private val context: Context) {
                     preferences[PreferencesKeys.PORTRAIT_APERTURE] ?: PortraitAperture.DEFAULT
                 ),
                 portraitKeepOriginal = preferences[PreferencesKeys.PORTRAIT_KEEP_ORIGINAL] ?: true,
-                portraitSaveDepth = preferences[PreferencesKeys.PORTRAIT_SAVE_DEPTH] ?: false,
+                portraitSaveDepth = preferences[PreferencesKeys.PORTRAIT_SAVE_DEPTH] ?: true,
                 slowMotionFps = preferences[PreferencesKeys.SLOW_MOTION_FPS] ?: SlowMotion.DEFAULT_FPS,
                 scanFilter = enumOr(preferences[PreferencesKeys.SCAN_FILTER], ScanFilter.AUTO),
                 zoomEnhance = preferences[PreferencesKeys.ZOOM_ENHANCE] ?: false,

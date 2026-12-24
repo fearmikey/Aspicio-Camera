@@ -1374,7 +1374,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
         const auto t1 = std::chrono::steady_clock::now();
         const cv::Mat disparity = portrait::relativeDisparity(bmp.mat());
         const double depthMs = millisSince(t1);
-        // "Save depth for other apps": the same depth, stretched back to the photo's shape
+        // "Editable blur": the same depth, stretched back to the photo's shape
         // (depthWidth x depthHeight, row-major), before renderBokeh blurs the frame it came from.
         bool depthExported = false;
         if (depthOut != nullptr && !disparity.empty() && depthWidth > 0 && depthHeight > 0 &&
