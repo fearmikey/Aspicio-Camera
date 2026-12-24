@@ -112,6 +112,8 @@ data class CameraUiState(
     val preferencesLoaded: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val isFrontCamera: Boolean = false,
+    /** There is another camera to flip to (CameraFacings); false until the first bind has asked. */
+    val canFlipCamera: Boolean = false,
     /** Exposure compensation in device steps (see capabilities.exposureStep). */
     val exposureIndex: Int = 0,
     /** Scene is dark: offer to switch to Night mode. */

@@ -44,6 +44,7 @@ import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
+import com.fearmikey.camera.domain.model.CameraFacings
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.data.repository.UnderwaterPhoto
 import com.fearmikey.camera.domain.model.DynamicDepth
@@ -239,8 +240,35 @@ class CameraXProvider(
         cameraProviderFuture.addListener({
             val provider = cameraProviderFuture.get()
             cameraProvider = provider
+            cameraFacings()?.let { cameraFacingsListener?.invoke(it) }
+            // The listener picked another camera because this one doesn't exist: that bind follows.
+            if (cameraSelector != lastCameraSelector) return@addListener
             bindUseCases(provider, lifecycleOwner, surfaceProvider, cameraSelector)
         }, mainExecutor)
+    }
+
+    private var cameraFacingsListener: ((CameraFacings) -> Unit)? = null
+    private var loggedFacings: CameraFacings? = null
+
+    override fun setOnCameraFacingsListener(listener: (CameraFacings) -> Unit) {
+        cameraFacingsListener = listener
+    }
+
+    /** Asked anew each time: CameraX follows the system's camera list while the app runs. */
+    override fun cameraFacings(): CameraFacings? {
+        val provider = cameraProvider ?: return null
+        val facings = try {
+            CameraFacings(
+                rear = provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA),
+                front = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA),
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't ask which cameras there are", e)
+            return null
+        }
+        if (facings != loggedFacings) Log.i(TAG, "Cameras: rear ${facings.rear}, front ${facings.front}")
+        loggedFacings = facings
+        return facings.takeIf { it.rear || it.front }
     }
 
     /**

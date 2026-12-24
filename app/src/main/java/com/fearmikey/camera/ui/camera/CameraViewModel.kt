@@ -186,6 +186,7 @@ class CameraViewModel(
         setupGestureTrigger()
         setupPanoramaListener()
         captureEngine.setOnCameraReadyListener { onCameraReady() }
+        captureEngine.setOnCameraFacingsListener { onCameraFacings(it) }
         // The camera session restarted (settings rebind, back from a Night/HDR/RAW capture):
         // nothing is held any more, so the ring must not claim it is.
         captureEngine.setOnFocusReleasedListener { releaseFocus() }
@@ -446,6 +447,8 @@ class CameraViewModel(
 
     fun onResume() {
         startLeveler()
+        // Nothing binds anew on returning, but a camera may have come or gone meanwhile.
+        captureEngine.cameraFacings()?.let { onCameraFacings(it) }
     }
 
     /**
@@ -614,11 +617,23 @@ class CameraViewModel(
 
     fun toggleCamera() {
         val state = _uiState.value
+        if (state.canFlipCamera) openCamera(front = !state.isFrontCamera)
+    }
+
+    /** The flip button only shows with a camera on both sides; without the wanted one the other opens. */
+    private fun onCameraFacings(facings: com.fearmikey.camera.domain.model.CameraFacings) {
+        _uiState.update { it.copy(canFlipCamera = facings.canFlip) }
+        val front = _uiState.value.isFrontCamera
+        val usable = facings.usableFront(front)
+        if (usable != front) openCamera(usable)
+    }
+
+    private fun openCamera(front: Boolean) {
+        val state = _uiState.value
         if (state.isRecording || state.isProcessing || state.isPanoramaCapturing || state.astroSession != null) return
-        val nextIsFront = !_uiState.value.isFrontCamera
         zoomJob?.cancel()
         zoomJob = null
-        _uiState.update { it.copy(isFrontCamera = nextIsFront) }
+        _uiState.update { it.copy(isFrontCamera = front) }
         _zoomState.value = ZoomUiState()
         // The other camera opens at 1x; onCameraReady moves it to the mode's starting zoom.
         pendingDefaultZoom = true
@@ -628,7 +643,7 @@ class CameraViewModel(
         val surfaceProvider = currentSurfaceProvider
         
         if ((lifecycleOwner != null) && (surfaceProvider != null)) {
-            captureEngine.bindToLifecycle(lifecycleOwner, surfaceProvider, selectorFor(nextIsFront), currentMeteringPointProvider)
+            captureEngine.bindToLifecycle(lifecycleOwner, surfaceProvider, selectorFor(front), currentMeteringPointProvider)
         }
         refreshLensRow()
     }

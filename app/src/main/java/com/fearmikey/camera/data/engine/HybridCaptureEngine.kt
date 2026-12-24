@@ -11,6 +11,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.domain.model.AstroCapabilities
 import com.fearmikey.camera.domain.model.AstroConfig
 import com.fearmikey.camera.domain.model.AstroEvent
+import com.fearmikey.camera.domain.model.CameraFacings
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
@@ -368,6 +369,11 @@ class HybridCaptureEngine(
         cameraXProvider.setTargetRotation(rotation)
         camera2Provider.setTargetRotation(rotation)
     }
+
+    override fun cameraFacings(): CameraFacings? = cameraXProvider.cameraFacings()
+
+    override fun setOnCameraFacingsListener(listener: (CameraFacings) -> Unit) =
+        cameraXProvider.setOnCameraFacingsListener(listener)
 
     override fun setOnCameraReadyListener(listener: () -> Unit) {
         cameraXProvider.setOnCameraReadyListener(listener)
