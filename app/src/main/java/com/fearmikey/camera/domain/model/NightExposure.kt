@@ -159,6 +159,21 @@ object NightExposure {
         return minOf(FRAME_MEAN * bias / mean, FRAME_HIGH * bias / top).coerceIn(1.0, MAX_BRIGHTEN)
     }
 
+    /** Frames held back until the merge picks its reference (night::kReferenceCandidates): not aligned yet. */
+    const val UNALIGNED_FRAMES = 3
+
+    /**
+     * Time per frame for the countdown. The first [UNALIGNED_FRAMES] frames only wait for the
+     * reference to be picked, so they come in much faster than the rest, and an estimate from them
+     * ran the countdown down to its last second at once. Until a frame after them has been merged the
+     * plan stands; then the pace is measured from there ([sinceReferenceMs] over the frames since),
+     * never faster than planned.
+     */
+    fun framePaceMs(plannedMs: Long, received: Int, sinceReferenceMs: Long): Long {
+        val measured = received - UNALIGNED_FRAMES
+        return if (measured <= 0) plannedMs else maxOf(plannedMs, sinceReferenceMs / measured)
+    }
+
     private fun srgbToLinear(c: Double): Double =
         if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
 }

@@ -1492,6 +1492,7 @@ class CameraXProvider(
     // CameraX captures are single-frame (multi-frame pipelines run in Camera2Provider).
     override fun setOnCaptureProgressListener(listener: (Float) -> Unit) = Unit
     override fun setOnCaptureStageListener(listener: (com.fearmikey.camera.domain.model.CaptureStage) -> Unit) = Unit
+    override fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit) = Unit
     override fun finishCaptureEarly() = Unit
 
     override fun setOnCodeScanListener(listener: (CodeScanFrame) -> Unit) {

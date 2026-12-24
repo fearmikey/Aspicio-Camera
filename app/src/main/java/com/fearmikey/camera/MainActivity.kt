@@ -621,6 +621,7 @@ fun CameraScreen(
                 // Night capture: the frozen viewfinder stays sharp behind the hold-still UI.
                 holdSharp = uiState.isHoldStillCapture,
                 isHoldSharpNow = { viewModel.uiState.value.isHoldStillCapture },
+                nightPreview = viewModel.nightPreview,
                 recordingPreview = {
                     // Camera2 recordings and Night bursts release CameraX: their own live view
                     // replaces the PreviewView. One call site, so switching between these modes
@@ -851,7 +852,8 @@ fun CameraScreen(
                         !state.isProcessing && state.timerCountdown == null &&
                         !(tapCaps.supportsTimer && state.userPreferences.timer != com.fearmikey.camera.domain.model.TimerMode.OFF)
                     viewModel.toggleCapture()
-                    if (photoNow) showFlashOverlay = true
+                    // Night has its own hold-still UI: a black screen first would only interrupt it.
+                    if (photoNow && !viewModel.uiState.value.isHoldStillCapture) showFlashOverlay = true
                 },
                 onPause = { viewModel.pauseVideo() },
                 onResume = { viewModel.resumeVideo() },
@@ -1236,6 +1238,8 @@ fun CameraPreview(
      * which can run before the recomposition that delivers the new [holdSharp].
      */
     isHoldSharpNow: () -> Boolean = { holdSharp },
+    /** The Night merge so far (upright, not mirrored); replaces the held frame once there is one. */
+    nightPreview: StateFlow<android.graphics.Bitmap?> = NoNightPreview,
     /** Drawn on top of the viewfinder, sized and centered to it (e.g. the panorama guide). */
     viewfinderOverlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     /**
@@ -1278,7 +1282,21 @@ fun CameraPreview(
     var heldFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     var streaming by remember { mutableStateOf(false) }
     val heldAlpha = remember { Animatable(0f) }
-    val heldBlur by animateDpAsState(if (holdSharp) 0.dp else 20.dp, tween(220), label = "heldBlur")
+    // Sharp at once for a Night capture (animating to it flashed a blurred frame at the press).
+    val heldBlur by animateDpAsState(
+        if (holdSharp) 0.dp else 20.dp,
+        if (holdSharp) androidx.compose.animation.core.snap() else tween(220),
+        label = "heldBlur",
+    )
+    // A Night capture's raw frames (black while metering, then mostly noise) stay covered: by the
+    // held frame, then by the merge so far, until CameraX streams again. The merge is upright for
+    // an unrotated display; elsewhere the live frames show.
+    val displayUpright = LocalView.current.display?.rotation.let { it == null || it == android.view.Surface.ROTATION_0 }
+    var coverLive by remember { mutableStateOf(false) }
+    LaunchedEffect(holdSharp, heldFrame == null) {
+        if (holdSharp) coverLive = true else if (heldFrame == null) coverLive = false
+    }
+    val nightFrame by nightPreview.collectAsState()
     val latestHoldSharpNow by rememberUpdatedState(isHoldSharpNow)
     DisposableEffect(previewViewRef, lifecycleOwner) {
         val view = previewViewRef ?: return@DisposableEffect onDispose {}
@@ -1455,7 +1473,7 @@ fun CameraPreview(
                 }
             )
 
-            heldFrame?.let { frame ->
+            val held: @Composable () -> Unit = { heldFrame?.let { frame ->
                 Image(
                     bitmap = frame,
                     contentDescription = null,
@@ -1469,9 +1487,33 @@ fun CameraPreview(
                         }
                         .blur(heldBlur)
                 )
-            }
-
+            } }
+            val cover = (holdSharp || coverLive) && displayUpright
+            if (!cover) held()
+            // One call site: moving it would recreate the surface the capture draws on.
             recordingPreview()
+            if (cover) {
+                held()
+                androidx.compose.animation.Crossfade(
+                    targetState = nightFrame.takeIf { heldFrame != null },
+                    animationSpec = tween(200),
+                    label = "nightPreview",
+                    modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
+                        alpha = heldAlpha.value
+                        scaleToCrop(cropState.value)
+                        if (isFrontCamera) scaleX = -scaleX
+                    },
+                ) { bitmap ->
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = remember(bitmap) { bitmap.asImageBitmap() },
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
 
             HudOverlay(
                 gridMode = gridMode,
@@ -1567,6 +1609,8 @@ private fun androidx.compose.ui.graphics.GraphicsLayerScope.scaleToCrop(crop: Fl
 
 /** CameraPreview's default [viewfinderCrop]: the camera's own zoom only. */
 private val NoViewfinderCrop: StateFlow<Float> = kotlinx.coroutines.flow.MutableStateFlow(1f)
+
+private val NoNightPreview: StateFlow<android.graphics.Bitmap?> = kotlinx.coroutines.flow.MutableStateFlow(null)
 
 /** How long [ExtendedZoomHint] stays up. */
 private const val EXTENDED_ZOOM_HINT_MS = 2500L

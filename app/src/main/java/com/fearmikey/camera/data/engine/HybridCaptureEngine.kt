@@ -400,6 +400,10 @@ class HybridCaptureEngine(
         camera2Provider.setOnCaptureStageListener { stage -> onMain { listener(stage) } }
     }
 
+    override fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit) {
+        camera2Provider.setOnNightPreviewListener { bitmap -> onMain { listener(bitmap) } }
+    }
+
     // Only Camera2 runs multi-frame bursts.
     override fun finishCaptureEarly() = camera2Provider.finishCaptureEarly()
 

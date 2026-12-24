@@ -88,9 +88,11 @@ fun NightCaptureStatusPill(processing: Boolean, motionFlow: StateFlow<Offset>, m
 
 /**
  * How far the aim may drift (degrees at 1x, CameraViewModel.captureMotion's unit) before the
- * dot leaves the ring: about a sixtieth of the frame, well within what the merge aligns.
+ * dot leaves the ring. One degree is about 6.6 dp of a phone's viewfinder at 1x (24 mm equivalent),
+ * so with this the dot moves as far as the scene under it. The merge aligns up to 4% of the
+ * frame, a bit more than this.
  */
-private const val AIM_TOLERANCE_DEG = 1f
+private const val AIM_TOLERANCE_DEG = 2.1f
 private val ReticleRing = 14.dp
 private val ReticleDot = 8.dp
 private val ReticleMaxTravel = 34.dp
@@ -160,7 +162,8 @@ internal fun CaptureStage?.countsDown(): Boolean =
  * (metering, at the shutter press) at that estimate and holds there while the camera meters;
  * once frames are exposed it runs down in real time toward each new estimate. It never goes
  * up: when an estimate is longer than what is shown (the measured frame pace is slower than
- * planned), it slows down so that it reaches zero together with that estimate instead.
+ * planned), it slows down so that it reaches zero together with that estimate instead; when it is
+ * shorter, it speeds up the same way.
  */
 @Composable
 fun rememberNightCountdown(stage: CaptureStage?): NightCountdown {
@@ -196,17 +199,12 @@ fun rememberNightCountdown(stage: CaptureStage?): NightCountdown {
 
 /**
  * One frame of a [NightCountdown]: the time left to show after [stepMs] when [shown] was shown
- * and the current estimate is [target]. At or below what is shown it eases down to the
- * estimate (at least in real time, closing a tenth of the gap per 10 ms); above it, it slows down so both reach zero together.
- * Never more than [shown].
+ * and the current estimate is [target]. It runs faster or slower than real time so that both reach
+ * zero together, and never jumps (the metering estimate is a fixed 3 s, a lit scene's burst takes
+ * half of that) or goes up.
  */
 internal fun countdownStep(shown: Float, target: Float, stepMs: Float): Float =
-    if (target <= shown) {
-        val blend = (stepMs / 100f).coerceIn(0f, 1f)
-        minOf(shown - stepMs.coerceAtMost(shown - target), shown + (target - shown) * blend)
-    } else {
-        (shown - stepMs * shown / target).coerceAtLeast(0f)
-    }
+    if (target <= stepMs) 0f else (shown - stepMs * shown / target).coerceAtLeast(0f)
 
 /**
  * Countdown of a Night capture: the seconds left in a pill above a dial whose scale (a tall

@@ -143,4 +143,15 @@ class NightExposureTest {
         // Deliberately dark: never darker than metered.
         assertEquals(1.0, NightExposure.brightenFor(frame(60), evBias = -2.0), 1e-9)
     }
+
+    @Test
+    fun framePace_ignoresTheFramesThatOnlyWaitForTheReference() {
+        // The first three arrive within 100 ms: that is not the pace of the burst.
+        assertEquals(250L, NightExposure.framePaceMs(250L, received = 2, sinceReferenceMs = 40L))
+        assertEquals(250L, NightExposure.framePaceMs(250L, received = 3, sinceReferenceMs = 0L))
+        // Queued frames can still come in quickly afterwards: never faster than planned.
+        assertEquals(250L, NightExposure.framePaceMs(250L, received = 5, sinceReferenceMs = 300L))
+        // A slower phone makes the countdown longer.
+        assertEquals(400L, NightExposure.framePaceMs(250L, received = 6, sinceReferenceMs = 1200L))
+    }
 }

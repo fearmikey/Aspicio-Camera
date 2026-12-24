@@ -61,10 +61,29 @@ class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = 
         }
     }
 
+    /**
+     * Small copy of the merge so far (1/[PREVIEW_SCALE] size), turned by [rotationDegrees] and
+     * brightened like the final photo, for the viewfinder. Null until the reference is picked.
+     */
+    fun preview(rotationDegrees: Int, minGain: Float = 1f, maxGain: Float = Float.MAX_VALUE): Bitmap? {
+        if (ptr == 0L) return null
+        val w = width / PREVIEW_SCALE
+        val h = height / PREVIEW_SCALE
+        val swap = rotationDegrees % 180 != 0
+        val out = Bitmap.createBitmap(if (swap) h else w, if (swap) w else h, Bitmap.Config.ARGB_8888)
+        if (NativeVisionBridge.nativeNightPreview(ptr, out, rotationDegrees, minGain, maxGain)) return out
+        out.recycle()
+        return null
+    }
+
     fun release() {
         if (ptr != 0L) {
             NativeVisionBridge.nativeNightRelease(ptr)
             ptr = 0L
         }
+    }
+
+    private companion object {
+        const val PREVIEW_SCALE = 4
     }
 }

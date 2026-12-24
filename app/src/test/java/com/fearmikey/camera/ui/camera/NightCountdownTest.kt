@@ -47,6 +47,14 @@ class NightCountdownTest {
     }
 
     @Test
+    fun neverSkipsASecondWhenTheBurstIsShorterThanTheFirstEstimate() {
+        // The recording: 3 s while metering, then a burst planned for 1.5 s dropped the dial to 1 s at once.
+        val shown = run(3000f, { 1500f - it }, 1600f)
+        assertTrue(shown.dropLast(8).zipWithNext().all { (a, b) -> a - b < 50f })
+        assertEquals(1500f, shown[750 / 16], 60f)
+    }
+
+    @Test
     fun countsDownFromMeteringButNotWithoutAnEstimate() {
         assertTrue(CaptureStage(CapturePhase.METERING, 3000).countsDown())
         assertFalse(CaptureStage(CapturePhase.METERING).countsDown())

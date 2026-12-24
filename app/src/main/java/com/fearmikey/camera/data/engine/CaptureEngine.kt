@@ -143,6 +143,12 @@ interface CaptureEngine {
     fun setOnCaptureStageListener(listener: (CaptureStage) -> Unit)
 
     /**
+     * Night only: the merge so far (main thread), small, upright in portrait and not mirrored,
+     * after each frame that joined it. The viewfinder shows it instead of the raw dark frames.
+     */
+    fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit)
+
+    /**
      * Ends the frame burst of the running multi-frame capture now and merges what it has (a
      * few frames at least); the photo still arrives through [capturePhoto]'s callbacks. Does
      * nothing when no such capture is running or it is already merging.
