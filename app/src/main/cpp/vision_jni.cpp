@@ -222,16 +222,17 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
     }
     const cv::Size full = ch[0].size();
     int chromaScale = params.chromaDenoiseScale;
+    double strength = 0.0;
     if (params.lumaDenoise) {
         const double noise = night::lumaNoise(ch[0]) / 257.0;
-        const double strength = night::denoiseStrength(noise);
+        strength = night::denoiseStrength(noise);
         LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
         try {
             night::denoiseLuma(ch[0], strength);
         } catch (const cv::Exception& e) {  // out of memory: a noisy photo is better than none
             LOGE("Night noise reduction failed: %s", e.what());
         }
-        if (strength >= 1.0) chromaScale = std::max(chromaScale, 8);
+        if (strength >= 1.0) chromaScale = std::max(chromaScale, 4);
     }
     const bool saturate = std::abs(params.saturation - 1.0) > 1e-3;
     for (int c = 1; c <= 2; ++c) {
@@ -240,7 +241,7 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
             cv::Mat small;
             cv::resize(ch[c], small, reduced, 0, 0, cv::INTER_AREA);
             cv::medianBlur(small, small, 5);
-            if (chromaScale >= 8) cv::GaussianBlur(small, small, cv::Size(0, 0), 2.0);
+            if (chromaScale >= 4) night::denoiseSmallChroma(small, strength);
             cv::resize(small, ch[c], full, 0, 0, cv::INTER_LINEAR);
         }
         // 16-bit YCrCb chroma is centered on 32768.
@@ -718,24 +719,23 @@ struct NightStacker {
         });
     }
 
-    // Night: whole-frame shift that aligns a frame (1/4-scale luma `small`) to the reference
-    // (NightAlign.cpp). False when the shake is too large to trust.
-    bool alignShift(const cv::Mat& small, cv::Point2d& shift) const {
-        const cv::Point2d s = aligner.align(small);
+    // Night: how a frame (1/4-scale luma `small`) has to move to lie on the reference
+    // (NightAlign.cpp), in pixels of `small`. False when the shake is too large to trust.
+    bool alignFrame(const cv::Mat& small, night::Motion& motion) const {
+        motion = aligner.align(small);
+        const cv::Point2d& s = motion.shift;
         const double maxShift = 0.04 * small.cols;
         if (std::abs(s.x) > maxShift || std::abs(s.y) > maxShift) {
             LOGI("Night: rejecting frame with shift %.1f,%.1f", s.x, s.y);
             return false;
         }
-        shift = s * static_cast<double>(kAlignScale);
         return true;
     }
 
-    static cv::Mat shifted(const cv::Mat& img, const cv::Point2d& shift, int interpolation) {
-        if (std::abs(shift.x) <= 0.05 && std::abs(shift.y) <= 0.05) return img;
-        cv::Mat m = (cv::Mat_<double>(2, 3) << 1, 0, shift.x, 0, 1, shift.y);
+    static cv::Mat moved(const cv::Mat& img, const night::Motion& motion, int interpolation) {
+        const cv::Point2d center((img.cols - 1) / 2.0, (img.rows - 1) / 2.0);
         cv::Mat out;
-        cv::warpAffine(img, out, m, img.size(), interpolation, cv::BORDER_REFLECT);
+        cv::warpAffine(img, out, motion.map(center), img.size(), interpolation | cv::WARP_INVERSE_MAP, cv::BORDER_REFLECT);
         return out;
     }
 
@@ -749,21 +749,23 @@ struct NightStacker {
             LOGI("Night: frame left out, sharpness %.2f of the reference's", ratio);
             return;
         }
-        cv::Point2d shift;
-        if (!alignShift(small, shift)) {
+        night::Motion motion;
+        if (!alignFrame(small, motion)) {
             ++leftOut;
             return;
         }
-        const cv::Mat alignedSmall = shifted(small, shift * (1.0 / kAlignScale), cv::INTER_LINEAR);
+        const cv::Mat alignedSmall = moved(small, motion, cv::INTER_LINEAR);
         const night::Match match = night::matchWeights(refSmall, alignedSmall);
         if (match.meanWeight < night::kMinMeanWeight) {
             ++leftOut;
             LOGI("Night: frame left out, regions matching %.2f (noise %.2f)", match.meanWeight, match.noise);
             return;
         }
-        robust.add(shifted(rgb, shift, cv::INTER_CUBIC), match.weights);
-        LOGI("Night: frame merged, shift %.2f,%.2f, sharpness %.2f, regions matching %.2f (noise %.2f)",
-             shift.x, shift.y, ratio, match.meanWeight, match.noise);
+        const night::Motion full = motion.scaled(kAlignScale);
+        robust.add(moved(rgb, full, cv::INTER_CUBIC), match.weights);
+        LOGI("Night: frame merged, shift %.2f,%.2f, turn %.3f deg, skew %.1f,%.1f px, sharpness %.2f, regions matching %.2f (noise %.2f)",
+             full.shift.x, full.shift.y, full.turn * 180.0 / CV_PI, full.skew.x * height, full.skew.y * height, ratio,
+             match.meanWeight, match.noise);
     }
 
     // Night: picks the sharpest waiting frame as the reference and merges the waiting frames.
