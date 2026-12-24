@@ -308,6 +308,8 @@ class HybridCaptureEngine(
         camera2Provider.setProMode(enabled)
     }
 
+    override fun setZoomMoving(moving: Boolean) = cameraXProvider.setZoomMoving(moving)
+
     override fun setZoom(ratio: Float) {
         cameraXProvider.setZoom(ratio)
         camera2Provider.setZoom(ratio)
