@@ -33,7 +33,7 @@ class PhotoTypeTest {
     @Test
     fun nightPhotoNamesItsTypeAndKeepsEverythingElse() {
         val photo = bytes(0xFF, 0xD8) + exif + rest
-        val out = PhotoType.NIGHT.tag(photo)!!
+        val out = withMetadata(photo, PhotoType.NIGHT)!!
         // The ID Google Photos looks for (checked with Google Photos 7.67).
         assertEquals(
             "com.google.android.apps.camera.gallery.specialtype.SpecialType-NIGHT",
@@ -50,17 +50,17 @@ class PhotoTypeTest {
     fun depthPhotoHasOnePacketWithTypeAndLink() {
         val photo = bytes(0xFF, 0xD8) + exif + rest
         val item = bytes(0xFF, 0xD8, 7, 0xFF, 0xD9)
-        val d = description(packets(DynamicDepth.embed(photo, item, item, PhotoType.PORTRAIT)!!).single())
+        val d = description(packets(withMetadata(photo, PhotoType.PORTRAIT, item, item)!!).single())
         assertEquals(PhotoType.PORTRAIT.specialTypeId, d.getAttributeNS(gcamera, "SpecialTypeID"))
         assertEquals(32, d.getAttributeNS("http://ns.adobe.com/xmp/note/", "HasExtendedXMP").length)
-        val plain = description(packets(DynamicDepth.embed(photo, item, item)!!).single())
+        val plain = description(packets(withMetadata(photo, null, item, item)!!).single())
         assertTrue(plain.getAttributeNS(gcamera, "SpecialTypeID").isEmpty())
     }
 
     @Test
     fun leavesPhotosAloneThatCannotBeExtended() {
-        assertNull(PhotoType.NIGHT.tag(byteArrayOf(1, 2, 3, 4)))
+        assertNull(withMetadata(byteArrayOf(1, 2, 3, 4), PhotoType.NIGHT))
         val withXmp = bytes(0xFF, 0xD8) + segment(0xE1, (xap + "<x/>").toByteArray(Charsets.US_ASCII)) + rest
-        assertNull(PhotoType.NIGHT.tag(withXmp))
+        assertNull(withMetadata(withXmp, PhotoType.NIGHT))
     }
 }

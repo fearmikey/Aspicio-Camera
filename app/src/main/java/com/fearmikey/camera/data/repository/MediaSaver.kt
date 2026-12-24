@@ -9,8 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
-import com.fearmikey.camera.domain.model.DynamicDepth
+import com.fearmikey.camera.domain.model.PhotoMetadata
 import com.fearmikey.camera.domain.model.PhotoType
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,7 +29,7 @@ class MediaSaver(private val context: Context) {
      * DATE_TAKEN and the EXIF dates. Photos finished in the background should pass their shutter
      * time, or galleries order them by when they were saved.
      * [depth]: Portrait's "Editable blur" (depth map + unblurred photo), written as
-     * Dynamic Depth after the EXIF ([DynamicDepth.embed]); the photo is saved without it if
+     * Dynamic Depth after the EXIF ([PhotoMetadata]); the photo is saved without it if
      * that fails.
      * [type]: Night and Portrait photos are marked as such for gallery apps.
      * [exif]: further EXIF attributes (ExifInterface tag to value), e.g. the exposure.
@@ -77,43 +78,31 @@ class MediaSaver(private val context: Context) {
 
     /**
      * Adds to the saved JPEG at [uri] (still pending, so no gallery reads it half-written) what
-     * gallery apps look for: the [type] of photo and, for Portrait, the Dynamic Depth images. The
-     * plain photo stays when that fails, and a photo that can't carry [depth] still gets its type.
+     * gallery apps look for: the [type] of photo and, for Portrait, the Dynamic Depth images. Never
+     * throws, also not when memory runs out: the plain photo then stays ([PhotoMetadata]).
      */
     private fun embedMetadata(uri: Uri, type: PhotoType?, depth: DepthAttachment?) {
+        var copy: File? = null
         try {
+            copy = File.createTempFile("photo", ".jpg", context.cacheDir)
             val resolver = context.contentResolver
-            val primary = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-            val withDepth = depth?.let {
-                try {
-                    DynamicDepth.embed(primary, it.depthJpeg, it.originalJpeg, type)
-                } catch (e: OutOfMemoryError) {
-                    Log.w(TAG, "Depth not saved: not enough memory")
-                    null
-                }
-            }
-            val out = withDepth ?: type?.tag(primary)
-            if (out == null) {
+            val photo = PhotoMetadata({ resolver.openInputStream(uri) }, { resolver.openOutputStream(uri, "wt") })
+            if (!photo.add(copy, type, depth?.depthJpeg, depth?.originalJpeg)) {
                 Log.w(TAG, "Photo type and depth not saved: the photo can't carry more metadata")
                 return
             }
-            try {
-                resolver.openOutputStream(uri, "wt")?.use { it.write(out) }
-            } catch (e: Exception) {
-                // Put the plain photo back rather than leave a cut-off file.
-                resolver.openOutputStream(uri, "wt")?.use { it.write(primary) }
-                throw e
-            }
-            if (withDepth != null) {
+            if (depth != null) {
                 Log.i(
                     TAG,
-                    "Dynamic Depth saved: photo ${primary.size} B + original ${depth.originalJpeg?.size ?: 0} B " +
-                        "+ depth ${depth.depthJpeg.size} B = ${out.size} B"
+                    "Dynamic Depth saved: photo ${copy.length()} B + original ${depth.originalJpeg?.size ?: 0} B " +
+                        "+ depth ${depth.depthJpeg.size} B"
                 )
             }
             Log.i(TAG, "Photo type: ${type ?: "none"}")
-        } catch (e: Exception) {
-            Log.w(TAG, "Photo type and depth not saved: ${e.message}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "Photo type and depth not saved", e)
+        } finally {
+            copy?.delete()
         }
     }
 
@@ -153,7 +142,7 @@ class MediaSaver(private val context: Context) {
                 if (location != null) writeGps(exif, location)
                 exif.saveAttributes()
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // also OutOfMemoryError: a photo without EXIF beats none
             Log.w(TAG, "Unable to write EXIF: ${e.message}")
         }
     }

@@ -38,6 +38,20 @@ object UnderwaterColor {
     const val MIN_SOFT_GAIN = 0.6
     const val MAX_SOFT_GAIN = 3.0
 
+    /**
+     * The saved photo has to be corrected in the app ([restore]): Underwater is on and the camera
+     * can't do it itself ([inCamera], CaptureEngine.underwaterInCamera).
+     */
+    fun correctsSavedPhoto(underwater: Boolean, inCamera: Boolean): Boolean = underwater && !inCamera
+
+    /**
+     * Whether a Portrait photo carries its depth and the photo without blur ([editableBlur]: the
+     * setting). Not when it is corrected after saving: that only works on a photo without further
+     * images (JpegSplice.hasExtraImages), and right colors matter more under water.
+     */
+    fun savesPortraitDepth(editableBlur: Boolean, underwater: Boolean, inCamera: Boolean): Boolean =
+        editableBlur && !correctsSavedPhoto(underwater, inCamera)
+
     /** XYZ white point (Y = 1) of daylight (D65) seen through [WATER_TRANSMISSION]. */
     fun waterWhiteXyz(transmission: DoubleArray = WATER_TRANSMISSION): DoubleArray {
         val xyz = KelvinWhiteBalance.mulVec(SRGB_TO_XYZ_D65, transmission)

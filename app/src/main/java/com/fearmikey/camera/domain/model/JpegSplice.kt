@@ -1,5 +1,10 @@
 package com.fearmikey.camera.domain.model
 
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
+import java.io.InputStream
+
 /**
  * Small JPEG structure helpers for rewriting a saved photo's pixels while keeping its
  * metadata (Underwater mode's photo fallback, UnderwaterPhoto). Pure Kotlin, unit-tested in
@@ -23,6 +28,32 @@ object JpegSplice {
             if (length < 2 || pos + 2 + length > jpeg.size) return null
             list += Segment(marker, pos, pos + 2 + length)
             pos += 2 + length
+        }
+    }
+
+    /**
+     * Everything before the first SOS of the JPEG in [input] (SOI and the marker segments), so a
+     * photo's metadata can be looked at without loading its picture; null if it isn't well-formed.
+     */
+    fun readHeader(input: InputStream): ByteArray? {
+        val data = DataInputStream(input)
+        val header = ByteArrayOutputStream()
+        fun keep(short: Int) { header.write(short shr 8); header.write(short and 0xFF) }
+        try {
+            val soi = data.readUnsignedShort()
+            if (soi != 0xFFD8) return null
+            keep(soi)
+            while (true) {
+                val marker = data.readUnsignedShort()
+                if (marker == 0xFFDA) return header.toByteArray()
+                val length = data.readUnsignedShort()
+                if (marker shr 8 != 0xFF || length < 2) return null
+                keep(marker)
+                keep(length)
+                header.write(ByteArray(length - 2).also { data.readFully(it) })
+            }
+        } catch (e: EOFException) {
+            return null
         }
     }
 
@@ -88,7 +119,7 @@ object JpegSplice {
         val newHeader = headerSegments(reencoded) ?: return null
         val firstImageSegment = newHeader.firstOrNull { !isMetadata(it.marker) }?.start
             ?: newHeader.lastOrNull()?.end ?: 2
-        val out = java.io.ByteArrayOutputStream(original.size + reencoded.size)
+        val out = ByteArrayOutputStream(original.size + reencoded.size)
         out.write(original, 0, 2)
         for (s in meta) if (isMetadata(s.marker)) out.write(original, s.start, s.end - s.start)
         out.write(reencoded, firstImageSegment, reencoded.size - firstImageSegment)

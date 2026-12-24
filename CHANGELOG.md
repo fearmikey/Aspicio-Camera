@@ -6,12 +6,12 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Night and Portrait photos are marked as such for Google Photos, which shows a small icon on their thumbnails (a moon for Night on Pixel phones). It depends on the phone's own camera app knowing the icon, so other phones may show none.
+- Night and Portrait photos now say in the file what kind of photo they are, in the way Google Photos reads. Google Photos can show an icon for it on the thumbnail where the phone's own camera app supplies one, so many phones may show none.
 - What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
 
 ### Improved
 
-- Editable blur (Settings > Photo, called Save depth for other apps before) is now on by default: Portrait photos also carry the photo without blur and a depth map, so you can change or remove the blur later, for example in Google Photos under Edit > Tools > Blur. Portrait files get about twice as big; if you had turned it off yourself, it stays off.
+- Editable blur (Settings > Photo, called Save depth for other apps before) is now on by default: Portrait photos also carry the photo without blur and a depth map, so you can change or remove the blur later, for example in Google Photos under Edit > Tools > Blur. Portrait files get about twice as big; if you had turned it off yourself, it stays off. With Underwater on, phones whose photos are color-corrected after saving keep the correction and leave out the editable blur.
 - Night photos are clearer in the dark, most of all zoomed in: the frames are lined up correctly even when they are mostly noise (fine detail used to smear away), each frame collects more light, noise is removed without touching clean photos, and very dark scenes come out brighter. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
 

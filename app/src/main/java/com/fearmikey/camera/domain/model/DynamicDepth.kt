@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
  * is the primary image every viewer shows; the unblurred photo (Image "Original") and the depth
  * map follow it, appended after the JPEG's end and listed in the XMP container directory.
  *
- * Layout written by [embed], following AOSP's DepthPhotoProcessor / libdynamic_depth:
+ * Layout written by [PhotoMetadata] with [segments], following AOSP's DepthPhotoProcessor / libdynamic_depth:
  * - a standard XMP APP1 segment with the [PhotoType] and `xmpNote:HasExtendedXMP` (the MD5 of the
  *   extended packet, as libdynamic_depth readers look for the Device element only there);
  * - extended XMP APP1 segment(s) with the Device element: Profile DepthPhoto (camera 0),
@@ -138,7 +138,7 @@ $items          </rdf:Seq>
     }
 
     /** A standard XMP packet whose only content is [attributes] (with their namespaces). */
-    internal fun standardXmp(attributes: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
+    private fun standardXmp(attributes: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description rdf:about="" $attributes/>
   </rdf:RDF>
@@ -150,22 +150,17 @@ $items          </rdf:Seq>
         MessageDigest.getInstance("MD5").digest(packet).joinToString("") { String.format(Locale.US, "%02X", it) }
 
     /**
-     * [primaryJpeg] (the blurred photo, EXIF already written) with the Dynamic Depth metadata
-     * inserted after its leading APP0/APP1 segments and [originalJpeg] (optional) and
-     * [depthJpeg] appended after its end. Null when [primaryJpeg] isn't a JPEG this can extend
-     * safely: not starting with SOI, truncated segments, or already carrying XMP (another
-     * feature's metadata would need merging). The standard packet points at the extended one and
-     * names the [type] of photo.
+     * The XMP segments of a depth photo, to go in at [metadataInsertOffset]: the standard packet,
+     * which names the [type] of photo and points at the extended one, and the extended packet.
+     * The original JPEG (optional, [originalJpegLength] bytes) and the depth JPEG
+     * ([depthJpegLength] bytes) must follow the photo's end in this order.
      */
-    fun embed(primaryJpeg: ByteArray, depthJpeg: ByteArray, originalJpeg: ByteArray?, type: PhotoType? = null): ByteArray? {
-        val insertAt = metadataInsertOffset(primaryJpeg) ?: return null
-        val extended = deviceXmp(depthJpeg.size, originalJpeg?.size).toByteArray(Charsets.UTF_8)
+    fun segments(depthJpegLength: Int, originalJpegLength: Int?, type: PhotoType? = null): ByteArray {
+        val extended = deviceXmp(depthJpegLength, originalJpegLength).toByteArray(Charsets.UTF_8)
         val guid = guid(extended)
         val link = "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" xmpNote:HasExtendedXMP=\"$guid\""
-        val standard = standardXmp(listOfNotNull(link, type?.xmpAttributes()).joinToString(" "))
-        val out = ByteArrayOutputStream(primaryJpeg.size + extended.size + depthJpeg.size + (originalJpeg?.size ?: 0) + 1024)
-        out.write(primaryJpeg, 0, insertAt)
-        writeStandardXmp(out, standard)
+        val out = ByteArrayOutputStream(extended.size + 1024)
+        out.write(standardXmpSegment(listOfNotNull(link, type?.xmpAttributes()).joinToString(" ")))
         val extHeader = XMP_EXTENSION_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + guid.toByteArray(Charsets.US_ASCII)
         val chunk = EXTENDED_MAX_SEGMENT - extHeader.size - 8
         var offset = 0
@@ -178,16 +173,15 @@ $items          </rdf:Seq>
             writeSegment(out, 0xE1, extHeader, payload.toByteArray())
             offset += n
         }
-        out.write(primaryJpeg, insertAt, primaryJpeg.size - insertAt)
-        if (originalJpeg != null) out.write(originalJpeg)
-        out.write(depthJpeg)
         return out.toByteArray()
     }
 
     /**
      * Where new APPn segments go: after SOI and any APP0 (JFIF) / APP1 (EXIF) segments at the
-     * start, as XMP readers expect it next to the EXIF block. Null if [jpeg] isn't a JPEG or
-     * already has a standard XMP segment.
+     * start, as XMP readers expect it next to the EXIF block. [jpeg] may end before the picture
+     * ([JpegSplice.readHeader]). Null when it can't be extended safely: not a JPEG, truncated
+     * segments, or a standard XMP segment already there (another feature's metadata would need
+     * merging).
      */
     internal fun metadataInsertOffset(jpeg: ByteArray): Int? {
         if (jpeg.size < 4 || u8(jpeg, 0) != 0xFF || u8(jpeg, 1) != 0xD8) return null
@@ -210,8 +204,10 @@ $items          </rdf:Seq>
 
     private fun num(v: Double) = String.format(Locale.US, "%.6f", v)
 
-    internal fun writeStandardXmp(out: ByteArrayOutputStream, packet: String) =
-        writeSegment(out, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), packet.toByteArray(Charsets.UTF_8))
+    /** The APP1 segment with [standardXmp]. */
+    internal fun standardXmpSegment(attributes: String): ByteArray = ByteArrayOutputStream().also {
+        writeSegment(it, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), standardXmp(attributes).toByteArray(Charsets.UTF_8))
+    }.toByteArray()
 
     private fun writeSegment(out: ByteArrayOutputStream, marker: Int, header: ByteArray, payload: ByteArray) {
         val length = 2 + header.size + payload.size

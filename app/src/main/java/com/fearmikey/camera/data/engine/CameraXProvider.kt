@@ -2166,7 +2166,9 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
-        val saveDepth = currentPrefs.portraitSaveDepth
+        val saveDepth = com.fearmikey.camera.domain.model.UnderwaterColor.savesPortraitDepth(
+            currentPrefs.portraitSaveDepth, currentPrefs.underwater, underwaterInCamera(),
+        )
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
         // A held tap picks the subject when there is no face (a pet beside the middle of the frame).
@@ -2201,7 +2203,14 @@ class CameraXProvider(
                     }
                     // "Editable blur": the unblurred photo goes into the depth photo,
                     // so it is encoded before the blur (which works on the bitmap in place).
-                    val originalJpeg = if (saveDepth) jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY) else null
+                    val originalJpeg = if (saveDepth) {
+                        try {
+                            jpegBytes(bitmap, DEPTH_ORIGINAL_QUALITY)
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "Portrait depth: no memory for the photo without blur", e)
+                            null
+                        }
+                    } else null
                     val depthBuffer = if (saveDepth) {
                         val (w, h) = DynamicDepth.depthSize(bitmap.width, bitmap.height)
                         PortraitSegmenter.DepthBuffer(w, h)
@@ -2210,7 +2219,14 @@ class CameraXProvider(
                     val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
-                    val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
+                    val depth = depthBuffer?.let {
+                        try {
+                            depthAttachment(it, originalJpeg)
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "Portrait depth: no memory for the depth map", e)
+                            null
+                        }
+                    }
                     Log.i(
                         TAG,
                         "Portrait: ${faces.size} face(s), ${result.segmentation.tag} mask, " +
