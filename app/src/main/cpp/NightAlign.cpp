@@ -62,6 +62,12 @@ constexpr double kSkewPull = 0.03;
 // to 1). It decides between near equals: every period of window blinds or tiles fits, and the
 // nearest is the likely one.
 constexpr double kShiftPull = 3.0;
+// Decides ties in favor of no correction (per squared pixel): where nothing can be compared, every
+// shift scores the same.
+constexpr double kTiePull = 1e-6;
+// A tile with less contrast than this (mean square, 8-bit levels) is blank: what is left of it is
+// rounding, which correlates with itself anywhere.
+constexpr double kLeastContrast = 1e-4;
 
 struct Tile {
     cv::Point2d center;  // from the image center
@@ -79,14 +85,14 @@ std::vector<Tile> tiles(const cv::Mat& ref, const cv::Mat& frame, const cv::Poin
             const int y0 = margin + in.height * ty / kTilesY, y1 = margin + in.height * (ty + 1) / kTilesY;
             const cv::Rect rect(x0, y0, x1 - x0, y1 - y0);
             const cv::Mat a = ref(rect);
-            const double aa = a.dot(a);
+            const double aa = a.dot(a), least = kLeastContrast * rect.area();
             out[i].center = cv::Point2d((x0 + x1 - 1) / 2.0, (y0 + y1 - 1) / 2.0) - center;
             out[i].score = cv::Mat::zeros(2 * reach + 1, 2 * reach + 1, CV_64F);
             for (int dy = -reach; dy <= reach; ++dy) {
                 for (int dx = -reach; dx <= reach; ++dx) {
                     const cv::Mat b = frame(rect - cv::Point(dx, dy));
                     const double bb = b.dot(b);
-                    if (aa > 0.0 && bb > 0.0) out[i].score.at<double>(dy + reach, dx + reach) = a.dot(b) / std::sqrt(aa * bb);
+                    if (aa > least && bb > least) out[i].score.at<double>(dy + reach, dx + reach) = a.dot(b) / std::sqrt(aa * bb);
                 }
             }
         }
@@ -157,7 +163,7 @@ Motion Aligner::align(const cv::Mat& small) const {
                 const double w = t * turnStep;
                 for (int y = -shiftReach; y <= shiftReach; ++y) {
                     for (int x = -shiftReach; x <= shiftReach; ++x) {
-                        double sum = -kTurnPull * (w * outer) * (w * outer);
+                        double sum = -kTurnPull * (w * outer) * (w * outer) - kTiePull * (x * x + y * y);
                         if (i == coarsest) sum -= kShiftPull * (x * x + y * y) / (longest * longest);
                         for (const Tile& p : parts) sum += sample(p.score, x - w * p.center.y, y + w * p.center.x);
                         if (sum > best) {

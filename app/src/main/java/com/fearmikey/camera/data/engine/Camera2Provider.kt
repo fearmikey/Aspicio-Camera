@@ -45,6 +45,7 @@ import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.ExposureExif
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.HdrBracket
@@ -679,7 +680,7 @@ class Camera2Provider(
         val boost: Int?,
         val digitalGain: Float,
         val frames: Int,
-        /** Night: the most the merge may brighten (NightExposure.MAX_SENSITIVITY). */
+        /** Night: the most the merge may brighten (NightExposure.MAX_MERGED_SENSITIVITY). */
         val maxMergeGain: Float = Float.MAX_VALUE,
     ) {
         /** What the sensor and ISP deliver (ns x ISO, boost included), without the merge gain. */
@@ -1156,7 +1157,7 @@ class Camera2Provider(
 
     /** What one frame of a stack was shot with, as EXIF attributes for the merged photo. */
     private fun exposureExif(result: CaptureResult): Map<String, String> = buildMap {
-        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let { put("ExposureTime", (it / 1e9).toString()) }
+        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let(ExposureExif::seconds)?.let { put("ExposureTime", it) }
         result[CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
             val boost = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
             // The tag is 16 bits wide.

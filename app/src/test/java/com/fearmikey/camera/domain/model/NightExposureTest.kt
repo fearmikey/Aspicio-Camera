@@ -157,6 +157,12 @@ class NightExposureTest {
     }
 
     @Test
+    fun mergeCeiling_matchesTheNativeNoiseEstimate() {
+        // NightDenoise.cpp (kCleanMaxGain) reads the frames' ISO back from maxMergeGain: 128 is ISO 800.
+        assertEquals(128.0, NightExposure.MAX_MERGED_SENSITIVITY / 800, 1e-9)
+    }
+
+    @Test
     fun framePace_ignoresTheFramesThatOnlyWaitForTheReference() {
         // The first three arrive within 100 ms: that is not the pace of the burst.
         assertEquals(250L, NightExposure.framePaceMs(250L, received = 2, sinceReferenceMs = 40L))

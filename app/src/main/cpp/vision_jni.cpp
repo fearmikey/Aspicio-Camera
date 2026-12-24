@@ -224,12 +224,12 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
     int chromaScale = params.chromaDenoiseScale;
     double strength = 0.0;
     if (params.lumaDenoise) {
-        const double noise = night::lumaNoise(ch[0]) / 257.0;
-        strength = night::denoiseStrength(noise);
-        LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
         try {
+            const double noise = night::lumaNoise(ch[0]) / 257.0;
+            strength = night::denoiseStrength(noise);
+            LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
             night::denoiseLuma(ch[0], strength);
-        } catch (const cv::Exception& e) {  // out of memory: a noisy photo is better than none
+        } catch (const std::exception& e) {  // out of memory: a noisy photo is better than none
             LOGE("Night noise reduction failed: %s", e.what());
         }
         if (strength >= 1.0) chromaScale = std::max(chromaScale, 4);
@@ -457,9 +457,8 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cv::
     // --- 3./4. chroma denoise + saturation + luma sharpening at 16 bits, dither to 8 bits ---
     // Noise follows the total amplification, and a low `maxGain` means the capture has done
     // most of it on the sensor already (maxGain = ceiling / delivered sensitivity): count those
-    // stops like the merge's own, or frames shot at the ceiling would be sharpened like clean ones.
-    const double captureStops = std::log2(kNightMaxGain / std::clamp(maxGain, 1.0, kNightMaxGain));
-    const double noiseStops = std::min(stops + captureStops, std::log2(kNightMaxGain));
+    // stops like the merge's own, or frames shot at a high ISO would be sharpened like clean ones.
+    const double noiseStops = std::min(stops + night::captureStops(maxGain), std::log2(kNightMaxGain));
     FinishParams finish;
     finish.chromaDenoiseScale = noiseStops >= std::log2(kNightStrongChromaGain) ? 4 : 2;
     finish.lumaDenoise = true;
@@ -884,7 +883,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
         }
         s->frames++;
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night add frame failed: %s", e.what());
         return JNI_FALSE;
     }
@@ -927,7 +926,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightF
         writeRgbToRgba(rgb, out.mat());
         LOGI("%s: merged %d frames", s->longExposure ? "Long exposure" : "Night", s->frames);
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night finish failed: %s", e.what());
         return JNI_FALSE;
     }
@@ -951,7 +950,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightP
         if (rgb.size() != out.mat().size()) return JNI_FALSE;
         writeRgbToRgba(rgb, out.mat());
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night preview failed: %s", e.what());
         return JNI_FALSE;
     }
