@@ -1297,6 +1297,9 @@ fun CameraPreview(
         if (holdSharp) coverLive = true else if (heldFrame == null) coverLive = false
     }
     val nightFrame by nightPreview.collectAsState()
+    // Read while drawing. The effect above runs a frame late: until then the picture underneath
+    // would flash through.
+    val coverAlpha = { if (holdSharp || !streaming) 1f else heldAlpha.value }
     val latestHoldSharpNow by rememberUpdatedState(isHoldSharpNow)
     DisposableEffect(previewViewRef, lifecycleOwner) {
         val view = previewViewRef ?: return@DisposableEffect onDispose {}
@@ -1311,9 +1314,16 @@ fun CameraPreview(
         view.previewStreamState.observe(lifecycleOwner, observer)
         onDispose { view.previewStreamState.removeObserver(observer) }
     }
-    LaunchedEffect(heldFrame, streaming) {
+    // A Night capture grabs its frame at the press, while the viewfinder still streams: taken when
+    // the stream had already stopped, the raw picture of the capture showed first.
+    LaunchedEffect(holdSharp) {
+        if (holdSharp && streaming && heldFrame == null) {
+            heldFrame = previewViewRef?.let { snapshotForTransition(it, fullSize = true) }
+        }
+    }
+    LaunchedEffect(heldFrame, streaming, holdSharp) {
         if (heldFrame == null) return@LaunchedEffect
-        if (!streaming) {
+        if (!streaming || holdSharp) {
             heldAlpha.snapTo(1f)
         } else {
             heldAlpha.animateTo(0f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
@@ -1482,7 +1492,7 @@ fun CameraPreview(
                         .fillMaxSize()
                         .clipToBounds()
                         .graphicsLayer {
-                            alpha = heldAlpha.value
+                            alpha = coverAlpha()
                             scaleToCrop(cropState.value)
                         }
                         .blur(heldBlur)
@@ -1499,7 +1509,7 @@ fun CameraPreview(
                     animationSpec = tween(200),
                     label = "nightPreview",
                     modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
-                        alpha = heldAlpha.value
+                        alpha = coverAlpha()
                         scaleToCrop(cropState.value)
                         if (isFrontCamera) scaleX = -scaleX
                     },

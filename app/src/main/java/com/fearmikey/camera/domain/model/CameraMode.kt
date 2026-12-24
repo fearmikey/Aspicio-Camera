@@ -40,4 +40,7 @@ object CameraModes {
     fun isCamera2Video(mode: CameraMode) = mode == CameraMode.SLOW_MO || mode == CameraMode.TIME_LAPSE
 
     fun isVideo(mode: CameraMode) = mode == CameraMode.VIDEO || isCamera2Video(mode)
+
+    /** Modes for the dark, whose viewfinder may run slower to show a brighter picture ([NightViewfinder]). */
+    fun brightensViewfinder(mode: CameraMode) = mode == CameraMode.NIGHT_SIGHT || mode == CameraMode.ASTRO
 }
