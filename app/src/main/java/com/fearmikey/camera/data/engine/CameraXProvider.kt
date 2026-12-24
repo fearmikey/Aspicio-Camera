@@ -567,6 +567,8 @@ class CameraXProvider(
             // profile (H.264 on most phones), HLG 10-bit is encoded as HEVC Main10.
             val recorder = Recorder.Builder()
                 .setQualitySelector(qualitySelector)
+                // Its own threads, or the encoders wait for the main thread and lose sound.
+                .setExecutor(RecorderExecutor.shared)
                 .build()
             return VideoCapture.Builder(recorder)
                 .setMirrorMode(if (spec.mirrorVideo) MirrorMode.MIRROR_MODE_ON_FRONT_ONLY else MirrorMode.MIRROR_MODE_OFF)

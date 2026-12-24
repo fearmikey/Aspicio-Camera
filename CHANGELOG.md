@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Videos could lose much of their sound before the end on slow or busy phones. The sound no longer waits for the screen while recording. Applies to Video mode and to videos recorded by holding the shutter.
 - A shot is no longer lost, and the app no longer closes, when memory runs out during an HDR, 12 MP or Portrait photo. The app then saves a simpler version, at worst the photo as the camera delivered it.
 - Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
 - When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
