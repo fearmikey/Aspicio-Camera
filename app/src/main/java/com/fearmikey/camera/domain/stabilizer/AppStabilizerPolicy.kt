@@ -25,7 +25,7 @@ object AppStabilizerPolicy {
         /** LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, null or empty without optical stabilization. */
         val opticalModes: IntArray?,
         /**
-         * How late the gyro is stamped has been measured ([GyroClock]). Android sets no useful bound for it, and
+         * How late the gyro is stamped has been measured ([GyroDelayBook]). Android sets no useful bound for it, and
          * at 10x 5 to 10 ms unaccounted for leave as much shake as the phone's stabilization or more
          * (tools/pan-harness, run.sh choice).
          */
@@ -45,7 +45,7 @@ object AppStabilizerPolicy {
     fun refusal(d: Device): String? = when {
         !d.gyro -> "no gyroscope"
         !d.sharedClock -> "camera and gyroscope don't share a clock"
-        !d.gyroOffsetKnown -> "this phone's gyroscope offset isn't measured"
+        !d.gyroOffsetKnown -> "this phone's gyroscope delay isn't known yet"
         d.opticalModes != null && d.opticalModes.isNotEmpty() && OPTICAL_OFF !in d.opticalModes ->
             // The lens would move the picture without the gyro knowing: correcting for shake it already
             // took out puts that shake back in.

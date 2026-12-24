@@ -84,6 +84,7 @@ import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
 import com.fearmikey.camera.data.engine.stabilizer.GyroSource
 import com.fearmikey.camera.data.engine.stabilizer.ClipDataRecorder
+import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerEffect
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerProcessor
@@ -208,7 +209,17 @@ class CameraXProvider(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     init {
-        scope.launch(Dispatchers.IO) { AppStabilizerCheck.preload(context) }
+        scope.launch(Dispatchers.IO) {
+            AppStabilizerCheck.preload(context)
+            GyroDelays.load(context)
+        }
+        scope.launch {
+            GyroDelays.changes.collect {
+                deviceBarrier = null
+                appStabilizerMayHaveChanged()
+                warmUpAppStabilizer()
+            }
+        }
         scope.launch {
             AppStabilizerCheck.speed.collect {
                 appStabilizerMayHaveChanged()
@@ -767,17 +778,17 @@ class CameraXProvider(
 
     private var deviceBarrier: Triple<CameraSelector, Boolean, String?>? = null
 
+    private fun appStabilizerRequest(prefs: UserPreferences, selector: CameraSelector?) = AppStabilizerPolicy.Request(
+        standard = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD,
+        frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
+        fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
+        fps = prefs.videoFrameRate.fps,
+        hdr = prefs.hdrVideo,
+    )
+
     /** Why the settings or the phone itself rule the app's stabilizer out; null = nothing does. */
     private fun appStabilizerBarrier(prefs: UserPreferences, selector: CameraSelector?): String? =
-        AppStabilizerPolicy.refusal(
-            AppStabilizerPolicy.Request(
-                standard = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD,
-                frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
-                fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
-                fps = prefs.videoFrameRate.fps,
-                hdr = prefs.hdrVideo,
-            )
-        ) ?: run {
+        AppStabilizerPolicy.refusal(appStabilizerRequest(prefs, selector)) ?: run {
             val provider = cameraProvider
             if (provider == null || selector == null) return "no camera yet"
             val forced = AppStabilizerCheck.forced(context)
@@ -817,7 +828,7 @@ class CameraXProvider(
         return info to AppStabilizerPolicy.refusal(
             AppStabilizerPolicy.Device(
                 gyro = GyroSource.available(context),
-                gyroOffsetKnown = com.fearmikey.camera.domain.stabilizer.GyroClock.lateNanos(android.os.Build.MODEL) != null || AppStabilizerCheck.forced(context),
+                gyroOffsetKnown = GyroDelays.lateNanos(context) != null || AppStabilizerCheck.forced(context),
                 sharedClock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
                     android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
                 opticalModes = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),

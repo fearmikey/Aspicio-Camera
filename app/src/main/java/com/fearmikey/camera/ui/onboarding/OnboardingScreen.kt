@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Portrait
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.ScreenRotationAlt
 import androidx.compose.material.icons.outlined.SlowMotionVideo
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
@@ -103,7 +104,7 @@ import com.fearmikey.camera.ui.theme.ViewfinderTheme
 import kotlin.math.roundToInt
 
 /** The setup's pages, in order. */
-enum class OnboardingStep { WELCOME, PERMISSIONS, SHORTCUT, CHECK }
+enum class OnboardingStep { WELCOME, PERMISSIONS, SHORTCUT, CHECK, CALIBRATION }
 
 private val LOCATION_PERMISSIONS = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -149,6 +150,7 @@ data class PermissionStatus(
  *
  * @param locationTagging the "Save location" setting; [onEnableLocation] turns it on once the
  *   location permission is granted.
+ * @param calibrationOffered the last page suggests calibrating stabilization; without it the setup ends before.
  * @param zoomEnhance the Zoom Enhance setting, offered when the check passes.
  */
 @Composable
@@ -161,6 +163,9 @@ fun OnboardingScreen(
     onZoomEnhanceChange: (Boolean) -> Unit,
     onFinish: () -> Unit,
     modifier: Modifier = Modifier,
+    calibrationOffered: Boolean = false,
+    calibrated: Boolean = false,
+    onCalibrate: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -217,7 +222,7 @@ fun OnboardingScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
-            StepDots(step)
+            StepDots(step, OnboardingStep.entries.filter { it != OnboardingStep.CALIBRATION || calibrationOffered || step == it })
             AnimatedContent(
                 targetState = step,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -262,9 +267,11 @@ fun OnboardingScreen(
                             state = deviceCheck,
                             zoomEnhance = zoomEnhance,
                             onZoomEnhanceChange = onZoomEnhanceChange,
-                            onFinish = onFinish,
+                            more = calibrationOffered,
+                            onFinish = { if (calibrationOffered) step = OnboardingStep.CALIBRATION else onFinish() },
                         )
                     }
+                    OnboardingStep.CALIBRATION -> CalibrationPage(calibrated, onCalibrate = onCalibrate, onFinish = onFinish)
                 }
             }
         }
@@ -273,12 +280,11 @@ fun OnboardingScreen(
 
 /** Where the setup is: one dot per page, the current one wider. */
 @Composable
-private fun StepDots(step: OnboardingStep) {
-    val steps = OnboardingStep.entries
+private fun StepDots(step: OnboardingStep, steps: List<OnboardingStep> = OnboardingStep.entries) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Step ${step.ordinal + 1} of ${steps.size}" },
+            .semantics { contentDescription = "Step ${steps.indexOf(step) + 1} of ${steps.size}" },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         steps.forEach {
@@ -526,6 +532,8 @@ private fun DeviceCheckPage(
     zoomEnhance: Boolean,
     onZoomEnhanceChange: (Boolean) -> Unit,
     onFinish: () -> Unit,
+    /** Another page follows. */
+    more: Boolean = false,
 ) {
     val report = state.report
     PageScaffold(
@@ -536,7 +544,7 @@ private fun DeviceCheckPage(
         } else {
             "The test is done. Here is what works on this phone."
         },
-        primaryLabel = if (state.running) "Testing…" else "Open the camera",
+        primaryLabel = if (state.running) "Testing…" else if (more) "Continue" else "Open the camera",
         onPrimary = onFinish,
         primaryEnabled = !state.running,
         secondaryLabel = if (state.running) "Skip the test" else null,
@@ -582,6 +590,24 @@ private fun DeviceCheckPage(
             }
         }
     }
+}
+
+/** The optional calibration (StabilizerCalibrationActivity), as easy to leave out as to do. */
+@Composable
+private fun CalibrationPage(done: Boolean, onCalibrate: () -> Unit, onFinish: () -> Unit) {
+    PageScaffold(
+        icon = if (done) Icons.Filled.CheckCircle else Icons.Outlined.ScreenRotationAlt,
+        title = "Steadier videos",
+        body = if (done) {
+            "Stabilization is calibrated. You can repeat it in Settings > Video."
+        } else {
+            "Optional: a calibration of about 15 seconds helps keep videos steady when you pan or zoom in far. You can also do it later in Settings > Video."
+        },
+        primaryLabel = if (done) "Open the camera" else "Calibrate",
+        onPrimary = if (done) onFinish else onCalibrate,
+        secondaryLabel = if (done) null else "Not now",
+        onSecondary = onFinish,
+    )
 }
 
 /** Zoom Enhance's verdict; where it works the whole row is its switch. */
@@ -679,6 +705,12 @@ private fun DeviceCheckPagePreview() {
             onFinish = {},
         )
     }
+}
+
+@Preview(name = "Onboarding: calibration", widthDp = 393, heightDp = 852)
+@Composable
+private fun CalibrationPagePreview() {
+    PagePreview(OnboardingStep.CALIBRATION) { CalibrationPage(done = false, onCalibrate = {}, onFinish = {}) }
 }
 
 @Preview(name = "Onboarding: device check running", widthDp = 393, heightDp = 852)

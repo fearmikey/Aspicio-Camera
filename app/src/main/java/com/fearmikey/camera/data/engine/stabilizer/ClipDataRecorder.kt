@@ -7,7 +7,6 @@ import android.hardware.camera2.TotalCaptureResult
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
-import com.fearmikey.camera.domain.stabilizer.GyroClock
 
 /**
  * Test data ([ClipTrace]) of a clip that the phone's own stabilization handles (or none): what was
@@ -45,7 +44,7 @@ internal class ClipDataRecorder private constructor(
             val trace = ClipTrace.start(context, name, setting) ?: return null
             return try {
                 val reader = FrameViewReader(context.getSystemService(CameraManager::class.java), cameraId)
-                trace.phone(reader.describe(), GyroClock.lateNanos(android.os.Build.MODEL) ?: 0L)
+                trace.phone(reader.describe() + GyroDelays.report(context), GyroDelays.lateNanos(context) ?: 0L)
                 ClipDataRecorder(trace, reader, context)
             } catch (e: Exception) {
                 Log.w("AppStabilizer", "No test data for this clip: ${e.message}")

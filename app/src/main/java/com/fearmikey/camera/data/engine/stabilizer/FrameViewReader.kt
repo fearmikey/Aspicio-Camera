@@ -20,7 +20,7 @@ import com.fearmikey.camera.domain.stabilizer.LensView
  * ([FocalChoice]). Camera thread.
  */
 internal class FrameViewReader(private val manager: CameraManager, private val cameraId: String) {
-    private class Lens(val focalMm: Float?, val sensorWidthMm: Float, val pixelWidth: Int, val active: Rect)
+    private class Lens(val focalMm: Float?, val sensorWidthMm: Float, val pixelWidth: Int, val active: Rect, val optical: Boolean)
 
     private val lenses = HashMap<String, Lens?>()
 
@@ -47,6 +47,7 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
                 c[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]!!.width,
                 c[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]!!.width,
                 c[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!,
+                c[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true,
             )
         } catch (e: Exception) {
             Log.w(TAG, "No lens data for camera $id: ${e.message}")
@@ -90,6 +91,8 @@ internal class FrameViewReader(private val manager: CameraManager, private val c
                 request[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE], request[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE],
                 result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST],
             ),
+            unsteadied = result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE] == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF &&
+                (optical == CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF || lens(active ?: cameraId)?.optical == false),
         )
     }
 

@@ -23,6 +23,11 @@ data class FrameView(
     val estimated: Boolean = false,
     /** What the choice of [focalPx] was made from, for the debug recording. */
     val report: Report? = null,
+    /**
+     * Nothing steadied this frame, so its picture moves exactly as the phone turns: electronic stabilization is
+     * reported off, and optical too, or the lens has none. False when in doubt.
+     */
+    val unsteadied: Boolean = false,
 ) {
     /** The camera's own words. Focal lengths in pixels per radian, 0 = not known. */
     data class Report(

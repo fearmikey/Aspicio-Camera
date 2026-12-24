@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,6 +51,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
+import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
+import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.domain.model.AppIcon
 import com.fearmikey.camera.domain.model.FeatureLevel
@@ -68,7 +72,9 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import com.fearmikey.camera.ui.theme.CameraAppTheme
 
@@ -381,10 +387,11 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
                 SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
+                CalibrationRow()
                 // Debuggable builds only, once a video was recorded.
                 val clipData = remember(prefs.videoStabilization) { AppStabilizerShare.files(context) }
                 if (clipData.isNotEmpty()) {
-                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${clipData.size} videos. No location, picture or sound.", onClick = { AppStabilizerShare.share(context) })
+                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${clipData.size} videos and calibrations. No location, picture or sound.", onClick = { AppStabilizerShare.share(context) })
                 }
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
@@ -428,6 +435,29 @@ fun SettingsList(
             }
         }
     }
+}
+
+/**
+ * The guided calibration, on phones where it can make a difference (CalibrationOffer): a one-time action, not a choice
+ * of stabilization. Asks for the speed check if it hasn't run yet; the row appears once the phone passed.
+ */
+@Composable
+private fun CalibrationRow() {
+    val context = LocalContext.current
+    if (LocalInspectionMode.current) return
+    val speed by AppStabilizerCheck.speed.collectAsState()
+    val changes by GyroDelays.changes.collectAsState()
+    val offered by produceState(false, changes) {
+        value = withContext(Dispatchers.IO) { CalibrationOffer.possible(context) && CalibrationOffer.useful(context) }
+        if (value) AppStabilizerCheck.request(context, delayMs = 500)
+    }
+    if (!offered || !CalibrationOffer.fastEnough(context, speed)) return
+    val done = remember(changes) { CalibrationOffer.done(context) }
+    SettingsItem(
+        Icons.Outlined.ScreenRotationAlt, "Calibrate stabilization",
+        done?.let { "$it. Tap to measure again." } ?: "Once, about 15 seconds: helps Standard keep videos steadier when you pan or zoom in far",
+        onClick = { StabilizerCalibrationActivity.open(context) },
+    )
 }
 
 /** A Zoom Enhance detail level for its setting row and dialog; Auto names the level it picks here. */
