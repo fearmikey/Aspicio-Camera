@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The app checks how much memory the phone has and adjusts. With about 4 GB, HDR photos are merged at 4 MP and Portrait's viewfinder shows a simpler blur (photos still blur by distance). With about 3 GB or less, HDR is turned off and Portrait blurs evenly. Settings and the setup's test page say so. Phones with 6 GB or more keep everything, and your settings are not changed.
+- Portrait gives its memory back after you leave the mode (several hundred MB): right away with 4 GB or less, after 30 seconds with 6 or 8 GB, and after 10 minutes with 12 GB or more, so switching back and forth stays quick. It is freed earlier when you leave the app or memory runs short.
+
+- Stabilization "Standard" can now use the app's own stabilizer, which follows a pan at an even speed when you are zoomed in far, where the camera's holds the picture and then leaps after you, and stays steady when you zoom out and back in. The app picks the better one before each recording: its own for 1080p up to 30 fps with the back camera, without HDR, on phones that are fast enough, have the memory and whose motion sensor timing has been measured (so far the Pixel 10 Pro XL). Otherwise the camera's stabilization works as before. With its own, the viewfinder is cropped to what is recorded (12% less in width and height) but not steadied, so it can look shakier than the video.
 - Stabilization "Standard" can now use the app's own stabilizer, which follows a pan at an even speed when you are zoomed in far, where the camera's holds the picture and then leaps after you, and stays steady when you zoom out and back in. The app picks the better one before each recording: its own for 1080p up to 30 fps with the back camera, without HDR, on phones that are fast enough, have the memory and are calibrated: Otherwise the camera's stabilization works as before. With its own, the viewfinder is cropped to what is recorded (12% less in width and height) but not steadied, so it can look shakier than the video.
 - Zooming while recording is smoother: zoom presets and the volume keys glide at an even speed with soft starts and stops (10x to .5x takes just under 2 seconds instead of 0.4), changing your mind mid-zoom carries on from there, and pinching is lightly smoothed. In a hurry? Tap the same zoom button again. The zoom runs independently of the screen, so a busy screen no longer makes it hitch. The switch from one lens to another can still show. Outside recording the zoom is as fast as before.
 - Stabilization "Standard" switches to Strong for recordings that start zoomed in to about 7x or more (1080p at 30 fps, on cameras that offer it), which was steadier in slow pans at 10x. It switches before you record and stays for the whole clip, also when you zoom out. The viewfinder can look shakier than the video. Off and Strong stay as chosen.
@@ -18,6 +22,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Videos could lose much of their sound before the end on slow or busy phones. The sound no longer waits for the screen while recording. Applies to Video mode and to videos recorded by holding the shutter.
+- A shot is no longer lost, and the app no longer closes, when memory runs out during an HDR, 12 MP or Portrait photo. The app then saves a simpler version, at worst the photo as the camera delivered it.
 - Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
 - When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
 

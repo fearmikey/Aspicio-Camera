@@ -68,13 +68,17 @@ object NativeVisionBridge {
     external fun nativeFuseExposures(inputs: Array<Bitmap>, out: Bitmap): Boolean
 
     // Portrait's person-segmentation network (PortraitSegNet.cpp): [model] is the ONNX file's
-    // content in a direct buffer. Loaded once; without it nativePortraitBokeh segments with
+    // content in a direct buffer. Kept until nativeUnloadPortraitModels; without it nativePortraitBokeh segments with
     // GrabCut alone.
     external fun nativeLoadPortraitModel(model: ByteBuffer): Boolean
 
-    // Portrait's depth network (PortraitDepthNet.cpp, ONNX Runtime), likewise: one file, opened as
-    // the photo's (518 px) and the viewfinder's (266 px) session. Without it the blur is uniform.
-    external fun nativeLoadPortraitDepthModel(model: ByteBuffer): Boolean
+    // Portrait's depth network (PortraitDepthNet.cpp, ONNX Runtime), likewise: opens the file
+    // as the viewfinder's (266 px, [preview]) or the photo's (518 px) session, each with its own
+    // copy of the weights. Without it the blur is uniform.
+    external fun nativeLoadPortraitDepthModel(model: ByteBuffer, preview: Boolean): Boolean
+
+    // Frees all of Portrait's networks; waits for a run in progress (not on the main thread).
+    external fun nativeUnloadPortraitModels()
 
     // The palm timer's palm detection network (PalmDetector.cpp, ONNX Runtime): [model] is
     // palm_detection_full.onnx's content in a direct buffer. Loaded once per process.
@@ -164,9 +168,10 @@ object NativeVisionBridge {
     // [depthOut] (may be null): receives the depth network's relative disparity (larger =
     // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
     // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
+    // [freeDepthNetwork] unloads the depth network once it has run, before the blur.
     external fun nativePortraitBokeh(
         bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,
-        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int,
+        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int, freeDepthNetwork: Boolean,
     ): Int
 
     // QR codes + EAN/UPC barcodes in [bitmap]. Returns interleaved raw bytes

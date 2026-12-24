@@ -159,7 +159,7 @@ data class ModeCapabilities(
                 flashIsTorch = CameraModes.isVideo(mode),
                 effectiveLightMode = effectiveLightMode,
                 autoNightActive = mode == CameraMode.PHOTO && pipeline == CapturePipeline.NIGHT,
-                hdrPausedByFlash = mode == CameraMode.PHOTO && rear && prefs.hdrPhoto &&
+                hdrPausedByFlash = mode == CameraMode.PHOTO && rear && prefs.hdrPhotoActive &&
                     prefs.saveMode != ImageSaveMode.RAW_JPEG && prefs.lightMode in FLASH_FIRES,
                 showsResolutionChip = mode == CameraMode.PHOTO && staticPipeline == CapturePipeline.PHOTO && rear,
                 showsPhotoOutputSettings = mode == CameraMode.PHOTO && rear,
@@ -206,7 +206,7 @@ data class ModeCapabilities(
                 isFrontCamera -> CapturePipeline.PHOTO
                 prefs.saveMode == ImageSaveMode.RAW_JPEG -> CapturePipeline.RAW_STILL
                 prefs.lightMode == LightMode.AUTO_NIGHT_SIGHT && sceneIsDark && !manualExposure -> CapturePipeline.NIGHT
-                prefs.hdrPhoto && prefs.lightMode !in FLASH_FIRES -> CapturePipeline.HDR
+                prefs.hdrPhotoActive && prefs.lightMode !in FLASH_FIRES -> CapturePipeline.HDR
                 else -> CapturePipeline.PHOTO
             }
         }
