@@ -93,7 +93,12 @@ fun RecordingPreview(
     val latestOnTarget by rememberUpdatedState(onTarget)
     // The target handed out last, so a destroyed old texture can't clear a newer one.
     val current = remember { arrayOfNulls<RecordingPreviewTarget>(1) }
-    var hasFrame by remember(generation) { mutableStateOf(false) }
+    // A view that already showed something (a Night capture, then a recording before CameraX streams)
+    // keeps that picture until the new run's first frame: it stays invisible until then.
+    val run = remember(isRecording) { Any() }
+    val latestRun by rememberUpdatedState(run)
+    var frameRun by remember(generation) { mutableStateOf<Any?>(null) }
+    val hasFrame = frameRun === run
 
     Box(modifier) {
         key(generation) {
@@ -124,13 +129,15 @@ fun RecordingPreview(
                             }
 
                             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-                                if (!hasFrame) hasFrame = true
+                                if (frameRun !== latestRun) frameRun = latestRun
                             }
                         }
                     }
                 },
                 update = { view ->
                     view.scaleX = if (mirror) -1f else 1f
+                    // Not 0: a view that isn't drawn may not report its frames.
+                    view.alpha = if (isRecording && !hasFrame) 0.01f else 1f
                     streamSize?.let {
                         view.tag = it
                         view.cropTo(it)

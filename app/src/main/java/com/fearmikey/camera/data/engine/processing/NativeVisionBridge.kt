@@ -16,7 +16,8 @@ object NativeVisionBridge {
     }
 
     // Night / Long exposure: aligned temporal merge of a YUV_420_888 burst. [longExposure]
-    // accumulates linear light + per-pixel peak instead of the night 8-bit sum.
+    // accumulates linear light + per-pixel peak instead of the night 8-bit sum. [fullRange]: the
+    // frame's values run from 0 to 255 (YuvRange), else video range.
     external fun nativeNightCreate(width: Int, height: Int, longExposure: Boolean): Long
     external fun nativeNightAddFrame(
         ptr: Long,
@@ -26,6 +27,7 @@ object NativeVisionBridge {
         yRowStride: Int,
         uvRowStride: Int,
         uvPixelStride: Int,
+        fullRange: Boolean,
     ): Boolean
     external fun nativeNightFrameCount(ptr: Long): Int
     // Night: brighten in linear light by max(minGain, measured gain), at most maxGain and 5 EV,
@@ -52,6 +54,7 @@ object NativeVisionBridge {
         yRowStride: Int,
         uvRowStride: Int,
         uvPixelStride: Int,
+        fullRange: Boolean,
     ): Boolean
     // Merged image into [gridOut] (grid size) and [photoOut] (any size, cubic), both turned
     // upright by rotationDegrees; [counts] gets received, merged, left out.

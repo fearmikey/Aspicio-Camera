@@ -25,6 +25,7 @@
 #include "PortraitEngine.hpp"
 #include "PortraitSegNet.hpp"
 #include "ScanEngine.hpp"
+#include "YuvDecode.hpp"
 #include "ZoomBurst.hpp"
 #include "ZoomEnhanceNet.hpp"
 
@@ -92,42 +93,6 @@ void rotateInPlace(cv::Mat& img, int degrees) {
         case 270: cv::rotate(img, img, cv::ROTATE_90_COUNTERCLOCKWISE); break;
         default: break;
     }
-}
-
-// Converts a YUV_420_888 image (as three plane pointers with strides) to RGB.
-bool yuv420ToRgb(const uint8_t* y, const uint8_t* u, const uint8_t* v,
-                 int width, int height, int yRowStride, int uvRowStride, int uvPixelStride,
-                 cv::Mat& rgbOut) {
-    cv::Mat yMat(height, width, CV_8UC1, const_cast<uint8_t*>(y), static_cast<size_t>(yRowStride));
-    if (uvPixelStride == 2) {
-        // Semi-planar. NV21 if V comes first in memory, else NV12.
-        if (v < u) {
-            cv::Mat uv(height / 2, width / 2, CV_8UC2, const_cast<uint8_t*>(v), static_cast<size_t>(uvRowStride));
-            cv::cvtColorTwoPlane(yMat, uv, rgbOut, cv::COLOR_YUV2RGB_NV21);
-        } else {
-            cv::Mat uv(height / 2, width / 2, CV_8UC2, const_cast<uint8_t*>(u), static_cast<size_t>(uvRowStride));
-            cv::cvtColorTwoPlane(yMat, uv, rgbOut, cv::COLOR_YUV2RGB_NV12);
-        }
-        return true;
-    }
-    if (uvPixelStride == 1) {
-        // Fully planar: pack into a contiguous I420 buffer.
-        cv::Mat i420(height + height / 2, width, CV_8UC1);
-        yMat.copyTo(i420(cv::Rect(0, 0, width, height)));
-        uint8_t* dst = i420.ptr<uint8_t>(height);
-        const int cw = width / 2;
-        const int ch = height / 2;
-        for (int r = 0; r < ch; ++r) {
-            std::memcpy(dst + r * cw, u + r * uvRowStride, static_cast<size_t>(cw));
-        }
-        dst += cw * ch;
-        for (int r = 0; r < ch; ++r) {
-            std::memcpy(dst + r * cw, v + r * uvRowStride, static_cast<size_t>(cw));
-        }
-        cv::cvtColor(i420, rgbOut, cv::COLOR_YUV2RGB_I420);
-        return true;
-    }
-    return false;
 }
 
 inline double srgbToLinear(double c) {
@@ -222,16 +187,17 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
     }
     const cv::Size full = ch[0].size();
     int chromaScale = params.chromaDenoiseScale;
+    double strength = 0.0;
     if (params.lumaDenoise) {
-        const double noise = night::lumaNoise(ch[0]) / 257.0;
-        const double strength = night::denoiseStrength(noise);
-        LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
         try {
+            const double noise = night::lumaNoise(ch[0]) / 257.0;
+            strength = night::denoiseStrength(noise);
+            LOGI("Night: luma noise %.2f, noise reduction %.2f", noise, strength);
             night::denoiseLuma(ch[0], strength);
-        } catch (const cv::Exception& e) {  // out of memory: a noisy photo is better than none
+        } catch (const std::exception& e) {  // out of memory: a noisy photo is better than none
             LOGE("Night noise reduction failed: %s", e.what());
         }
-        if (strength >= 1.0) chromaScale = std::max(chromaScale, 8);
+        if (strength >= 1.0) chromaScale = std::max(chromaScale, 4);
     }
     const bool saturate = std::abs(params.saturation - 1.0) > 1e-3;
     for (int c = 1; c <= 2; ++c) {
@@ -240,7 +206,7 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut) {
             cv::Mat small;
             cv::resize(ch[c], small, reduced, 0, 0, cv::INTER_AREA);
             cv::medianBlur(small, small, 5);
-            if (chromaScale >= 8) cv::GaussianBlur(small, small, cv::Size(0, 0), 2.0);
+            if (chromaScale >= 4) night::denoiseSmallChroma(small, strength);
             cv::resize(small, ch[c], full, 0, 0, cv::INTER_LINEAR);
         }
         // 16-bit YCrCb chroma is centered on 32768.
@@ -456,9 +422,8 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cv::
     // --- 3./4. chroma denoise + saturation + luma sharpening at 16 bits, dither to 8 bits ---
     // Noise follows the total amplification, and a low `maxGain` means the capture has done
     // most of it on the sensor already (maxGain = ceiling / delivered sensitivity): count those
-    // stops like the merge's own, or frames shot at the ceiling would be sharpened like clean ones.
-    const double captureStops = std::log2(kNightMaxGain / std::clamp(maxGain, 1.0, kNightMaxGain));
-    const double noiseStops = std::min(stops + captureStops, std::log2(kNightMaxGain));
+    // stops like the merge's own, or frames shot at a high ISO would be sharpened like clean ones.
+    const double noiseStops = std::min(stops + night::captureStops(maxGain), std::log2(kNightMaxGain));
     FinishParams finish;
     finish.chromaDenoiseScale = noiseStops >= std::log2(kNightStrongChromaGain) ? 4 : 2;
     finish.lumaDenoise = true;
@@ -718,24 +683,23 @@ struct NightStacker {
         });
     }
 
-    // Night: whole-frame shift that aligns a frame (1/4-scale luma `small`) to the reference
-    // (NightAlign.cpp). False when the shake is too large to trust.
-    bool alignShift(const cv::Mat& small, cv::Point2d& shift) const {
-        const cv::Point2d s = aligner.align(small);
+    // Night: how a frame (1/4-scale luma `small`) has to move to lie on the reference
+    // (NightAlign.cpp), in pixels of `small`. False when the shake is too large to trust.
+    bool alignFrame(const cv::Mat& small, night::Motion& motion) const {
+        motion = aligner.align(small);
+        const cv::Point2d& s = motion.shift;
         const double maxShift = 0.04 * small.cols;
         if (std::abs(s.x) > maxShift || std::abs(s.y) > maxShift) {
             LOGI("Night: rejecting frame with shift %.1f,%.1f", s.x, s.y);
             return false;
         }
-        shift = s * static_cast<double>(kAlignScale);
         return true;
     }
 
-    static cv::Mat shifted(const cv::Mat& img, const cv::Point2d& shift, int interpolation) {
-        if (std::abs(shift.x) <= 0.05 && std::abs(shift.y) <= 0.05) return img;
-        cv::Mat m = (cv::Mat_<double>(2, 3) << 1, 0, shift.x, 0, 1, shift.y);
+    static cv::Mat moved(const cv::Mat& img, const night::Motion& motion, int interpolation) {
+        const cv::Point2d center((img.cols - 1) / 2.0, (img.rows - 1) / 2.0);
         cv::Mat out;
-        cv::warpAffine(img, out, m, img.size(), interpolation, cv::BORDER_REFLECT);
+        cv::warpAffine(img, out, motion.map(center), img.size(), interpolation | cv::WARP_INVERSE_MAP, cv::BORDER_REFLECT);
         return out;
     }
 
@@ -749,21 +713,23 @@ struct NightStacker {
             LOGI("Night: frame left out, sharpness %.2f of the reference's", ratio);
             return;
         }
-        cv::Point2d shift;
-        if (!alignShift(small, shift)) {
+        night::Motion motion;
+        if (!alignFrame(small, motion)) {
             ++leftOut;
             return;
         }
-        const cv::Mat alignedSmall = shifted(small, shift * (1.0 / kAlignScale), cv::INTER_LINEAR);
+        const cv::Mat alignedSmall = moved(small, motion, cv::INTER_LINEAR);
         const night::Match match = night::matchWeights(refSmall, alignedSmall);
         if (match.meanWeight < night::kMinMeanWeight) {
             ++leftOut;
             LOGI("Night: frame left out, regions matching %.2f (noise %.2f)", match.meanWeight, match.noise);
             return;
         }
-        robust.add(shifted(rgb, shift, cv::INTER_CUBIC), match.weights);
-        LOGI("Night: frame merged, shift %.2f,%.2f, sharpness %.2f, regions matching %.2f (noise %.2f)",
-             shift.x, shift.y, ratio, match.meanWeight, match.noise);
+        const night::Motion full = motion.scaled(kAlignScale);
+        robust.add(moved(rgb, full, cv::INTER_CUBIC), match.weights);
+        LOGI("Night: frame merged, shift %.2f,%.2f, turn %.3f deg, skew %.1f,%.1f px, sharpness %.2f, regions matching %.2f (noise %.2f)",
+             full.shift.x, full.shift.y, full.turn * 180.0 / CV_PI, full.skew.x * height, full.skew.y * height, ratio,
+             match.meanWeight, match.noise);
     }
 
     // Night: picks the sharpest waiting frame as the reference and merges the waiting frames.
@@ -832,7 +798,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightC
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightAddFrame(
         JNIEnv* env, jobject, jlong ptr, jobject yBuf, jobject uBuf, jobject vBuf,
-        jint yRowStride, jint uvRowStride, jint uvPixelStride) {
+        jint yRowStride, jint uvRowStride, jint uvPixelStride, jboolean fullRange) {
     auto* s = reinterpret_cast<NightStacker*>(ptr);
     if (!s) return JNI_FALSE;
     auto* y = static_cast<uint8_t*>(env->GetDirectBufferAddress(yBuf));
@@ -842,7 +808,8 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
 
     try {
         cv::Mat rgb;
-        if (!yuv420ToRgb(y, u, v, s->width, s->height, yRowStride, uvRowStride, uvPixelStride, rgb)) {
+        if (!yuv::toRgb(y, u, v, s->width, s->height, yRowStride, uvRowStride, uvPixelStride,
+                        fullRange ? yuv::Range::kFull : yuv::Range::kLimited, rgb)) {
             return JNI_FALSE;
         }
 
@@ -882,7 +849,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
         }
         s->frames++;
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night add frame failed: %s", e.what());
         return JNI_FALSE;
     }
@@ -925,7 +892,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightF
         writeRgbToRgba(rgb, out.mat());
         LOGI("%s: merged %d frames", s->longExposure ? "Long exposure" : "Night", s->frames);
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night finish failed: %s", e.what());
         return JNI_FALSE;
     }
@@ -949,7 +916,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightP
         if (rgb.size() != out.mat().size()) return JNI_FALSE;
         writeRgbToRgba(rgb, out.mat());
         return JNI_TRUE;
-    } catch (const cv::Exception& e) {
+    } catch (const std::exception& e) {
         LOGE("Night preview failed: %s", e.what());
         return JNI_FALSE;
     }
@@ -1778,7 +1745,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
 JNIEXPORT jboolean JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBurstAddFrame(
         JNIEnv* env, jobject, jlong ptr, jobject yBuf, jobject uBuf, jobject vBuf, jint width, jint height,
-        jint yRowStride, jint uvRowStride, jint uvPixelStride) {
+        jint yRowStride, jint uvRowStride, jint uvPixelStride, jboolean fullRange) {
     auto* merger = reinterpret_cast<zoomsr::BurstMerger*>(ptr);
     if (!merger) return JNI_FALSE;
     auto* y = static_cast<uint8_t*>(env->GetDirectBufferAddress(yBuf));
@@ -1787,7 +1754,10 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeZoomBu
     if (!y || !u || !v) return JNI_FALSE;
     try {
         cv::Mat rgb;
-        if (!yuv420ToRgb(y, u, v, width, height, yRowStride, uvRowStride, uvPixelStride, rgb)) return JNI_FALSE;
+        if (!yuv::toRgb(y, u, v, width, height, yRowStride, uvRowStride, uvPixelStride,
+                        fullRange ? yuv::Range::kFull : yuv::Range::kLimited, rgb)) {
+            return JNI_FALSE;
+        }
         return merger->addFrame(rgb) ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& e) {
         LOGE("Zoom burst: add frame failed: %s", e.what());

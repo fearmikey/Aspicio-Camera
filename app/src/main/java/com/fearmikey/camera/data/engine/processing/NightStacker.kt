@@ -6,10 +6,10 @@ import android.media.Image
 
 /**
  * Streams a YUV_420_888 burst into a native accumulator one frame at a time, so
- * only a single camera buffer needs to be held. Each frame is aligned to the
- * first (median-threshold-bitmap translation, refined to sub-pixel as the median over
- * up to three textured patches) and accumulated. Not thread-safe: feed frames from one
- * thread.
+ * only a single camera buffer needs to be held. Night aligns each frame (shift, turn, rolling
+ * shutter; NightAlign.cpp) to the sharpest of the first three; Long exposure to the first one
+ * (median-threshold-bitmap translation, refined to sub-pixel as the median over up to three
+ * textured patches). Not thread-safe: feed frames from one thread.
  *
  * Night ([longExposure] = false): 12-bit sum, brightened to a night-mode look (bright, with
  * contrast and true blacks) in linear light.
@@ -20,6 +20,7 @@ import android.media.Image
 class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = false) {
 
     private var ptr: Long = NativeVisionBridge.nativeNightCreate(width, height, longExposure)
+    private val range = FrameRange(if (longExposure) "Long exposure" else "Night")
 
     val frameCount: Int
         get() = if (ptr != 0L) NativeVisionBridge.nativeNightFrameCount(ptr) else 0
@@ -33,7 +34,8 @@ class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = 
             val u = it.planes[1]
             val v = it.planes[2]
             return NativeVisionBridge.nativeNightAddFrame(
-                ptr, y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride
+                ptr, y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride,
+                range.isFull(it)
             )
         }
     }
@@ -42,7 +44,7 @@ class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = 
      * Produces the merged, upright image. [minGain] is exposure the sensor settings could not
      * reach, applied in linear light with a highlight roll-off. Night additionally brightens
      * dark scenes automatically, by at most [maxGain] (what the collected light supports, see
-     * NightExposure.MAX_SENSITIVITY); Long exposure keeps the metered brightness. Returns null
+     * NightExposure.MAX_MERGED_SENSITIVITY); Long exposure keeps the metered brightness. Returns null
      * if no frame was accepted.
      */
     fun finish(rotationDegrees: Int, minGain: Float = 1f, maxGain: Float = Float.MAX_VALUE): Bitmap? {

@@ -204,7 +204,7 @@ class CameraViewModel(
                 if (it.isProcessing && it.captureStage?.phase != CapturePhase.PROCESSING) it.copy(captureStage = stage) else it
             }
         }
-        captureEngine.setOnNightPreviewListener { bitmap ->
+        captureEngine.setOnNightPreviewListener(isShown = { _nightPreview.subscriptionCount.value > 0 }) { bitmap ->
             if (_uiState.value.isHoldStillCapture) _nightPreview.value = bitmap
         }
         captureEngine.setOnCodeScanListener { frame -> onCodeScanFrame(frame) }
@@ -949,11 +949,14 @@ class CameraViewModel(
         // Snapshot the pipeline now: the scene state may change while the burst runs. A Zoom
         // Enhance burst is a Camera2 capture while its frames are shot.
         val zoomBurst = _uiState.value.modeCaps.pipeline == CapturePipeline.PHOTO && captureEngine.plansZoomBurst()
+        _nightPreview.value = null
         _uiState.update {
             val pipeline = if (zoomBurst) CapturePipeline.ZOOM_BURST else it.modeCaps.pipeline
-            it.copy(isProcessing = true, capturePipeline = pipeline, captureProgress = 0f, captureStage = null)
+            it.copy(
+                isProcessing = true, capturePipeline = pipeline, captureNumber = it.captureNumber + 1,
+                captureProgress = 0f, captureStage = null,
+            )
         }
-        _nightPreview.value = null
         val capture = Any()
         activeCapture = capture
         // True when this capture still holds the shutter; false when it was handed off (the

@@ -16,4 +16,15 @@ class NightViewfinderTest {
         assertNull(NightViewfinder.fpsRange(listOf(60 to 60, 30 to 60)))
         assertNull(NightViewfinder.fpsRange(emptyList()))
     }
+
+    @Test
+    fun boostIsAskedForAgainOnlyInTheDarkModesAndOnlyWhenItIsOff() {
+        for (mode in CameraMode.entries) {
+            val dark = mode == CameraMode.NIGHT_SIGHT || mode == CameraMode.ASTRO
+            assertEquals(mode.name, dark, NightViewfinder.reappliesBoost(mode, torchOn = false, boostOff = true))
+            // Already on: asking again on every OPEN would be a loop's first half.
+            assertEquals(false, NightViewfinder.reappliesBoost(mode, torchOn = false, boostOff = false))
+            assertEquals(false, NightViewfinder.reappliesBoost(mode, torchOn = true, boostOff = true))
+        }
+    }
 }

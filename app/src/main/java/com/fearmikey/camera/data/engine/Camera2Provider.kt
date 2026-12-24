@@ -37,6 +37,7 @@ import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.NightStacker
+import com.fearmikey.camera.data.engine.processing.isFullRange
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
@@ -44,6 +45,7 @@ import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
+import com.fearmikey.camera.domain.model.ExposureExif
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
@@ -57,11 +59,13 @@ import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.PhotoType
+import com.fearmikey.camera.domain.model.NightPreviewPacer
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -110,6 +114,7 @@ class Camera2Provider(
 
     @Volatile private var progressListener: ((Float) -> Unit)? = null
     @Volatile private var nightPreviewListener: ((android.graphics.Bitmap) -> Unit)? = null
+    @Volatile private var nightPreviewShown: () -> Boolean = { true }
 
     private fun reportProgress(progress: Float) {
         progressListener?.invoke(progress.coerceIn(0f, 1f))
@@ -680,7 +685,7 @@ class Camera2Provider(
         val boost: Int?,
         val digitalGain: Float,
         val frames: Int,
-        /** Night: the most the merge may brighten (NightExposure.MAX_SENSITIVITY). */
+        /** Night: the most the merge may brighten (NightExposure.MAX_MERGED_SENSITIVITY). */
         val maxMergeGain: Float = Float.MAX_VALUE,
     ) {
         /** What the sensor and ISP deliver (ns x ISO, boost included), without the merge gain. */
@@ -745,7 +750,7 @@ class Camera2Provider(
 
     /**
      * 8-bit luma histogram of a YUV frame, from every [PROBE_SAMPLE_STEP]th pixel each way
-     * (~200k samples of a 12 MP frame). Does not close [image].
+     * (~200k samples of a 12 MP frame), 0 = black and 255 = white. Does not close [image].
      */
     private fun lumaHistogram(image: Image): IntArray {
         val histogram = IntArray(256)
@@ -762,7 +767,7 @@ class Camera2Provider(
             }
             row += PROBE_SAMPLE_STEP
         }
-        return histogram
+        return if (image.isFullRange()) histogram else YuvRange.expandLuma(histogram)
     }
 
     /**
@@ -833,6 +838,8 @@ class Camera2Provider(
         var burstSession: CameraCaptureSession? = null
         var plannedFrameMs = 0L
         var referenceAtMs = 0L
+        var burstStartMs = 0L
+        var previewPacer: NightPreviewPacer? = null
         val reportStage = { stage: CaptureStage -> stageListener?.invoke(stage) }
         // Night: the countdown appears at the shutter press with the planned burst time and holds
         // while the camera meters (the plan's own estimate follows once the burst starts).
@@ -883,6 +890,9 @@ class Camera2Provider(
                     TAG, "${kind.label}: ${stacker.frameCount} merged, $dropped lost, " +
                         "burst span ${(lastTimestamp - firstTimestamp) / 1_000_000} ms"
                 )
+                previewPacer?.let {
+                    Log.i(TAG, "Night: ${it.count} previews, slowest ${it.slowestMs} ms, added about ${it.delayMs} ms")
+                }
                 val result = stacker.finish(rotation, digitalGain, maxMergeGain)
                     ?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
                     ?.let { finishBitmap(it, chars) }
@@ -918,6 +928,7 @@ class Camera2Provider(
                 probe(image) // closes the image
                 return@setOnImageAvailableListener
             }
+            val mergeStartMs = android.os.SystemClock.elapsedRealtime()
             stacker.addFrame(image) // closes the image
             received++
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * received / expected)
@@ -930,11 +941,15 @@ class Camera2Provider(
                 reportStage(CaptureStage(CapturePhase.EXPOSING, left * frameMs.coerceAtLeast(1L)))
             }
             // The merge so far, for the viewfinder (Night).
-            if (kind == StackKind.NIGHT && !done && left > 0) {
-                nightPreviewListener?.let { show ->
-                    val upright = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
-                    stacker.preview(upright, digitalGain, maxMergeGain)?.let(show)
-                }
+            val pacer = previewPacer
+            val show = nightPreviewListener
+            val mergeMs = nowMs - mergeStartMs
+            if (pacer != null && show != null && left > 0 && received >= NightExposure.UNALIGNED_FRAMES &&
+                nightPreviewShown() && pacer.wants(mergeMs, nowMs - burstStartMs)
+            ) {
+                val upright = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
+                stacker.preview(upright, digitalGain, maxMergeGain)?.let(show)
+                pacer.rendered(android.os.SystemClock.elapsedRealtime() - nowMs, mergeMs)
             }
             maybeFinish()
         }, backgroundHandler)
@@ -1009,6 +1024,12 @@ class Camera2Provider(
                             NightExposure.FRAME_PACE_NS,
                         ) / 1_000_000
                         burstSession = session
+                        burstStartMs = android.os.SystemClock.elapsedRealtime()
+                        if (night) {
+                            previewPacer = NightPreviewPacer(
+                                maxOf(plan?.frameDurationNs ?: meter.exposureNs ?: 0L, minFrameDurationNs(chars, size)) / 1_000_000
+                            )
+                        }
                         val remaining = expected - received - dropped
                         if (remaining <= 0) {
                             maybeFinish()
@@ -1157,7 +1178,7 @@ class Camera2Provider(
 
     /** What one frame of a stack was shot with, as EXIF attributes for the merged photo. */
     private fun exposureExif(result: CaptureResult): Map<String, String> = buildMap {
-        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let { put("ExposureTime", (it / 1e9).toString()) }
+        result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let(ExposureExif::seconds)?.let { put("ExposureTime", it) }
         result[CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
             val boost = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
             // The tag is 16 bits wide.
@@ -2431,7 +2452,8 @@ class Camera2Provider(
     }
 
     /** Called on the Camera2 background thread, like the progress listener. Night only. */
-    override fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit) {
+    override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) {
+        nightPreviewShown = isShown
         nightPreviewListener = listener
     }
 

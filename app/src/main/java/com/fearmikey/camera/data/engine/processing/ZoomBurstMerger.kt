@@ -27,6 +27,8 @@ class ZoomBurstMerger(
 ) {
     private var ptr: Long = NativeVisionBridge.nativeZoomBurstCreate(plan.gridWidth, plan.gridHeight, plan.crop)
 
+    private val range = FrameRange("Zoom burst")
+
     val isValid: Boolean get() = ptr != 0L
 
     /** Adds [image] to the merge and closes it. False when it was not usable. */
@@ -37,7 +39,8 @@ class ZoomBurstMerger(
             val u = it.planes[1]
             val v = it.planes[2]
             return NativeVisionBridge.nativeZoomBurstAddFrame(
-                ptr, y.buffer, u.buffer, v.buffer, it.width, it.height, y.rowStride, u.rowStride, u.pixelStride
+                ptr, y.buffer, u.buffer, v.buffer, it.width, it.height, y.rowStride, u.rowStride, u.pixelStride,
+                range.isFull(it)
             )
         }
     }

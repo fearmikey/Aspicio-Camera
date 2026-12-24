@@ -173,10 +173,19 @@ class CameraXProvider(
      * The camera also closes without a rebind when the app goes to the background (full settings,
      * another app) and CameraX reopens it at 1x: put the requested zoom back each time it opens.
      * Observed with the lifecycle owner, so it gets the latest state on returning; reapplying the
-     * same zoom to an open camera is harmless.
+     * same zoom to an open camera is harmless. The low-light boost is lost the same way (CameraX
+     * clears it when the use cases detach). Neither closes the camera, so this can't loop.
      */
     private val cameraOpenObserver = androidx.lifecycle.Observer<CameraState> { state ->
-        if (state.type == CameraState.Type.OPEN) camera?.cameraControl?.setZoomRatio(hardwareZoom())
+        val cam = camera
+        if (state.type == CameraState.Type.OPEN && cam != null) {
+            cam.cameraControl.setZoomRatio(hardwareZoom())
+            val boostOff = cam.cameraInfo.lowLightBoostState.value == androidx.camera.core.LowLightBoostState.OFF
+            if (NightViewfinder.reappliesBoost(currentMode, torchOn, boostOff)) {
+                Log.i(TAG, "Low-light boost: off after the camera opened, asking for it again")
+                applyLowLightBoost(cam)
+            }
+        }
     }
     /** Visible viewfinder width / height (setViewfinderAspectRatio); null until measured. */
     private var viewfinderWOverH: Float? = null
@@ -926,6 +935,9 @@ class CameraXProvider(
     /** What [applyLowLightBoost] asked the bound camera for last. */
     private var lowLightBoostOn = false
 
+    /** The torch as last requested; it and the low-light boost exclude each other. */
+    private var torchOn = false
+
     /**
      * Night and Astro: Android 15's low-light boost for the viewfinder, on cameras that have it
      * (it only acts when the scene is dark). Without it the lower frame rate from
@@ -1456,6 +1468,7 @@ class CameraXProvider(
     }
 
     override fun setTorchEnabled(enabled: Boolean) {
+        torchOn = enabled
         val cam = camera ?: return
         cam.cameraControl.enableTorch(enabled)
         // The torch switches the boost off (CameraX: the last one set wins).
@@ -1535,7 +1548,7 @@ class CameraXProvider(
     // CameraX captures are single-frame (multi-frame pipelines run in Camera2Provider).
     override fun setOnCaptureProgressListener(listener: (Float) -> Unit) = Unit
     override fun setOnCaptureStageListener(listener: (com.fearmikey.camera.domain.model.CaptureStage) -> Unit) = Unit
-    override fun setOnNightPreviewListener(listener: (android.graphics.Bitmap) -> Unit) = Unit
+    override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) = Unit
     override fun finishCaptureEarly() = Unit
 
     override fun setOnCodeScanListener(listener: (CodeScanFrame) -> Unit) {
