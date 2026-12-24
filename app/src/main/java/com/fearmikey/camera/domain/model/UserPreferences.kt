@@ -135,7 +135,7 @@ enum class VideoStabilization(val label: String, val description: String) {
     OFF("Off", "No stabilization: the widest view, every movement shows"),
     STANDARD(
         "Standard",
-        "Natural and quick to follow your movements; the viewfinder shows it too. Switches to Strong for recordings that start zoomed in to about 7x or more (1080p, 30 fps), and on phones without Standard",
+        "Follows your movements smoothly, also when you pan while zoomed in. The viewfinder can look shakier than the video",
     ),
     STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
 
@@ -143,8 +143,8 @@ enum class VideoStabilization(val label: String, val description: String) {
         /** The stored value, or the migrated legacy boolean when only that exists. */
         fun fromStored(stored: String?, legacyEnabled: Boolean?): VideoStabilization =
             stored?.let { s -> entries.firstOrNull { it.name == s } }
-                // A test build after 1.4.0 called today's Standard "Steady".
-                ?: STANDARD.takeIf { stored == "STEADY" }
+                // Test builds after 1.4.0: "Steady" was today's Standard, "Smooth pan" is part of it now.
+                ?: STANDARD.takeIf { stored == "STEADY" || stored == "SMOOTH_PAN" }
                 ?: if (legacyEnabled == false) OFF else STANDARD
     }
 }

@@ -589,6 +589,7 @@ fun CameraScreen(
                 // several pinch events in one frame each build on the previous one.
                 zoomLevel = { viewModel.pinchZoomBase },
                 viewfinderCrop = viewModel.viewfinderCrop,
+                recordingCrop = viewModel.recordingCrop,
                 isFrontCamera = uiState.isFrontCamera,
                 gridMode = uiState.userPreferences.gridMode,
                 showLeveler = uiState.userPreferences.showLeveler,
@@ -1197,6 +1198,8 @@ fun CameraPreview(
      * TextureView, no recomposition), and taps are mapped back into the uncropped frame.
      */
     viewfinderCrop: StateFlow<Float> = NoViewfinderCrop,
+    /** Closer still, to show what the app's stabilizer records (CaptureEngine.recordingCrop, 1 = no difference). */
+    recordingCrop: StateFlow<Float> = NoViewfinderCrop,
     isFrontCamera: Boolean,
     gridMode: com.fearmikey.camera.domain.model.GridMode,
     showLeveler: Boolean,
@@ -1269,7 +1272,10 @@ fun CameraPreview(
     var totalDragX by remember { mutableFloatStateOf(0f) }
     val focusState by focusFlow.collectAsState()
     // Read in the draw phase (graphicsLayer) and in the tap mapping, not during composition.
-    val cropState = viewfinderCrop.collectAsState()
+    val zoomCrop = viewfinderCrop.collectAsState()
+    val videoCrop = recordingCrop.collectAsState()
+    val shownVideoCrop = animateFloatAsState(videoCrop.value, label = "recordingCrop")
+    val cropState = remember { derivedStateOf { zoomCrop.value * shownVideoCrop.value } }
 
     // While the camera rebinds (camera flip, Portrait/Panorama, returning from a Night/HDR
     // burst) PreviewView would freeze or go black. Hold a blurred copy of the last frame and
@@ -1486,7 +1492,7 @@ fun CameraPreview(
                 faceUp = faceUp,
                 modifier = Modifier.fillMaxSize()
             )
-            ExtendedZoomHint(cropState, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+            ExtendedZoomHint(zoomCrop, Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
             viewfinderOverlay()
 
             focusState?.let { focus ->

@@ -607,6 +607,9 @@ class CameraViewModel(
         bindToLifecycle(owner, surfaceProvider, currentMeteringPointProvider)
     }
 
+    /** See [CaptureEngine.recordingCrop]. */
+    val recordingCrop: StateFlow<Float> = captureEngine.recordingCrop
+
     /** For [com.fearmikey.camera.domain.model.FreezeWatch]. */
     fun deliveredFrames(): Long = captureEngine.deliveredFrames()
 

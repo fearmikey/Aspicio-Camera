@@ -99,6 +99,19 @@ class VideoStabilizationTest {
     }
 
     @Test
+    fun theAppsOwnStabilizerTurnsTheCamerasOff() {
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, VideoStabilizationPolicy.OPTICAL_OFF), VideoStabilizationPolicy.forOwn(intArrayOf(0, 1)))
+        assertEquals(choice(VideoStabilizationPolicy.MODE_OFF, null), VideoStabilizationPolicy.forOwn(null))
+    }
+
+    @Test
+    fun aStoredSmoothPanIsStandardNow() {
+        assertEquals(VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", null))
+        assertEquals("the old switch doesn't count", VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", false))
+        assertEquals(listOf("Off", "Standard", "Strong"), VideoStabilization.entries.map { it.label })
+    }
+
+    @Test
     fun everySettingDiffersOnACameraWithEverything() {
         assertEquals(3, VideoStabilization.entries.map { choose(it, withPreview) }.toSet().size)
     }
@@ -107,13 +120,13 @@ class VideoStabilizationTest {
     fun logLineNamesTheChoice() {
         assertEquals(
             "Video stabilization: STANDARD -> electronic ON, optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])",
-            VideoStabilizationPolicy.describe(VideoStabilization.STANDARD, legacyOnly, withOis, choose(VideoStabilization.STANDARD, legacyOnly)),
+            VideoStabilizationPolicy.describe("STANDARD", legacyOnly, withOis, choose(VideoStabilization.STANDARD, legacyOnly)),
         )
         assertEquals("electronic PREVIEW_STABILIZATION, optical ON", VideoStabilizationPolicy.describeReported(2, 1))
         assertEquals("electronic OFF, optical not reported", VideoStabilizationPolicy.describeReported(0, null))
         assertEquals(
             "Video stabilization: STRONG -> electronic ON, optical camera's choice (camera lists electronic nothing, optical nothing)",
-            VideoStabilizationPolicy.describe(VideoStabilization.STRONG, null, null, choose(VideoStabilization.STRONG, null)),
+            VideoStabilizationPolicy.describe("STRONG", null, null, choose(VideoStabilization.STRONG, null)),
         )
     }
 

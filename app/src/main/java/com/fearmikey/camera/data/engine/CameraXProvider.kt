@@ -82,6 +82,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
+import com.fearmikey.camera.data.engine.stabilizer.GyroSource
+import com.fearmikey.camera.data.engine.stabilizer.ClipDataRecorder
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerEffect
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerProcessor
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget
+import com.fearmikey.camera.domain.stabilizer.AppStabilizerPolicy
 
 class CameraXProvider(
     private val context: Context,
@@ -200,6 +207,16 @@ class CameraXProvider(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    init {
+        scope.launch(Dispatchers.IO) { AppStabilizerCheck.preload(context) }
+        scope.launch {
+            AppStabilizerCheck.speed.collect {
+                appStabilizerMayHaveChanged()
+                warmUpAppStabilizer()
+            }
+        }
+    }
+
     private var lastLifecycleOwner: LifecycleOwner? = null
     private var lastSurfaceProvider: Preview.SurfaceProvider? = null
     /** Also read on the analysis thread (palm timer, via [isFrontCamera]). */
@@ -275,6 +292,8 @@ class CameraXProvider(
         val hdrVideo: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
+        /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
+        val appStabilizer: Boolean = false,
         val gesture: Boolean,
         val codes: Boolean,
         val portraitFaces: Boolean,
@@ -316,6 +335,7 @@ class CameraXProvider(
             videoResolution = currentPrefs.videoResolution,
             hdrVideo = video && currentPrefs.hdrVideo,
             mirrorVideo = video && currentPrefs.mirrorSelfies,
+            appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
             codes = currentPrefs.scanQrCodes && currentMode == CameraMode.PHOTO,
             portraitFaces = currentMode == CameraMode.PORTRAIT,
@@ -593,6 +613,23 @@ class CameraXProvider(
         videoCapture?.let { useCases.add(it) }
         imageAnalysis?.let { useCases.add(it) }
 
+        val smooth = if (wantVideo && spec.appStabilizer) prepareAppStabilizer(provider, cameraSelector) else null
+        var smoothBound: AppStabilizerProcessor? = null
+        /** Binds [useCases], with the app's own stabilizer on the recorder's stream when it is to run. */
+        fun bindAll(): Camera {
+            smoothBound = null
+            if (smooth != null && useCases.any { it === videoCapture }) {
+                try {
+                    val group = androidx.camera.core.UseCaseGroup.Builder().addEffect(AppStabilizerEffect(smooth))
+                    useCases.forEach { group.addUseCase(it) }
+                    return provider.bindToLifecycle(lifecycleOwner, cameraSelector, group.build()).also { smoothBound = smooth }
+                } catch (e: Exception) {
+                    Log.w(TAG, "App stabilizer: bind failed, using the phone's: ${e.message}")
+                }
+            }
+            return provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+        }
+
         var bound: Camera? = null
         var degraded = false
         if (keptPreview != null) {
@@ -601,7 +638,7 @@ class CameraXProvider(
             try {
                 val stale = boundUseCases.filter { it !== keptPreview }
                 if (stale.isNotEmpty()) provider.unbind(*stale.toTypedArray())
-                bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                bound = bindAll()
                 Log.i(TAG, "Rebind (preview kept) SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.w(TAG, "Rebind with kept preview failed, doing a full bind: ${e.message}")
@@ -610,7 +647,7 @@ class CameraXProvider(
         if (bound == null) {
             try {
                 provider.unbindAll()
-                bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                bound = bindAll()
                 Log.i(TAG, "Binding SUCCESS: ${useCases.size} use cases")
             } catch (e: Exception) {
                 Log.e(TAG, "Binding FAILED: ${e.message}", e)
@@ -623,7 +660,7 @@ class CameraXProvider(
                     videoCapture = buildVideoCapture(videoRange).also { useCases.add(it) }
                     try {
                         provider.unbindAll()
-                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        bound = bindAll()
                         Log.i(TAG, "Binding SUCCESS (SDR video fallback): ${useCases.size} use cases")
                     } catch (e3: Exception) {
                         Log.e(TAG, "SDR video fallback binding FAILED: ${e3.message}")
@@ -637,7 +674,7 @@ class CameraXProvider(
                         useCases[useCases.indexOf(imageCapture!!)] = plain
                         imageCapture = plain
                         applyCropAspect()
-                        bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                        bound = bindAll()
                         ultraHdrRejectedFor = spec
                         Log.w(TAG, "Photo bind: Ultra HDR rejected in this session -> JPEG")
                     } catch (e2: Exception) {
@@ -652,7 +689,7 @@ class CameraXProvider(
                     val essential = videoCapture?.let { listOf(preview, it) } ?: listOf(preview, imageCapture!!)
                     useCases.retainAll(essential)
                     degraded = true
-                    bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, *useCases.toTypedArray())
+                    bound = bindAll()
                     Log.i(TAG, "Fallback Binding SUCCESS")
                 } catch (e2: Exception) {
                     Log.e(TAG, "Fallback Binding FAILED: ${e2.message}")
@@ -660,12 +697,27 @@ class CameraXProvider(
                 }
             }
         }
+        // Set up once and kept outside Video, so the next Video bind has it from the start.
+        val before = appStabilizer
+        appStabilizer = smoothBound
+        if (smooth != null && smooth !== smoothBound) smooth.release()
+        if (before != null && before !== smoothBound && before !== smooth) {
+            if (before.usable && appStabilizerReady == null) appStabilizerReady = before else before.release()
+        }
+        if (currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.STANDARD) {
+            appStabilizerReady?.release()
+            appStabilizerReady = null
+        }
         camera = bound
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = bound?.cameraInfo
         bound?.cameraInfo?.cameraState?.observe(lifecycleOwner, cameraOpenObserver)
         // A degraded (essentials-only) session never counts as matching, so the next change rebinds.
-        boundSpec = if (bound != null && !degraded) spec else null
+        // Without the app stabilizer because it is still starting: bound again once it is ready.
+        boundSpec = if (bound != null && !degraded) {
+            spec.copy(appStabilizer = spec.appStabilizer && appStabilizerStarting == null && (smoothBound != null || AppStabilizerCheck.speed.value != AppStabilizerBudget.Speed.Unusable))
+        } else null
+        if (bound != null && appStabilizerBarrier(currentPrefs, cameraSelector) == null) AppStabilizerCheck.request(context, delayMs = 2_000)
         boundPreview = if (bound != null) preview else null
         boundUseCases = useCases.toList()
         // Runs on the main thread: a slow bind is UI jank (e.g. restoring after a Camera2 recording).
@@ -708,23 +760,211 @@ class CameraXProvider(
         if (hadFocusHold) focusReleasedListener?.invoke()
     }
 
+    /** The app's own stabilizer on the bound recorder's stream (the app stabilizer); null = not in use. */
+    @Volatile private var appStabilizer: AppStabilizerProcessor? = null
+
+    private var loggedAppStabilizer: String? = null
+
+    private var deviceBarrier: Triple<CameraSelector, Boolean, String?>? = null
+
+    /** Why the settings or the phone itself rule the app's stabilizer out; null = nothing does. */
+    private fun appStabilizerBarrier(prefs: UserPreferences, selector: CameraSelector?): String? =
+        AppStabilizerPolicy.refusal(
+            AppStabilizerPolicy.Request(
+                standard = prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD,
+                frontCamera = selector == CameraSelector.DEFAULT_FRONT_CAMERA,
+                fullHd = prefs.videoResolution == com.fearmikey.camera.domain.model.VideoResolution.RES_1080P,
+                fps = prefs.videoFrameRate.fps,
+                hdr = prefs.hdrVideo,
+            )
+        ) ?: run {
+            val provider = cameraProvider
+            if (provider == null || selector == null) return "no camera yet"
+            val forced = AppStabilizerCheck.forced(context)
+            val known = deviceBarrier?.takeIf { it.first == selector && it.second == forced }
+                ?: Triple(selector, forced, try {
+                    appStabilizerDevice(provider, selector).second
+                } catch (e: Exception) {
+                    "the camera's data can't be read"
+                }).also { deviceBarrier = it }
+            known.third
+        }
+
+    /** Standard is to record with the app's own stabilizer. Otherwise the phone's does it, with #forZoom. */
+    private fun appStabilizerWanted(prefs: UserPreferences, selector: CameraSelector?): Boolean {
+        val force = AppStabilizerCheck.force(context)
+        val refusal = appStabilizerBarrier(prefs, selector)
+            ?: "forced to the phone's".takeIf { force == AppStabilizerCheck.Force.PHONE }
+            ?: "its graphics setup is still running".takeIf { appStabilizerStarting != null }
+            ?: AppStabilizerCheck.speed.value.let { speed ->
+                val forced = AppStabilizerCheck.forced(context) && speed != AppStabilizerBudget.Speed.Unusable
+                AppStabilizerBudget.refusal(speed).takeUnless { forced }
+            }
+        if (prefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD) logAppStabilizer(refusal)
+        return refusal == null
+    }
+
+    private fun logAppStabilizer(refusal: String?) {
+        if (refusal == loggedAppStabilizer) return
+        loggedAppStabilizer = refusal
+        if (refusal != null) Log.i(TAG, "App stabilizer: leaving it to the phone's, $refusal")
+    }
+
+    /** The camera behind [selector] and why the app stabilizer can't run on it (null = it can). */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun appStabilizerDevice(provider: ProcessCameraProvider, selector: CameraSelector): Pair<androidx.camera.camera2.interop.Camera2CameraInfo, String?> {
+        val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(selector.filter(provider.availableCameraInfos).first())
+        return info to AppStabilizerPolicy.refusal(
+            AppStabilizerPolicy.Device(
+                gyro = GyroSource.available(context),
+                gyroOffsetKnown = com.fearmikey.camera.domain.stabilizer.GyroClock.lateNanos(android.os.Build.MODEL) != null || AppStabilizerCheck.forced(context),
+                sharedClock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                    android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
+                opticalModes = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION),
+            )
+        )
+    }
+
+    /** The stabilizer, set up for the camera behind [selector]; null (logged) when it can't run there. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun prepareAppStabilizer(provider: ProcessCameraProvider, selector: CameraSelector): AppStabilizerProcessor? = try {
+        val (info, refusal) = appStabilizerDevice(provider, selector)
+        val orientation = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        logAppStabilizer(refusal)
+        val processor = if (refusal != null) null else appStabilizer ?: newAppStabilizer()
+        when (processor?.startedSoon()) {
+            true -> processor.also { it.camera(info.cameraId, orientation) }
+            false -> {
+                AppStabilizerCheck.failed()
+                processor.release()
+                null
+            }
+            null -> {
+                // Slow to start: Standard for now, and the app stabilizer as soon as it is ready.
+                if (processor != null) awaitAppStabilizer(processor)
+                null
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "App stabilizer: using the phone's, setup failed", e)
+        AppStabilizerCheck.failed()
+        null
+    }
+
+    /** Its GL setup is still running; the camera is bound without it meanwhile. */
+    private var appStabilizerStarting: AppStabilizerProcessor? = null
+    /** Set up, and not bound yet. */
+    private var appStabilizerReady: AppStabilizerProcessor? = null
+
+    private fun awaitAppStabilizer(processor: AppStabilizerProcessor) {
+        if (appStabilizerStarting != null) return
+        appStabilizerStarting = processor
+        processor.whenStarted(mainExecutor) { ok ->
+            if (appStabilizerStarting !== processor) return@whenStarted // let go of meanwhile
+            appStabilizerStarting = null
+            if (ok) appStabilizerReady = processor else processor.release()
+            if (!ok) AppStabilizerCheck.failed()
+            appStabilizerMayHaveChanged()
+        }
+    }
+
+    /**
+     * Sets the stabilizer up while the camera shows Photo, once it runs: a few ms on its own threads
+     * and no frame memory. Going to Video then binds once, with it in place.
+     */
+    private fun warmUpAppStabilizer() {
+        val provider = cameraProvider ?: return
+        val selector = lastCameraSelector ?: return
+        if (!sessionGate.ready || appStabilizer != null || appStabilizerReady != null || appStabilizerStarting != null) return
+        if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode) || !appStabilizerWanted(currentPrefs, selector)) return
+        try {
+            if (appStabilizerDevice(provider, selector).second == null) newAppStabilizer()?.let(::awaitAppStabilizer)
+        } catch (e: Exception) {
+            Log.w(TAG, "App stabilizer: not set up ahead: ${e.message}")
+        }
+    }
+
+    /**
+     * With as much look-ahead as the free memory allows, the one set up earlier if it matches; null
+     * (logged) when memory doesn't allow any.
+     */
+    private fun newAppStabilizer(): AppStabilizerProcessor? {
+        val manager = context.getSystemService(android.app.ActivityManager::class.java)
+        val memory = android.app.ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        val forced = AppStabilizerCheck.forced(context)
+        val fits = AppStabilizerBudget.lookAhead(manager.isLowRamDevice, memory.availMem, memory.threshold, 1920, 1080)
+        val lookAhead = fits ?: AppStabilizerBudget.LOOK_AHEADS.last().takeIf { forced }
+        Log.i(TAG, "App stabilizer: ${memory.availMem / 1_000_000} MB free (Android's limit ${memory.threshold / 1_000_000}, low-RAM phone " +
+            "${manager.isLowRamDevice}) -> ${lookAhead?.let { "$it frames of look-ahead" } ?: "too little, using the phone's"}${if (forced) ", forced" else ""}")
+        val ready = appStabilizerReady
+        appStabilizerReady = null
+        if (ready != null && ready.usable && ready.lookAhead == lookAhead) return ready
+        ready?.release()
+        if (lookAhead == null) return null
+        releaseAppStabilizerWith(lastLifecycleOwner)
+        return AppStabilizerProcessor(context, lookAhead, ::onAppStabilizerFailure) { AppStabilizerCheck.fellBehind(context) }
+    }
+
+    /**
+     * The setting, the speed check, the GL setup or a clip changed whether the app stabilizer runs: binds
+     * again if so. Not before the current session is open and delivers frames ([SessionGate]);
+     * [onSessionReady] comes back here then.
+     */
+    private fun appStabilizerMayHaveChanged() {
+        if (activeRecording != null || camera == null || !com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) return
+        val wanted = appStabilizerWanted(currentPrefs, lastCameraSelector)
+        if (wanted == (boundSpec?.appStabilizer == true)) return
+        if (!sessionGate.ready) {
+            Log.i(TAG, "App stabilizer: ${if (wanted) "on" else "off"} once the camera's session is open")
+            return
+        }
+        rebind()
+    }
+
+    private fun letGoOfAppStabilizer() {
+        listOfNotNull(appStabilizer, appStabilizerStarting, appStabilizerReady).distinct().forEach { it.release() }
+        appStabilizer = null
+        appStabilizerStarting = null
+        appStabilizerReady = null
+    }
+
+    /** Test data of the running clip in debuggable builds, when the app stabilizer doesn't write it. */
+    @Volatile private var clipData: ClipDataRecorder? = null
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun startClipData(name: String): ClipDataRecorder? = camera?.let {
+        val id = androidx.camera.camera2.interop.Camera2CameraInfo.from(it.cameraInfo).cameraId
+        ClipDataRecorder.start(context, id, name, "${currentPrefs.videoStabilization} running as ${stabilizationNote()}")
+    }
+
+    private var appStabilizerOwner: LifecycleOwner? = null
+
+    /** The activity is gone for good: nothing else would let go of the stabilizer's threads and GL context. */
+    private fun releaseAppStabilizerWith(owner: LifecycleOwner?) {
+        if (owner == null || owner === appStabilizerOwner) return
+        appStabilizerOwner = owner
+        owner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                letGoOfAppStabilizer()
+                appStabilizerOwner = null
+            }
+        })
+    }
+
+    /** Any thread. Without a recording Standard takes over at once, else after it. */
+    private fun onAppStabilizerFailure(reason: String) {
+        mainExecutor.execute {
+            Log.w(TAG, "App stabilizer: using the phone's from now on, $reason")
+            AppStabilizerCheck.failed()
+            appStabilizerMayHaveChanged()
+        }
+    }
+
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun sensorClockIsRealtime(cam: Camera): Boolean = runCatching {
         androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
             .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
     }.getOrNull() == android.hardware.camera2.CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
-
-    /** The session of the latest bind. */
-    private val sessionGate = com.fearmikey.camera.domain.model.SessionGate()
-
-    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-    private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
-        Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
-            override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
-            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
-        })
-    }
 
     /** Written on the camera's thread only. */
     @Volatile private var deliveredFrames = 0L
@@ -776,6 +1016,30 @@ class CameraXProvider(
     // The lens scan reads Camera2 characteristics (Camera2Provider; HybridCaptureEngine asks it).
     override fun getRearLenses(): List<com.fearmikey.camera.domain.model.RearLens> = emptyList()
 
+    /** The session of the latest bind; the app stabilizer's own binds wait for it. */
+    private val sessionGate = com.fearmikey.camera.domain.model.SessionGate()
+    /**
+     * Camera frames until the app stabilizer is looked at again after a recording, 0 = not due. Not
+     * SessionGate.unsettle: that would make a QuickTake's way back to Photo reopen the camera.
+     */
+    private val appStabilizerRecheck = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun appStabilizerRecheckDue(): Boolean = appStabilizerRecheck.get() > 0 && appStabilizerRecheck.decrementAndGet() == 0
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun watchSession(builder: androidx.camera.core.ExtendableBuilder<*>, bindNumber: Int) {
+        Camera2Interop.Extender(builder).setSessionStateCallback(object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.configured(bindNumber, session)
+            override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) = Unit
+            override fun onClosed(session: android.hardware.camera2.CameraCaptureSession) = sessionGate.closed(session)
+        })
+    }
+
+    private fun onSessionReady() {
+        appStabilizerMayHaveChanged()
+        warmUpAppStabilizer()
+    }
+
     /** Macro AF and Portrait face-priority 3A via Camera2 interop (build-time options). */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun applyFocusOptions(builder: Any) {
@@ -805,7 +1069,7 @@ class CameraXProvider(
     }
 
     /** Last stabilization choice logged; cleared on every bind. */
-    private var loggedStabilization: Pair<com.fearmikey.camera.domain.model.VideoStabilization, VideoStabilizationPolicy.Choice>? = null
+    private var loggedStabilization: Pair<String, VideoStabilizationPolicy.Choice>? = null
 
     /**
      * Standard currently runs as Strong because of the zoom (VideoStabilizationPolicy.forZoom).
@@ -816,15 +1080,31 @@ class CameraXProvider(
      */
     private var strongForZoom = false
 
+    /**
+     * The app's own stabilizer records. While it is still in the recorder's stream, the camera's own
+     * stay off, whatever was just chosen. The other video modes record through Camera2, without it.
+     */
+    private fun ownStabilizer() = appStabilizer != null && currentMode == CameraMode.VIDEO
+
     private fun effectiveStabilization() =
         if (strongForZoom) com.fearmikey.camera.domain.model.VideoStabilization.STRONG else currentPrefs.videoStabilization
+
+    /** For the log: what stabilizes a video now, and why it isn't the app's own. */
+    private fun stabilizationNote(): String = when {
+        ownStabilizer() -> "${currentPrefs.videoStabilization}, the app's own"
+        else -> "${effectiveStabilization()}" + (if (strongForZoom) " (set to Standard, Strong because of the zoom)" else "") + ", the phone's" +
+            (loggedAppStabilizer?.takeIf { currentPrefs.videoStabilization == com.fearmikey.camera.domain.model.VideoStabilization.STANDARD }?.let { " ($it)" } ?: "")
+    }
+
+    private val _recordingCrop = kotlinx.coroutines.flow.MutableStateFlow(1f)
+    override val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> = _recordingCrop
 
     /** Zoom relative to the main camera, also on a rear lens CameraX opens on its own. */
     private fun totalZoom(): Float = zoomRatio * (LensSelectors.labelScaleOf(lastCameraSelector) ?: 1f)
 
     private fun updateStrongForZoom(videoModes: IntArray?) {
         if (activeRecording != null) return
-        strongForZoom = currentMode == CameraMode.VIDEO &&
+        strongForZoom = currentMode == CameraMode.VIDEO && !ownStabilizer() &&
             currentPrefs.videoStabilization != com.fearmikey.camera.domain.model.VideoStabilization.STRONG &&
             VideoStabilizationPolicy.forZoom(
                 currentPrefs.videoStabilization, totalZoom(), strongForZoom, videoModes,
@@ -881,8 +1161,10 @@ class CameraXProvider(
             android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
         )
         updateStrongForZoom(electronic)
-        val setting = effectiveStabilization()
-        val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
+        val own = ownStabilizer()
+        val setting = if (own) "STANDARD, the app's own" else effectiveStabilization().name
+        val choice = if (own) VideoStabilizationPolicy.forOwn(optical)
+        else VideoStabilizationPolicy.choose(effectiveStabilization(), electronic, optical, android.os.Build.VERSION.SDK_INT)
         if (loggedStabilization != setting to choice) {
             loggedStabilization = setting to choice
             val why = if (strongForZoom) " (set to Standard, Strong for a zoom of ${"%.1f".format(java.util.Locale.US, totalZoom())}x)" else ""
@@ -900,6 +1182,7 @@ class CameraXProvider(
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun applyProConfigLive(): com.google.common.util.concurrent.ListenableFuture<Void>? {
+        _recordingCrop.value = if (ownStabilizer()) (1 / (1 - com.fearmikey.camera.domain.stabilizer.PanStabilizer.CROP)).toFloat() else 1f
         val cam = camera ?: return null
         val builder = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
         if (com.fearmikey.camera.domain.model.CameraModes.isVideo(currentMode)) {
@@ -1149,9 +1432,13 @@ class CameraXProvider(
         val liveChanged = (prefs.videoStabilization != currentPrefs.videoStabilization) || fpsChanged
         if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
         val underwaterChanged = prefs.underwater != currentPrefs.underwater
+        // The app's own stabilizer sits in the recorder's stream (build time).
+        val appStabilizerChanged = appStabilizerWanted(prefs, lastCameraSelector) != appStabilizerWanted(currentPrefs, lastCameraSelector)
         currentPrefs = prefs
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
         if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
+        if (!needsRebind && appStabilizerChanged) appStabilizerMayHaveChanged()
+        warmUpAppStabilizer()
     }
 
     /** Re-binds the last configuration, e.g. after Camera2 borrowed the device. */
@@ -1302,9 +1589,10 @@ class CameraXProvider(
             return
         }
 
+        val videoValues = mediaSaver.newVideoValues()
         val outputOptions = MediaStoreOutputOptions
             .Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            .setContentValues(mediaSaver.newVideoValues())
+            .setContentValues(videoValues)
             .apply { locationProvider()?.let { setLocation(it) } }
             .build()
 
@@ -1312,8 +1600,14 @@ class CameraXProvider(
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) pending.withAudioEnabled()
         Log.i(TAG, "Recording: " + videoFormatNote())
-        Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${effectiveStabilization()}" +
-            (if (strongForZoom) " (set to Standard, Strong because of the zoom)" else "") + ", kept for the whole clip: camera reports ${reportedStabilizationNote()}")
+        val stabilizer = appStabilizer
+        AppStabilizerCheck.recording(true)
+        val clipName = videoValues.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).orEmpty()
+        stabilizer?.startClip(clipName)
+        val data = if (stabilizer == null) startClipData(clipName) else null
+        clipData = data
+        pauseWanted = false
+        Log.i(TAG, "Recording at ${"%.1f".format(java.util.Locale.US, totalZoom())}x with stabilization ${stabilizationNote()}, kept for the whole clip: camera reports ${reportedStabilizationNote()}")
 
         val startedAt = SystemClock.elapsedRealtime()
         val framesBefore = deliveredFrames
@@ -1321,6 +1615,10 @@ class CameraXProvider(
             when (recordEvent) {
                 is VideoRecordEvent.Start -> onSuccess()
                 is VideoRecordEvent.Finalize -> {
+                    stabilizer?.endClip()
+                    data?.stop()
+                    if (clipData === data) clipData = null
+                    AppStabilizerCheck.recording(false)
                     // The zoom may have changed during the clip, which kept its stabilization.
                     checkStabilizationSoon()
                     val callback = videoCompletedCallback
@@ -1346,6 +1644,8 @@ class CameraXProvider(
                         // Report once: to whoever stopped the recording, else to the starter.
                         if (stopError != null) stopError(error) else onError(error)
                     }
+                    // Checks again whether the app stabilizer can run, once the camera has settled.
+                    appStabilizerRecheck.set(com.fearmikey.camera.domain.model.SessionGate.FRAMES)
                 }
             }
         }
@@ -1399,6 +1699,7 @@ class CameraXProvider(
         // Mute first so the stop chime can't leak into the clip's last buffered audio.
         recording.mute(true)
         recording.stop()
+        appStabilizer?.flush()
         activeRecording = null
     }
 
@@ -1408,11 +1709,23 @@ class CameraXProvider(
     /** Slow motion is recorded by Camera2Provider. */
     override fun getSlowMotionFrameRates(): List<Int> = emptyList()
 
+    /** Main thread: the user's last word, while the app stabilizer hands its waiting frames over first. */
+    private var pauseWanted = false
+
     override fun pauseVideo() {
-        activeRecording?.pause()
+        val recording = activeRecording ?: return
+        val stabilizer = appStabilizer
+        if (stabilizer == null) {
+            recording.pause()
+            return
+        }
+        pauseWanted = true
+        stabilizer.flush { mainExecutor.execute { if (pauseWanted && activeRecording === recording) recording.pause() } }
     }
 
     override fun resumeVideo() {
+        pauseWanted = false
+        appStabilizer?.resumeClip()
         activeRecording?.resume()
     }
 
@@ -1775,7 +2088,7 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 deliveredFrames++
-                sessionGate.frame(session)
+                if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
                 trackStabilization(result)
                 traceZoom(request, result)
@@ -1785,6 +2098,8 @@ class CameraXProvider(
                     val gain = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
                     previewIso = iso * gain.coerceAtLeast(100) / 100
                 }
+                appStabilizer?.onResult(request, result)
+                clipData?.onResult(request, result)
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
                 if (++lowLightFrameCounter % 15 != 0) return
@@ -2138,6 +2453,7 @@ class CameraXProvider(
 
     override fun unbind() {
         cameraProvider?.unbindAll()
+        letGoOfAppStabilizer()
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = null
         camera = null

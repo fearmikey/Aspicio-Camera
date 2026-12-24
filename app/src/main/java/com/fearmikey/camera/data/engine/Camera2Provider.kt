@@ -1984,12 +1984,13 @@ class Camera2Provider(
         val electronic = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
         val optical = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
         val zoom = currentZoomRatio * (LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f)
-        val setting = if (!forZoom) currentPrefs.videoStabilization else {
-            VideoStabilizationPolicy.forZoom(currentPrefs.videoStabilization, zoom, false, electronic, guaranteedSize = true)
+        val chosen = currentPrefs.videoStabilization
+        val setting = if (!forZoom) chosen else {
+            VideoStabilizationPolicy.forZoom(chosen, zoom, false, electronic, guaranteedSize = true)
         }
         val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
-        val why = if (setting != currentPrefs.videoStabilization) " (set to Standard, Strong for a zoom of ${zoom}x)" else ""
-        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting, electronic, optical, choice) + why)
+        val why = if (setting != chosen) " (set to Standard, Strong for a zoom of ${zoom}x)" else ""
+        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting.name, electronic, optical, choice) + why)
         builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
         choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }

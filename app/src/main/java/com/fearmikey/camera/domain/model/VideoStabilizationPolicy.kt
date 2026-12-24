@@ -11,6 +11,8 @@ package com.fearmikey.camera.domain.model
  *   stabilization on the viewfinder and the recording. Otherwise like STRONG.
  * - STRONG -> ON, the vendor's legacy video stabilization (strongest, with look-ahead; the
  *   viewfinder is often not stabilized). OFF when the camera lists modes without ON.
+ * STANDARD records with the app's own stabilizer instead where that can run well
+ * (AppStabilizerPolicy): both of the camera's are off then ([forOwn]).
  *
  * With electronic stabilization the optical mode isn't set: PREVIEW_STABILIZATION overrides it
  * and the camera picks what fits (CaptureRequest docs), and ON keeps what it always used.
@@ -40,12 +42,15 @@ object VideoStabilizationPolicy {
      * (null = no optical stabilization).
      */
     fun choose(setting: VideoStabilization, videoModes: IntArray?, opticalModes: IntArray?, sdkInt: Int): Choice = when (setting) {
-        VideoStabilization.OFF ->
-            Choice(MODE_OFF, OPTICAL_OFF.takeIf { opticalModes?.contains(OPTICAL_OFF) == true })
+        VideoStabilization.OFF -> forOwn(opticalModes)
         VideoStabilization.STANDARD ->
             Choice(previewOrLegacy(videoModes, sdkInt), null)
         VideoStabilization.STRONG -> Choice(legacyOn(videoModes), null)
     }
+
+    /** While the app's own stabilizer records. */
+    fun forOwn(opticalModes: IntArray?): Choice =
+        Choice(MODE_OFF, OPTICAL_OFF.takeIf { opticalModes?.contains(OPTICAL_OFF) == true })
 
     private fun previewOrLegacy(videoModes: IntArray?, sdkInt: Int): Int =
         if (sdkInt >= PREVIEW_STABILIZATION_MIN_SDK && videoModes?.contains(MODE_PREVIEW_STABILIZATION) == true) {
@@ -64,7 +69,7 @@ object VideoStabilizationPolicy {
 
     /**
      * The setting to use at [zoom] (1 = the main camera): STANDARD becomes STRONG for far zoom, OFF
-     * and STRONG stay as chosen. The caller decides before a recording starts and keeps it for the
+     * and STRONG stay as chosen. Not asked while the app's own stabilizer runs. The caller decides before a recording starts and keeps it for the
      * whole clip: switching can make the camera reconfigure its streams.
      *
      * Why 7x: in handheld pans at 10x (Pixel 10 Pro XL) Strong had a third to half of Standard's
@@ -110,10 +115,10 @@ object VideoStabilizationPolicy {
      * Log line shared by both providers, e.g. "Video stabilization: STANDARD -> electronic ON,
      * optical camera's choice (camera lists electronic [OFF, ON], optical [OFF, ON])".
      */
-    fun describe(setting: VideoStabilization, videoModes: IntArray?, opticalModes: IntArray?, choice: Choice): String {
+    fun describe(setting: String, videoModes: IntArray?, opticalModes: IntArray?, choice: Choice): String {
         val video = videoModes?.joinToString(prefix = "[", postfix = "]") { modeName(it) } ?: "nothing"
         val optical = opticalModes?.joinToString(prefix = "[", postfix = "]") { opticalName(it) } ?: "nothing"
-        return "Video stabilization: ${setting.name} -> electronic ${modeName(choice.videoMode)}, " +
+        return "Video stabilization: $setting -> electronic ${modeName(choice.videoMode)}, " +
             "optical ${opticalName(choice.opticalMode)} (camera lists electronic $video, optical $optical)"
     }
 }
