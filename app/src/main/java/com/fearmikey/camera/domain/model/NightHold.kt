@@ -82,7 +82,7 @@ data class NightHoldTiming(
     val leadInMs: Long get() = openMs + lightMs
 
     val plausible: Boolean
-        get() = openMs in 0..10_000 && lightMs in 0..10_000 && planScale in 0.1..10.0 && paceScale in 0.1..20.0
+        get() = openMs in 0..10_000 && lightMs in 0..10_000 && planScale in 0.01..10.0 && paceScale in 0.1..20.0
 
     companion object {
         /**
@@ -115,7 +115,7 @@ class NightHoldHistory(stored: Map<String, String> = emptyMap()) {
         // Never shot like this: this camera is still as fast to open and to take frames as in the others.
         val others = captures.filterKeys { it.startsWith("$camera/") }.values.map(::median)
         if (others.isEmpty()) return first
-        return first.copy(openMs = middle(others.map { it.openMs.toDouble() }).toLong(), paceScale = middle(others.map { it.paceScale }))
+        return first.copy(openMs = middle(others.map { it.openMs.toDouble() }).toLong(), paceScale = middle(others.map { it.paceScale }).coerceAtMost(MOST_FOREIGN_PACE))
     }
 
     /** Adds a finished capture; returns the key and value to store, null when it makes no sense. */
@@ -156,6 +156,9 @@ class NightHoldHistory(stored: Map<String, String> = emptyMap()) {
 
     companion object {
         const val KEPT = 5
+
+        /** With short frames a delay counts for many times the frame; with others it would not. */
+        private const val MOST_FOREIGN_PACE = 1.5
     }
 }
 
@@ -242,7 +245,7 @@ class NightHoldEstimate(
         val pace = if (exposed > 1) ms(firstNs, nowNs) / (exposed - 1) else ms(burstNs, nowNs) - NightHoldLimit.BURST_START_MS
         // A burst that filled the time it had says nothing about the light, only about this lead-in.
         val scale = plannedMs.toDouble() / quick.burstMs
-        val full = plannedMs >= 0.8 * (limitMs - ms(startNs, burstNs) - NightHoldLimit.BURST_START_MS)
+        val full = quick !== NightQuickBurst.UNKNOWN && plannedMs >= 0.8 * (limitMs - ms(startNs, burstNs) - NightHoldLimit.BURST_START_MS)
         return NightHoldTiming(
             ms(startNs, openNs).toLong(), ms(openNs, burstNs).toLong(), if (full) maxOf(scale, 1.0) else scale, pace / frameMs,
         )

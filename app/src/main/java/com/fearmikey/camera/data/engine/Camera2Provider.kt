@@ -1016,11 +1016,9 @@ class Camera2Provider(
         var done = false
         // Early finish (finishCaptureEarly) and the countdown estimate.
         var stopped = false
-        // Night: when the last frame was exposed and the phone no longer has to be held still. The
-        // merge goes on after that. 0 until then.
-        var holdEndNs = 0L
-        var firstFrameNs = 0L
         var timing: HandlerThread? = null
+        // Night: knows when the last frame was exposed. The merge goes on after that.
+        var burstTimer: BurstTimer? = null
         var burstSession: CameraCaptureSession? = null
         var burstStartMs = 0L
         var previewPacer: NightPreviewPacer? = null
@@ -1072,13 +1070,14 @@ class Camera2Provider(
         val maybeFinish = finish@{
             if (done || received + dropped < expected) return@finish
             done = true
+            val endNs = burstTimer?.endNs ?: 0L
             // Finished early: the rest of the burst is not needed (its frames are closed unread).
-            if (stopped || holdEndNs != 0L) runCatching { burstSession?.abortCaptures() }
+            if (stopped || endNs != 0L) runCatching { burstSession?.abortCaptures() }
             reportStage(CaptureStage(CapturePhase.PROCESSING))
             hold?.let {
                 holdFinished(
-                    it, complete = !stopped && holdEndNs != 0L && dropped == 0, endNs = if (holdEndNs != 0L) holdEndNs else System.nanoTime(),
-                    firstFrameMs = (firstFrameNs - it.estimate.startNs) / 1_000_000, frames = "$received frames",
+                    it, complete = !stopped && endNs != 0L && dropped == 0, endNs = if (endNs != 0L) endNs else System.nanoTime(),
+                    firstFrameMs = ((burstTimer?.firstNs ?: 0L) - it.estimate.startNs).coerceAtLeast(0L) / 1_000_000, frames = "$received frames",
                 )
             }
             try {
@@ -1138,6 +1137,7 @@ class Camera2Provider(
                 probe(image) // closes the image
                 return@setOnImageAvailableListener
             }
+            burstTimer?.imagesArrived(received + 1)
             testData?.frame(image)
             val mergeStartMs = android.os.SystemClock.elapsedRealtime()
             stacker.addFrame(image) // closes the image
@@ -1248,7 +1248,7 @@ class Camera2Provider(
                             hold?.estimate?.burst(System.nanoTime(), expected, frameNs / 1_000_000)
                                 ?: CaptureStage(CapturePhase.EXPOSING, expected * frameNs / 1_000_000, System.nanoTime())
                         )
-                        val burstTimer = hold?.let { h ->
+                        val timer = hold?.let { h ->
                             val thread = HandlerThread("NightTiming").also { it.start() }
                             timing = thread
                             BurstTimer(
@@ -1257,12 +1257,10 @@ class Camera2Provider(
                             ) { exposed, startNs, endNs ->
                                 backgroundHandler?.post {
                                     if (done) return@post
-                                    firstFrameNs = startNs
                                     if (exposed < expected && !stopped) {
                                         Log.i(TAG, "Night: time is up after $exposed of $expected frames")
                                         expected = exposed
                                     }
-                                    if (!stopped) holdEndNs = endNs
                                     val touch = h.estimate.startNs
                                     testData?.event(
                                         "last frame exposed: ${(endNs - touch) / 1_000_000} ms after the touch (first frame from ${(startNs - touch) / 1_000_000} ms, " +
@@ -1272,6 +1270,7 @@ class Camera2Provider(
                                 }
                             }
                         }
+                        burstTimer = timer
                         val state = object : CameraCaptureSession.CaptureCallback() {
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                                 testData?.result("burst frame", result)
@@ -1312,8 +1311,8 @@ class Camera2Provider(
                         }
                         val requests = List(expected) { request(plan) }
                         val background = backgroundHandler
-                        if (burstTimer != null && background != null) {
-                            session.captureBurst(requests, burstTimer.callback(background, state), burstTimer.handler)
+                        if (timer != null && background != null) {
+                            session.captureBurst(requests, timer.callback(background, state), timer.handler)
                         } else {
                             session.captureBurst(requests, state, background)
                         }
@@ -1477,8 +1476,13 @@ class Camera2Provider(
     ) {
         /** Frame timestamps then follow SystemClock.elapsedRealtimeNanos. */
         private val realtime = chars[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
-        private var firstNs = 0L
-        private var lastFrame = -1L
+
+        /** System.nanoTime when the first frame started to expose, and when the last was exposed; 0 until then. */
+        @Volatile var firstNs = 0L
+            private set
+        @Volatile var endNs = 0L
+            private set
+        private var firstFrame = -1L // reports come in the order of the frames
         private var ended = false
 
         init {
@@ -1511,10 +1515,18 @@ class Camera2Provider(
             }
         }
 
+        /** [count] pictures of the burst are here: on a busy phone they can overtake the reports about them. */
+        fun imagesArrived(count: Int) {
+            handler.post { while (!ended && gate.exposed < count) frameExposed() }
+        }
+
         /** The frame's exposure is over: from its start time, or from its result, whichever comes first. */
         private fun exposed(frameNumber: Long) {
-            if (ended || frameNumber <= lastFrame) return
-            lastFrame = frameNumber
+            if (firstFrame < 0L) firstFrame = frameNumber
+            while (!ended && gate.exposed <= frameNumber - firstFrame) frameExposed()
+        }
+
+        private fun frameExposed() {
             val now = System.nanoTime()
             val left = gate.frameExposed(now)
             val stage = estimate.frame(now, left)
@@ -1525,7 +1537,9 @@ class Camera2Provider(
             ended = true
             // The phone may move from here on; the rest of the merge doesn't need it.
             report(CaptureStage(CapturePhase.PROCESSING))
-            onEnd(gate.exposed, firstNs, System.nanoTime())
+            endNs = System.nanoTime()
+            if (firstNs == 0L) firstNs = endNs
+            onEnd(gate.exposed, firstNs, endNs)
         }
     }
 
