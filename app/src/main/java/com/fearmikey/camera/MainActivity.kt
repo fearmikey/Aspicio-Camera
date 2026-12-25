@@ -629,7 +629,8 @@ fun CameraScreen(
                 // Gesture callbacks read the latest state when they fire instead of capturing
                 // uiState, so they stay the same instance and CameraPreview can skip recomposing.
                 onDoubleTap = {
-                    val enabled = viewModel.uiState.value.userPreferences.doubleTapSwitch
+                    val state = viewModel.uiState.value
+                    val enabled = state.userPreferences.doubleTapSwitch && state.canFlipCamera
                     if (enabled) viewModel.toggleCamera()
                     enabled
                 },
@@ -884,6 +885,7 @@ fun CameraScreen(
                         )
                     }
                 },
+                canFlipCamera = uiState.canFlipCamera,
                 onFlipCamera = { viewModel.toggleCamera() },
                 onTypeSelected = { viewModel.setCaptureType(it) },
                 onSettingsClick = { viewModel.setShowSettingsSheet(true) },
@@ -2139,6 +2141,8 @@ fun CameraControls(
     onQuickTakeStart: () -> Unit,
     onQuickTakeStop: () -> Unit,
     onThumbnailClick: () -> Unit,
+    /** There is another camera; without one the right button only shows for the snapshot while recording. */
+    canFlipCamera: Boolean = true,
     onFlipCamera: () -> Unit,
     onTypeSelected: (CaptureType) -> Unit,
     onSettingsClick: () -> Unit,
@@ -2273,15 +2277,15 @@ fun CameraControls(
             }
 
             // Right Button: Flip Camera or Video Snapshot (no button while recording in modes
-            // without snapshots, e.g. slow motion and time lapse).
-            val snapshotHidden = isRecording && !supportsVideoSnapshot
+            // without snapshots, e.g. slow motion and time lapse, or without a camera to flip to).
+            val rightHidden = if (isRecording) !supportsVideoSnapshot else !canFlipCamera
             Box(
                 modifier = Modifier
                     .size(56.dp)
-                    .graphicsLayer { alpha = if (snapshotHidden) 0f else chromeAlpha }
+                    .graphicsLayer { alpha = if (rightHidden) 0f else chromeAlpha }
                     .clip(ControlSquareShape)
                     .background(darkGray)
-                    .clickable(enabled = idle && !snapshotHidden && !captureLocked) { if (isRecording) onVideoSnapshot() else onFlipCamera() },
+                    .clickable(enabled = idle && !rightHidden && !captureLocked) { if (isRecording) onVideoSnapshot() else onFlipCamera() },
                 contentAlignment = Alignment.Center
             ) {
                 androidx.compose.animation.Crossfade(isRecording, animationSpec = tween(200), label = "rightButton") { recording ->
@@ -2295,7 +2299,7 @@ fun CameraControls(
                                     .padding(5.dp)
                                     .background(Color.White, CircleShape)
                             )
-                        } else {
+                        } else if (canFlipCamera) {
                             RotatableIcon(
                                 imageVector = Icons.Default.Cached,
                                 contentDescription = "Switch Camera",

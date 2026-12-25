@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- On devices with only one camera, the switch-camera button is gone; tapping it left a frozen, blurred picture. A device with only a front camera now opens that one. If the missing camera turns up later, restart the app to get the button back.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added
