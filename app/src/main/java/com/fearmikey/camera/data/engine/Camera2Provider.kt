@@ -956,6 +956,10 @@ class Camera2Provider(
         var firstTimestamp = 0L
         var lastTimestamp = 0L
         var shotExif = emptyMap<String, String>()
+        // The same from the test frame that was kept: on a busy phone the burst's results can come in
+        // after its last picture.
+        var testExif = emptyMap<String, String>()
+        var testFrameKept = false
         var done = false
         // Early finish (finishCaptureEarly) and the countdown estimate.
         var stopped = false
@@ -1035,7 +1039,8 @@ class Camera2Provider(
                     photo(result)
                 }
                 reportProgress(PROGRESS_MERGED)
-                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = shotExif)
+                val exif = shotExif.ifEmpty { if (testFrameKept) testExif else shotExif }
+                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = exif)
                 result.recycle()
                 if (uri != null) {
                     reportProgress(1f)
@@ -1281,6 +1286,7 @@ class Camera2Provider(
                             }
                             stacker.addFrame(image) // closes the image
                             received++
+                            testFrameKept = true
                             // Same sensor settings as the kept frame; what is still missing goes to the merge.
                             burst(plan.copy(digitalGain = next.digitalGain, frames = next.frames, maxMergeGain = next.maxMergeGain, burstNs = next.burstNs))
                         }
@@ -1295,6 +1301,7 @@ class Camera2Provider(
                         session.capture(request(plan), object : CameraCaptureSession.CaptureCallback() {
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                                 testData?.result("test frame $round", result)
+                                testExif = exposureExif(result)
                             }
 
                             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
