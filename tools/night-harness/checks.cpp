@@ -260,6 +260,26 @@ void checkReach() {
     check(std::hypot(found.shift.x + 85, found.shift.y - 40) < 0.2, "at 5x a shift of 85,-40 is found (" + std::to_string(found.shift.x) + "," + std::to_string(found.shift.y) + ")");
 }
 
+// The faster stand-in for cv::warpAffine, borders included.
+void checkMove() {
+    cv::RNG rng(3);
+    cv::Mat image(300, 401, CV_8UC3), want, got, difference;
+    rng.fill(image, cv::RNG::UNIFORM, 0, 256);
+    double worst = 0;
+    for (int i = 0; i < 6; ++i) {
+        night::Motion motion;
+        if (i > 0) motion = {{rng.uniform(-60., 60.), rng.uniform(-60., 60.)}, rng.uniform(-.03, .03), {rng.uniform(-.01, .01), rng.uniform(-.01, .01)}};
+        const cv::Matx23d map = motion.map({200, 149.5});
+        cv::warpAffine(image, want, map, image.size(), cv::INTER_CUBIC | cv::WARP_INVERSE_MAP, cv::BORDER_REFLECT);
+        night::moveCubic(image, map, got);
+        cv::absdiff(want, got, difference);
+        double most = 0;
+        cv::minMaxLoc(difference.reshape(1), nullptr, &most);
+        worst = std::max(worst, most);
+    }
+    check(worst <= 1, "frames are moved like cv::warpAffine does (off by " + std::to_string(worst) + " at most)");
+}
+
 }  // namespace
 
 int main() {
@@ -269,6 +289,7 @@ int main() {
     checkDenoise();
     checkCaptureStops();
     checkReach();
+    checkMove();
     checkDarkBurst();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;

@@ -673,7 +673,7 @@ fun CameraScreen(
                 viewfinderOverlay = {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.canFinishCaptureEarly,
-                        enter = fadeIn(tween(180)),
+                        enter = androidx.compose.animation.EnterTransition.None, // see NightCaptureDial
                         exit = fadeOut(tween(160)),
                         modifier = Modifier.align(Alignment.Center),
                     ) {
@@ -1085,7 +1085,7 @@ fun CameraScreen(
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = uiState.isHoldStillCapture,
-                enter = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(260)) { -it / 2 },
+                enter = androidx.compose.animation.EnterTransition.None, // see NightCaptureDial
                 exit = fadeOut(tween(160)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)

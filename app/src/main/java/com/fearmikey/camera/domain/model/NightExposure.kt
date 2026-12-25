@@ -1,5 +1,6 @@
 package com.fearmikey.camera.domain.model
 
+import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -18,26 +19,24 @@ import kotlin.math.sqrt
  *  - Brightness goes into exposure time first: up to the hand-holdable time, and in the dark
  *    (where the gain would pass [LONG_FRAME_ISO]) up to [longestFrameNs]. The rest is ISO, then
  *    the ISP's post-RAW boost, then a gain applied when the stack is merged.
- *  - The burst is planned to take about [BURST_BUDGET_NS], and up to [DARK_BURST_BUDGET_NS] where
- *    light is so short that even the longest frames need a very high gain: frames are aligned as
- *    they arrive, which takes about [FRAME_PACE_NS] each, so more short frames only make the
- *    capture longer. [Plan.burstNs] is how long the phone has to be held still.
+ *  - The burst has to fit into what the lead-in leaves of the time the phone may be held still
+ *    ([NightHoldLimit]). Where that is less than the scene needs, the frames fill it exactly: as
+ *    long as they may be, as many as fit.
  */
 object NightExposure {
     const val FRAMES_MIN = 6
     const val FRAMES_MAX = 12 // very dark scenes
-    /** Where light is short (see [DARK_BURST_BUDGET_NS]): as many as the merge holds (night::kMaxFrames). */
+    /** Where even the longest frames need more gain than [SHORT_OF_LIGHT_ISO]: as many as the merge holds (night::kMaxFrames). */
     const val FRAMES_MAX_DARK = 16
     const val VERY_DARK_ISO_SECONDS = 400.0
-    /** Planned time for the burst: how long the phone has to be held still. */
-    const val BURST_BUDGET_NS = 3_000_000_000L
-    /** The same where the longest frames still need more gain than [SHORT_OF_LIGHT_ISO]: only more light helps there. */
-    const val DARK_BURST_BUDGET_NS = 6_000_000_000L
     const val SHORT_OF_LIGHT_ISO = 6_400.0
-    /** Time per frame the pipeline needs at least (sensor readout + alignment of a 12 MP frame). */
-    const val FRAME_PACE_NS = 250_000_000L
     /** At most this many times the metered exposure time (bright scenes keep short frames). */
     const val EXPOSURE_STRETCH = 4L
+    /**
+     * Frames aren't stretched for less gain than this: several of them are clean enough, and shorter ones
+     * are sharper. (A lit room had 1/8 s at ISO 155 where Pixel Camera took 1/24 s at ISO 376.)
+     */
+    const val CLEAN_ISO = 400.0
     /** Dim scenes: frames slightly brighter than auto-exposure wanted; the merge brightens further. */
     const val CAPTURE_GAIN = 1.25
     /** ISO-seconds from which [CAPTURE_GAIN] applies. A lit room only got washed-out walls from it. */
@@ -103,10 +102,8 @@ object NightExposure {
         /** Most the merge may brighten: up to [MAX_MERGED_SENSITIVITY] in total, never less than [digitalGain]. */
         val maxMergeGain: Float,
         val frames: Int,
-        /** Planned length of the burst: how long the phone has to be held still (for the countdown). */
+        /** Planned length of the burst: the frames follow each other without a gap. */
         val burstNs: Long,
-        /** Even the longest frames need more gain than [SHORT_OF_LIGHT_ISO]: the long burst. */
-        val shortOfLight: Boolean = false,
     )
 
     /** Metered exposure "amount" in ns x ISO, with the ISP's post-RAW gain folded in. */
@@ -134,21 +131,45 @@ object NightExposure {
 
     /**
      * [brighten]: how much brighter than the metered exposure the frames have to be (1 while
-     * auto-exposure is trusted, more after a dark test frame).
+     * auto-exposure is trusted, more after a dark test frame). [availableNs]: time the burst may
+     * take (NightHoldLimit.burstLeftNs).
      */
-    fun plan(metered: Metered, limits: Limits, brighten: Double = 1.0): Plan {
+    fun plan(metered: Metered, limits: Limits, brighten: Double = 1.0, availableNs: Long): Plan {
         val amount = meteredAmount(metered) * brighten.coerceAtLeast(1.0)
         val captureGain = if (amount / 1e9 >= DIM_ISO_SECONDS) CAPTURE_GAIN else 1.0
         val target = amount * captureGain
 
-        var exposure = (metered.exposureNs * EXPOSURE_STRETCH).coerceAtMost(limits.handheldMaxNs)
+        // Longer than the viewfinder's frames only as far as that saves gain worth saving.
+        var exposure = minOf(metered.exposureNs * EXPOSURE_STRETCH, limits.handheldMaxNs, maxOf(metered.exposureNs, (target / CLEAN_ISO).toLong()))
         // Dark: rather a longer frame than more gain.
         if (target / exposure > LONG_FRAME_ISO) {
             exposure = (target / LONG_FRAME_ISO).toLong().coerceIn(exposure, maxOf(exposure, longestFrameNs(limits)))
         }
+        // So dark that the gain is at its ceiling: only a longer frame gets brighter then (Pixel Camera
+        // takes 0.49 s in the dark, handheld).
+        if (limits.hasOis && target / exposure > MAX_SENSITIVITY) {
+            exposure = (target / MAX_SENSITIVITY).toLong().coerceIn(exposure, maxOf(exposure, longestFrameNs(limits) * 3 / 2))
+        }
         // Bright: don't go below the base ISO, shorten the exposure instead.
         if (target / exposure < limits.isoRange.first) exposure = (target / limits.isoRange.first).toLong()
         exposure = exposure.coerceIn(limits.exposureRangeNs.first, limits.exposureRangeNs.last)
+
+        // Darker scenes get more frames (averaging N cuts the noise by sqrt(N)), as far as there is time.
+        val isoSeconds = amount / 1e9
+        val wanted = when {
+            target / exposure > SHORT_OF_LIGHT_ISO && exposure >= longestFrameNs(limits) -> FRAMES_MAX_DARK
+            isoSeconds >= VERY_DARK_ISO_SECONDS -> FRAMES_MAX
+            isoSeconds >= 150 -> 10
+            isoSeconds >= 50 -> 8
+            else -> FRAMES_MIN
+        }
+        val pace = maxOf(exposure, limits.minFrameNs)
+        var frames = wanted
+        if (wanted * pace > availableNs) {
+            // Slightly shorter frames use the time up: 2.6 s are 8 x 0.325 s rather than 7 x 0.333 s.
+            frames = ceil(availableNs.toDouble() / pace - FRAME_SLACK).toInt().coerceIn(NightHoldLimit.MIN_FRAMES, wanted)
+            exposure = (availableNs / frames).coerceIn(minOf(exposure, limits.handheldMaxNs), exposure)
+        }
 
         // A test frame can ask for more than the light supports; what AE itself metered stands.
         val metered1x = meteredAmount(metered) * captureGain / exposure
@@ -161,22 +182,30 @@ object NightExposure {
         val delivered = iso * (boost ?: 100) / 100.0
         val maxMergeGain = (MAX_MERGED_SENSITIVITY / delivered).coerceAtLeast(digitalGain)
 
-        // Darker scenes get more frames (averaging N cuts the noise by sqrt(N)), as far as the
-        // time budget allows.
-        val isoSeconds = amount / 1e9
-        val shortOfLight = target / exposure > SHORT_OF_LIGHT_ISO && exposure >= longestFrameNs(limits)
-        val wanted = when {
-            shortOfLight -> FRAMES_MAX_DARK
-            isoSeconds >= VERY_DARK_ISO_SECONDS -> FRAMES_MAX
-            isoSeconds >= 150 -> 10
-            isoSeconds >= 50 -> 8
-            else -> FRAMES_MIN
-        }
-        val pace = maxOf(exposure, limits.minFrameNs, FRAME_PACE_NS)
-        val budget = if (shortOfLight) DARK_BURST_BUDGET_NS else BURST_BUDGET_NS
-        val frames = minOf(wanted, (budget / pace).toInt()).coerceAtLeast(FRAMES_MIN)
-        return Plan(exposure, iso, boost, digitalGain.toFloat(), maxMergeGain.toFloat(), frames, frames * pace, shortOfLight)
+        return Plan(exposure, iso, boost, digitalGain.toFloat(), maxMergeGain.toFloat(), frames, frames * maxOf(exposure, limits.minFrameNs))
     }
+
+    /** A frame may get this share shorter so that one more fits. */
+    private const val FRAME_SLACK = 0.25
+
+    /** Longest exposure of the frame that measures the light ([checkFrame]). */
+    const val CHECK_FRAME_NS = 66_000_000L
+
+    /**
+     * The frame that is measured before the burst: as bright as the frames of [plan], but short, with
+     * the gain that takes. It isn't merged. A camera that can't reach the gain exposes it longer.
+     */
+    fun checkFrame(plan: Plan, limits: Limits): CheckFrame {
+        val amount = plan.exposureNs.toDouble() * plan.iso * (plan.boost ?: 100) / 100.0
+        val most = limits.isoRange.last * (limits.boostRange?.last ?: 100) / 100.0
+        val exposure = maxOf(CHECK_FRAME_NS, (amount / most).toLong()).coerceAtMost(plan.exposureNs)
+        val sensitivity = amount / exposure
+        val iso = sensitivity.toInt().coerceIn(limits.isoRange.first, limits.isoRange.last)
+        val boost = limits.boostRange?.let { (sensitivity / iso * 100).roundToInt().coerceIn(it.first, it.last) }
+        return CheckFrame(exposure, iso, boost)
+    }
+
+    data class CheckFrame(val exposureNs: Long, val iso: Int, val boost: Int?)
 
     /**
      * How much of [planned] (ns x ISO, boost included) the camera [delivered], when it falls short
@@ -191,13 +220,6 @@ object NightExposure {
 
     /** Rounding and quantized gains stay well above this. */
     private const val DELIVERED_AS_ASKED = 0.85
-
-    /**
-     * A slow phone aligns frames slower than planned: past [FRAMES_MAX] frames the burst ends once
-     * it has taken longer than [DARK_BURST_BUDGET_NS].
-     */
-    fun isEnough(received: Int, elapsedMs: Long): Boolean =
-        received >= FRAMES_MAX && elapsedMs >= DARK_BURST_BUDGET_NS / 1_000_000
 
     /**
      * Whether auto-exposure is stuck at its limit: [unchanged] results in a row were the same, and

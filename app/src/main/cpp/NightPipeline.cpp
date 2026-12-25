@@ -2,12 +2,14 @@
 
 #include "NightPipeline.hpp"
 
+#include <opencv2/core/hal/intrin.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace night {
@@ -687,9 +689,107 @@ bool NightStacker::alignFrame(int index, const cv::Mat& small, Motion& motion) c
 
 namespace {
 
+// Bicubic weights for a position 1/32 px steps past a pixel, for 4 x 4 pixels, sum 1 << 15 (as cv::warpAffine).
+struct CubicWeights {
+    static constexpr int kSteps = 32;
+    alignas(16) int16_t w[kSteps * kSteps][16];
+
+    CubicWeights() {
+        float one[kSteps][4];
+        for (int i = 0; i < kSteps; ++i) {
+            constexpr float kA = -0.75f;
+            const float x = static_cast<float>(i) / kSteps;
+            one[i][0] = ((kA * (x + 1) - 5 * kA) * (x + 1) + 8 * kA) * (x + 1) - 4 * kA;
+            one[i][1] = ((kA + 2) * x - (kA + 3)) * x * x + 1;
+            one[i][2] = ((kA + 2) * (1 - x) - (kA + 3)) * (1 - x) * (1 - x) + 1;
+            one[i][3] = 1.f - one[i][0] - one[i][1] - one[i][2];
+        }
+        for (int y = 0; y < kSteps; ++y) {
+            for (int x = 0; x < kSteps; ++x) {
+                int16_t* to = w[y * kSteps + x];
+                int sum = 0, most = 5;
+                for (int k = 0; k < 16; ++k) {
+                    to[k] = cv::saturate_cast<int16_t>(one[y][k / 4] * one[x][k % 4] * (1 << 15));
+                    sum += to[k];
+                    if (to[k] > to[most]) most = k;
+                }
+                // A position right on a pixel: 1 << 15 doesn't fit, and one less rounds to the same.
+                to[most] = cv::saturate_cast<int16_t>(to[most] + (1 << 15) - sum);
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// cv::warpAffine for CV_8UC3 with INTER_CUBIC and BORDER_REFLECT, which has no vector code: most of the
+// merge's time on a phone. The positions are rounded to 1/32 px like there.
+void moveCubic(const cv::Mat& img, const cv::Matx23d& map, cv::Mat& out) {
+    static const CubicWeights weights;
+    out.create(img.size(), CV_8UC3);
+    constexpr int kBits = 10, kSub = 5;
+    const auto fixed = [](double v) { return cv::saturate_cast<int>(v * (1 << kBits)); };
+    std::vector<int> dx(img.cols), dy(img.cols);
+    for (int c = 0; c < img.cols; ++c) {
+        dx[c] = fixed(map(0, 0) * c);
+        dy[c] = fixed(map(1, 0) * c);
+    }
+    cv::parallel_for_(cv::Range(0, img.rows), [&](const cv::Range& range) {
+        for (int r = range.start; r < range.end; ++r) {
+            const int x0 = fixed(map(0, 1) * r + map(0, 2)) + (1 << (kBits - kSub - 1));
+            const int y0 = fixed(map(1, 1) * r + map(1, 2)) + (1 << (kBits - kSub - 1));
+            uint8_t* to = out.ptr<uint8_t>(r);
+            for (int c = 0; c < img.cols; ++c, to += 3) {
+                const int x = (x0 + dx[c]) >> (kBits - kSub), y = (y0 + dy[c]) >> (kBits - kSub);
+                const int ix = (x >> kSub) - 1, iy = (y >> kSub) - 1;
+                const int16_t* w = weights.w[(y & (CubicWeights::kSteps - 1)) * CubicWeights::kSteps + (x & (CubicWeights::kSteps - 1))];
+#if CV_SIMD128
+                // Each step reads 14 bytes from the first pixel on: 12 for the pixels, 2 past them.
+                if (ix >= 0 && iy >= 0 && ix + 5 < img.cols && iy + 3 < img.rows) {
+                    cv::v_int32x4 sum = cv::v_setall_s32(1 << 14);
+                    for (int k = 0; k < 4; ++k) {
+                        const uint8_t* p = img.ptr<uint8_t>(iy + k) + 3 * ix;
+                        const auto pairs = [](const uint8_t* q) {  // r r', g g', b b' of two neighbors
+                            cv::v_uint8x16 low, high;
+                            cv::v_zip(cv::v_load_low(q), cv::v_load_low(q + 3), low, high);
+                            return cv::v_reinterpret_as_s16(cv::v_expand_low(low));
+                        };
+                        int left, right;
+                        std::memcpy(&left, w + 4 * k, sizeof(left));
+                        std::memcpy(&right, w + 4 * k + 2, sizeof(right));
+                        sum = cv::v_dotprod(pairs(p), cv::v_reinterpret_as_s16(cv::v_setall_s32(left)), sum);
+                        sum = cv::v_dotprod(pairs(p + 6), cv::v_reinterpret_as_s16(cv::v_setall_s32(right)), sum);
+                    }
+                    const cv::v_int16x8 packed = cv::v_pack(cv::v_shr<15>(sum), cv::v_setzero_s32());
+                    uint8_t rgb[8];
+                    cv::v_pack_u_store(rgb, packed);
+                    to[0] = rgb[0];
+                    to[1] = rgb[1];
+                    to[2] = rgb[2];
+                    continue;
+                }
+#endif
+                int sum[3] = {1 << 14, 1 << 14, 1 << 14};
+                for (int k = 0; k < 16; ++k) {
+                    const uint8_t* p = img.ptr<uint8_t>(cv::borderInterpolate(iy + k / 4, img.rows, cv::BORDER_REFLECT)) +
+                                       3 * cv::borderInterpolate(ix + k % 4, img.cols, cv::BORDER_REFLECT);
+                    for (int i = 0; i < 3; ++i) sum[i] += w[k] * p[i];
+                }
+                for (int i = 0; i < 3; ++i) to[i] = cv::saturate_cast<uint8_t>(sum[i] >> 15);
+            }
+        }
+    });
+}
+
+namespace {
+
 cv::Mat moved(const cv::Mat& img, const Motion& motion, int interpolation) {
     const cv::Point2d center((img.cols - 1) / 2.0, (img.rows - 1) / 2.0);
     cv::Mat out;
+    if (img.type() == CV_8UC3 && interpolation == cv::INTER_CUBIC) {
+        moveCubic(img, motion.map(center), out);
+        return out;
+    }
     cv::warpAffine(img, out, motion.map(center), img.size(), interpolation | cv::WARP_INVERSE_MAP, cv::BORDER_REFLECT);
     return out;
 }
@@ -711,15 +811,20 @@ void NightStacker::mergeNightFrame(int index, const cv::Mat& rgb, const cv::Mat&
         ++leftOut;
         return;
     }
+    times.done("align");
     const cv::Mat alignedSmall = moved(small, motion, cv::INTER_LINEAR);
     const Match match = matchWeights(refSmall, alignedSmall);
+    times.done("compare");
     if (match.meanWeight < kMinMeanWeight) {
         ++leftOut;
         log.add("Night: frame %d left out, regions matching %.2f (noise %.2f)", index, match.meanWeight, match.noise);
         return;
     }
     const Motion full = motion.scaled(kAlignScale);
-    robust.add(moved(rgb, full, cv::INTER_CUBIC), match.weights);
+    const cv::Mat aligned = moved(rgb, full, cv::INTER_CUBIC);
+    times.done("move");
+    robust.add(aligned, match.weights);
+    times.done("add");
     log.add("Night: frame %d merged, shift %.2f,%.2f, turn %.3f deg, skew %.1f,%.1f px, sharpness %.2f, regions matching %.2f (noise %.2f..%.2f)", index,
          full.shift.x, full.shift.y, full.turn * 180.0 / CV_PI, full.skew.x * height, full.skew.y * height, ratio,
          match.meanWeight, match.noise, match.mostNoise);
@@ -738,6 +843,7 @@ void NightStacker::flushPending() {
     referenceSharpness = ref.sharpness;
     referenceSet = true;
     robust.add(ref.rgb, cv::Mat());
+    times.done("reference");
     log.add("Night: reference is frame %d of the first %d (sharpness %.1f)", static_cast<int>(best),
          static_cast<int>(pending.size()), ref.sharpness);
     ref.rgb.release();
@@ -751,6 +857,7 @@ void NightStacker::flushPending() {
 // Night: one frame from the burst.
 void NightStacker::addNightFrame(cv::Mat&& rgb, const cv::Mat& small) {
     const double frameSharpness = sharpness(small);
+    times.done("sharpness");
     if (!referenceSet) {
         pending.push_back({std::move(rgb), small.clone(), frameSharpness});
         if (static_cast<int>(pending.size()) >= kReferenceCandidates) flushPending();
@@ -760,12 +867,14 @@ void NightStacker::addNightFrame(cv::Mat&& rgb, const cv::Mat& small) {
 }
 
 bool NightStacker::add(const YuvFrame& f) {
+    times.start();
     cv::Mat rgb;
     if (!yuv::toRgb(f.y, f.u, f.v, width, height, f.yRowStride, f.uvRowStride, f.uvPixelStride, f.range, rgb)) return false;
     const cv::Mat y(height, width, CV_8UC1, const_cast<uint8_t*>(f.y), static_cast<size_t>(f.yRowStride));
     cv::Mat small;
     cv::resize(y, small, cv::Size(width / kAlignScale, height / kAlignScale), 0, 0, cv::INTER_AREA);
     if (!longExposure) {
+        times.done("decode");
         // Counted as received; the log says which frames the merge leaves out.
         addNightFrame(std::move(rgb), small);
         ++frames;
@@ -803,13 +912,18 @@ bool NightStacker::finish(double minGain, double maxGain, cv::Mat& rgbOut) {
         longExposureMerge(linearSum, peak, frames, minGain, rgbOut, log);
         return true;
     }
+    times.start();
     flushPending();  // a burst shorter than the reference candidates (finished early)
     if (robust.empty()) return false;
     const int merged = robust.frames();
     log.add("Night: %d of %d frames merged (%d left out)", merged, frames, leftOut);
     const NoiseCurve noise = robust.noise();
+    times.done("measure noise");
     cv::Mat sum = robust.frameSum();
+    times.done("average");
     nightToneMap(sum, merged, minGain, maxGain, noise, rgbOut, log);
+    times.done("finish");
+    log.add("Night: ms per step, whole burst: %s (%d threads)", times.text().c_str(), cv::getNumThreads());
     return true;
 }
 

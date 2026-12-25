@@ -26,16 +26,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.concurrent.Semaphore
-import java.util.concurrent.TimeUnit
 
 /**
  * Settings > Advanced > "Save Night test data" (debug builds only): everything needed to repeat a
  * Night photo on a desktop, as one zip in Download/Aspicio ([NightTestZip]). [start] returns null
  * in release builds and while the setting is off, so an ordinary capture does nothing here.
  *
- * Nothing in here may cost the photo: a frame is only copied on the camera thread, everything else
- * runs on a thread of its own, and any failure (out of memory, disk full) just ends the recording.
+ * Nothing in here may cost the photo or slow it down much: until it is saved, frames are only copied
+ * to a file as they are. Compressing them starts after that ([finish]), on a thread of its own: next to
+ * the merge it made a capture of 5 s take 13 s on the owner's phone. Any failure (out of memory, disk
+ * full) just ends the recording.
  * The place a photo was taken at is never written.
  */
 class NightTestData private constructor(private val context: Context, private val width: Int, private val height: Int) {
@@ -43,23 +43,20 @@ class NightTestData private constructor(private val context: Context, private va
     private val name = "night_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     private val temp = File(context.cacheDir, "$name.zip.tmp")
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "NightTestData").apply { priority = Thread.MIN_PRIORITY } }
-    private val room = Semaphore(BUFFERS)
-    private val buffers = ArrayDeque<ByteArray>()
+    private val raw = File(context.cacheDir, "$name.raw.tmp")
+    private var rawOut: java.io.FileOutputStream? = null
+    private var buffer: ByteArray? = null
+    private val timestamps = ArrayList<Long>()
     private val info = StringBuilder()
     private var zip: NightTestZip? = null // worker thread
-    private var frames = 0
-    private var waitedMs = 0L
+    private var copyMs = 0L
     @Volatile private var failed = false
-
-    /** Frames still to come after the ones already here, for sharing out the space. */
-    @Volatile var expectedFrames = 16
 
     init {
         note("Aspicio Camera ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Night test data, format 1")
         note("device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}, build ${Build.ID}")
         value("width", width)
         value("height", height)
-        onWorker { zip = NightTestZip(temp, width, height, ::jpeg) }
     }
 
     /** A line for people. */
@@ -73,37 +70,19 @@ class NightTestData private constructor(private val context: Context, private va
 
     /** Copies a frame the merge is about to get. Doesn't close it. */
     fun frame(image: Image) {
-        val index = frames++
         if (failed) return
-        if (index == 0) {
-            value("full_range", if (image.isFullRange()) 1 else 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) note("data space 0x%x".format(image.dataSpace))
-        }
-        guarded("frame $index") {
-            val waitFrom = SystemClock.elapsedRealtime()
-            if (!room.tryAcquire(MAX_WAIT_MS, TimeUnit.MILLISECONDS)) {
-                note("frame.$index: left out, still writing the ones before")
-                return
+        guarded("frame ${timestamps.size}") {
+            val from = SystemClock.elapsedRealtime()
+            if (timestamps.isEmpty()) {
+                value("full_range", if (image.isFullRange()) 1 else 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) note("data space 0x%x".format(image.dataSpace))
             }
-            waitedMs += SystemClock.elapsedRealtime() - waitFrom
-            var handedOver = false
-            try {
-                val data = synchronized(buffers) { buffers.removeFirstOrNull() } ?: ByteArray(NightTestZip.i420Size(width, height))
-                val timestamp = image.timestamp
-                val (y, u, v) = image.planes
-                NightTestZip.pack(y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride, width, height, data)
-                val remaining = (expectedFrames - index).coerceAtLeast(1)
-                handedOver = onWorker {
-                    try {
-                        zip?.let { note("frame.$index: timestamp $timestamp, ${it.addFrame(index, data, remaining)}") }
-                    } finally {
-                        synchronized(buffers) { buffers.addLast(data) }
-                        room.release()
-                    }
-                }
-            } finally {
-                if (!handedOver) room.release()
-            }
+            val data = buffer ?: ByteArray(NightTestZip.i420Size(width, height)).also { buffer = it }
+            val (y, u, v) = image.planes
+            NightTestZip.pack(y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride, width, height, data)
+            (rawOut ?: raw.outputStream().also { rawOut = it }).write(data)
+            timestamps += image.timestamp
+            copyMs += SystemClock.elapsedRealtime() - from
         }
     }
 
@@ -152,26 +131,38 @@ class NightTestData private constructor(private val context: Context, private va
         note("$label: mean %.2f, ".format(Locale.US, mean) + shares.indices.joinToString { "p%s %d".format(Locale.US, (shares[it] * 100).toString(), levels[it]) })
     }
 
+    private var photo: ByteArray? = null
+
     /** The finished photo; it carries no EXIF here. */
     fun photo(bitmap: Bitmap) = guarded("photo") {
         val bytes = ByteArrayOutputStream(1 shl 21).also { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
-        onWorker { zip?.add("photo.jpg", bytes) }
-    }
-
-    /** Before the merge needs its memory: waits (briefly) until the frames are written. */
-    fun drain() = guarded("drain") {
-        if (room.tryAcquire(BUFFERS, DRAIN_MS, TimeUnit.MILLISECONDS)) room.release(BUFFERS)
-        synchronized(buffers) { buffers.clear() }
+        photo = bytes
     }
 
     /** Ends the recording and saves it. Safe to call more than once. */
     fun finish() {
         if (worker.isShutdown) return
         guarded("finish") {
-            event("done; the camera waited $waitedMs ms for this recording")
+            event("done; copying the frames for this recording took $copyMs ms")
+            rawOut?.close()
+            onWorker(::compress)
             onWorker(::publish)
         }
         worker.shutdown()
+    }
+
+    private fun compress() {
+        val out = NightTestZip(temp, width, height, ::jpeg).also { zip = it }
+        val data = buffer ?: return
+        raw.inputStream().use { from ->
+            timestamps.forEachIndexed { index, timestamp ->
+                var at = 0
+                while (at < data.size) at += from.read(data, at, data.size - at).also { check(it > 0) { "frame $index is cut off" } }
+                note("frame.$index: timestamp $timestamp, ${out.addFrame(index, data, timestamps.size - index)}")
+            }
+        }
+        raw.delete()
+        photo?.let { out.add("photo.jpg", it) }
     }
 
     private fun publish() {
@@ -219,12 +210,13 @@ class NightTestData private constructor(private val context: Context, private va
                 failed = true
                 toast("Night test data could not be saved")
             }
-            synchronized(buffers) { buffers.clear() }
             runCatching {
                 worker.execute {
                     runCatching { zip?.close() }
                     zip = null
                     temp.delete()
+                    runCatching { rawOut?.close() }
+                    raw.delete()
                 }
             }
         }
@@ -237,18 +229,14 @@ class NightTestData private constructor(private val context: Context, private va
     companion object {
         private const val TAG = "NightTestData"
         private const val FOLDER = "Download/Aspicio"
-        /** Frames held in memory at once (19 MB each at 12 MP). */
-        private const val BUFFERS = 2
-        private const val MAX_WAIT_MS = 1_500L
-        private const val DRAIN_MS = 5_000L
-        /** The zip exists twice for a moment. */
-        private const val SPACE_NEEDED = 200_000_000L
+        /** 16 frames as they are, and the zip exists twice for a moment. */
+        private const val SPACE_NEEDED = 500_000_000L
 
         fun start(context: Context, prefs: UserPreferences, width: Int, height: Int): NightTestData? {
             if (!BuildConfig.DEBUG || !prefs.nightTestData) return null
             return try {
                 // Left behind if the app was closed while writing.
-                context.cacheDir.listFiles { f -> f.name.startsWith("night_") && f.name.endsWith(".zip.tmp") }?.forEach { it.delete() }
+                context.cacheDir.listFiles { f -> f.name.startsWith("night_") && (f.name.endsWith(".zip.tmp") || f.name.endsWith(".raw.tmp")) }?.forEach { it.delete() }
                 if (StatFs(context.cacheDir.path).availableBytes < SPACE_NEEDED) {
                     Log.w(TAG, "Not enough storage for Night test data")
                     null

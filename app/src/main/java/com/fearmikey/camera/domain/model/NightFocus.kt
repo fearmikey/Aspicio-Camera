@@ -3,9 +3,10 @@ package com.fearmikey.camera.domain.model
 import kotlin.math.abs
 
 /**
- * Where the lens stays during a Night burst. The camera is opened anew for it, and in the dark its
- * autofocus may not find anything before metering is over: it is then wherever the search left it.
- * The viewfinder had more time for the same view.
+ * Where the lens stays during a Night burst. The camera is opened anew for it, and focusing again would
+ * be time the phone has to be held still: the viewfinder has already focused on the same view
+ * ([fromViewfinder]). Only when it hasn't does the new session look for focus itself, and in the dark
+ * that may not find anything before metering is over ([choose]).
  */
 object NightFocus {
 
@@ -15,6 +16,18 @@ object NightFocus {
     data class Reading(val distance: Float?, val state: State, val lens: String?, val zoom: Float)
 
     data class Choice(val distance: Float?, val fromViewfinder: Boolean)
+
+    /**
+     * Lens position to shoot with right away, null when the viewfinder has none to offer. [now]: its
+     * newest frame, [last]: the last time it was in focus. After a tap ([tapped]) only the focus on the
+     * tapped spot counts. [zoom]: the burst's.
+     */
+    fun fromViewfinder(now: Reading?, last: Reading?, tapped: Boolean, zoom: Float): Float? {
+        fun Reading.fits() = state == State.FOCUSED && distance != null && abs(this.zoom - zoom) < 0.02f * zoom
+        if (now == null) return null
+        if (now.fits()) return now.distance
+        return if (!tapped && last != null && last.fits() && last.lens == now.lens) last.distance else null
+    }
 
     /**
      * [metered]: when metering for the burst ended. [viewfinder]: the last time the viewfinder was
