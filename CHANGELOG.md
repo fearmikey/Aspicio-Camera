@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Night: pressing stop early now uses every frame that was already taken, instead of only those that had been combined.
 - Night: when the camera has to focus again for the photo, the lens now stays exactly where autofocus put it. Before, it was sent to the distance that was read, which could still be changing.
 - Night after zooming to another lens: the photo no longer takes over the white balance of the lens before.
 - Auto Night no longer stays on in a room that is light enough for an ordinary, instant photo. After zooming in on something dark and back out it could keep the moon on the shutter, and the next photo took seconds. It now judges the light again after every zoom and switches off sooner when it gets lighter. Night mode itself always takes a Night photo, as before.

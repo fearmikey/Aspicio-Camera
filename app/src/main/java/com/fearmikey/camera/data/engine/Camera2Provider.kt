@@ -1195,7 +1195,9 @@ class Camera2Provider(
         stackStopper = stop@{
             if (done || stopped) return@stop
             stopped = true
-            expected = (received + dropped).coerceAtLeast(STACK_EARLY_STOP_MIN_FRAMES).coerceAtMost(expected)
+            // Frames that are exposed but still wait for the merge cost no more time to hold still.
+            val taken = maxOf(received + dropped, burstTimer?.exposed ?: 0)
+            expected = taken.coerceAtLeast(STACK_EARLY_STOP_MIN_FRAMES).coerceAtMost(expected)
             Log.i(TAG, "${kind.label}: finishing early with $expected frames ($received received)")
             maybeFinish()
         }
@@ -1597,6 +1599,9 @@ class Camera2Provider(
             private set
         @Volatile var endNs = 0L
             private set
+        /** Frames exposed so far. */
+        @Volatile var exposed = 0
+            private set
         private var firstFrame = -1L // reports come in the order of the frames
         private var ended = false
 
@@ -1644,6 +1649,7 @@ class Camera2Provider(
         private fun frameExposed() {
             val now = System.nanoTime()
             val left = gate.frameExposed(now)
+            exposed = gate.exposed
             val stage = estimate.frame(now, left)
             if (left == 0) end() else report(stage)
         }
