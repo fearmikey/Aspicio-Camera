@@ -38,6 +38,15 @@ object NativeVisionBridge {
     external fun nativeNightPreview(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
     external fun nativeNightRelease(ptr: Long)
 
+    // Gyro delay (PictureMotion.cpp): gray copy of an RGBA frame, its long side at most 320, and how far the
+    // picture moved since the frame before: [out] = right, down (pixels), clockwise turn (radians), growth,
+    // and the number of places with enough detail to follow (also when it returns false).
+    // One thread at a time per pointer.
+    external fun nativeMotionShrink(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, out: ByteArray, outWidth: Int, outHeight: Int): Boolean
+    external fun nativeMotionCreate(): Long
+    external fun nativeMotionNext(ptr: Long, gray: ByteArray, width: Int, height: Int, out: FloatArray): Boolean
+    external fun nativeMotionRelease(ptr: Long)
+
     // Zoom Enhance burst (ZoomBurst.cpp): multi-frame super-resolution merge of a YUV_420_888
     // burst onto a gridWidth x gridHeight grid (sensor orientation), every frame center-cropped
     // by [crop] first. 0 when it can't be created. One thread at a time per pointer.
@@ -53,22 +62,28 @@ object NativeVisionBridge {
         uvRowStride: Int,
         uvPixelStride: Int,
     ): Boolean
-    // Merged image into [gridOut] (grid size) and [photoOut] (any size, cubic), both turned
-    // upright by rotationDegrees; [counts] gets received, merged, left out.
-    external fun nativeZoomBurstFinish(ptr: Long, rotationDegrees: Int, gridOut: Bitmap, photoOut: Bitmap, counts: IntArray): Boolean
+    // Merged image into [gridOut] (grid size), turned upright by rotationDegrees and with the
+    // brightness and color of [photo] (the upright still taken with the burst); [counts]
+    // gets frames received, frames merged, percent of the picture the merged frames matched,
+    // percent blown out in the merge but not in [photo].
+    external fun nativeZoomBurstFinish(ptr: Long, rotationDegrees: Int, photo: Bitmap, gridOut: Bitmap, counts: IntArray): Boolean
     external fun nativeZoomBurstRelease(ptr: Long)
 
     // HDR: MTB alignment + Mertens exposure fusion. All inputs and output share one size.
     external fun nativeFuseExposures(inputs: Array<Bitmap>, out: Bitmap): Boolean
 
     // Portrait's person-segmentation network (PortraitSegNet.cpp): [model] is the ONNX file's
-    // content in a direct buffer. Loaded once; without it nativePortraitBokeh segments with
+    // content in a direct buffer. Kept until nativeUnloadPortraitModels; without it nativePortraitBokeh segments with
     // GrabCut alone.
     external fun nativeLoadPortraitModel(model: ByteBuffer): Boolean
 
-    // Portrait's depth network (PortraitDepthNet.cpp, ONNX Runtime), likewise: one file, opened as
-    // the photo's (518 px) and the viewfinder's (266 px) session. Without it the blur is uniform.
-    external fun nativeLoadPortraitDepthModel(model: ByteBuffer): Boolean
+    // Portrait's depth network (PortraitDepthNet.cpp, ONNX Runtime), likewise: opens the file
+    // as the viewfinder's (266 px, [preview]) or the photo's (518 px) session, each with its own
+    // copy of the weights. Without it the blur is uniform.
+    external fun nativeLoadPortraitDepthModel(model: ByteBuffer, preview: Boolean): Boolean
+
+    // Frees all of Portrait's networks; waits for a run in progress (not on the main thread).
+    external fun nativeUnloadPortraitModels()
 
     // The palm timer's palm detection network (PalmDetector.cpp, ONNX Runtime): [model] is
     // palm_detection_full.onnx's content in a direct buffer. Loaded once per process.
@@ -97,7 +112,7 @@ object NativeVisionBridge {
     // Zoom Enhance: [src] resized to inputWidth x inputHeight, upscaled 4x by the network
     // (denoise 0 = weak-denoise weights .. 1 = strong) and resized into [out]. False when no
     // model is loaded or a step fails ([out] may then be half written).
-    external fun nativeZoomEnhance(src: Bitmap, inputWidth: Int, inputHeight: Int, denoise: Float, out: Bitmap): Boolean
+    external fun nativeZoomEnhance(src: Bitmap, inputWidth: Int, inputHeight: Int, denoise: Float, keepSigma: Float, out: Bitmap): Boolean
 
     // Zoom Enhance backends (ZoomEnhanceBackend ids; zoom::probeBackend): {ok (0/1), ms, cpuMs,
     // maxDiff, meanDiff} for one test tile on [backend] vs the CPU. Needs the model loaded.
@@ -158,9 +173,10 @@ object NativeVisionBridge {
     // [depthOut] (may be null): receives the depth network's relative disparity (larger =
     // nearer) of the unblurred frame, resized to [depthWidth] x [depthHeight], row-major
     // ("Save depth for other apps", DynamicDepth). Untouched without a depth model.
+    // [freeDepthNetwork] unloads the depth network once it has run, before the blur.
     external fun nativePortraitBokeh(
         bitmap: Bitmap, faceBoxes: FloatArray, strength: Float, focusX: Float, focusY: Float,
-        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int,
+        depthOut: FloatArray?, depthWidth: Int, depthHeight: Int, freeDepthNetwork: Boolean,
     ): Int
 
     // QR codes + EAN/UPC barcodes in [bitmap]. Returns interleaved raw bytes

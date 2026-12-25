@@ -61,7 +61,7 @@ class ZoomEnhancer(
         val backend = backendState?.chosen ?: ZoomEnhanceBackend.CPU
         // A hardware backend's driver can take the whole app down: mark the run first.
         if (backend != ZoomEnhanceBackend.CPU) saveBackendState(backendState?.copy(pending = backend))
-        val ok = NativeVisionBridge.nativeZoomEnhance(input, plan.inputWidth, plan.inputHeight, plan.denoise, out)
+        val ok = NativeVisionBridge.nativeZoomEnhance(input, plan.inputWidth, plan.inputHeight, plan.denoise, plan.keepSigma, out)
         val elapsed = SystemClock.elapsedRealtime() - started
         if (backend != ZoomEnhanceBackend.CPU) afterHardwareRun(backend)
         if (input !== source) input.recycle()
@@ -194,7 +194,7 @@ class ZoomEnhancer(
 
         private const val BACKEND_KEY = "backend_state"
 
-        /** What [com.fearmikey.camera.domain.model.ZoomEnhance.autoDetail] decides on. */
+        /** What [com.fearmikey.camera.domain.model.ZoomEnhance.autoDetail] and DeviceLimits decide on. */
         fun deviceSpecs(context: Context): DeviceSpecs {
             val activityManager = context.getSystemService(ActivityManager::class.java)
             val memory = ActivityManager.MemoryInfo().also { activityManager?.getMemoryInfo(it) }
@@ -203,6 +203,7 @@ class ZoomEnhancer(
                 cpuCores = Runtime.getRuntime().availableProcessors(),
                 mediaPerformanceClass = Build.VERSION.MEDIA_PERFORMANCE_CLASS,
                 isLowRamDevice = activityManager?.isLowRamDevice ?: false,
+                memoryClassMb = activityManager?.memoryClass ?: 0,
             )
         }
     }

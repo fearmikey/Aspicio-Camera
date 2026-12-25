@@ -58,4 +58,23 @@ class HdrBracketTest {
         assertEquals(1, HdrBracket.fallbackFrameIndex(2))
         assertEquals(0, HdrBracket.fallbackFrameIndex(1))
     }
+
+    @Test
+    fun aFrameThatDidNotFitInMemoryIsSavedWhenItIsTheBetterPhoto() {
+        // Nothing decoded: any JPEG is better than no photo.
+        for (i in 0..2) assertTrue(HdrBracket.preferSpare(0, i, 3))
+        // One decoded: only the normal exposure beats it.
+        assertTrue(HdrBracket.preferSpare(1, 1, 3))
+        assertFalse(HdrBracket.preferSpare(1, 0, 3))
+        // Two frames still merge, and without a spare there is nothing to choose.
+        assertFalse(HdrBracket.preferSpare(2, 1, 3))
+        assertFalse(HdrBracket.preferSpare(0, null, 3))
+    }
+
+    @Test
+    fun theNormalExposureReplacesAnEarlierSpare() {
+        assertTrue(HdrBracket.keepAsSpare(0, null, 3))
+        assertTrue(HdrBracket.keepAsSpare(1, 0, 3))
+        assertFalse(HdrBracket.keepAsSpare(2, 1, 3))
+    }
 }

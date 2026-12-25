@@ -43,6 +43,8 @@ data class CameraFacts(
 data class DeviceReport(
     val zoomEnhance: ZoomEnhanceCheck,
     val camera: CameraFacts?,
+    /** Features this phone's memory reduces or rules out. */
+    val limits: DeviceLimits = DeviceLimits(),
 )
 
 /** The steps of the device check, in the order they run. */

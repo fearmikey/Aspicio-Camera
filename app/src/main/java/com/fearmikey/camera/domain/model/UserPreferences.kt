@@ -66,7 +66,17 @@ data class UserPreferences(
     val zoomEnhanceSupport: FeatureSupport = FeatureSupport.UNKNOWN,
     /** A quiet notification lists what changed after an update (see [WhatsNew]); on by default. */
     val whatsNewNotifications: Boolean = true,
+    /** Not a setting: what this phone's memory allows, filled in by the repository. */
+    val limits: DeviceLimits = DeviceLimits(),
 ) {
+    /** HDR is on and this phone can merge the frames: what the capture paths go by. */
+    val hdrPhotoActive: Boolean
+        get() = hdrPhoto && limits.hdr != FeatureLevel.OFF
+
+    /** Likewise for the depth map in Portrait photos, which needs the depth network. */
+    val portraitSaveDepthActive: Boolean
+        get() = portraitSaveDepth && limits.portraitDepth != FeatureLevel.OFF
+
     /** Zoom Enhance is on and this phone can run it: what the capture paths go by. */
     val zoomEnhanceActive: Boolean
         get() = zoomEnhance && zoomEnhanceSupport != FeatureSupport.UNAVAILABLE
@@ -125,7 +135,7 @@ enum class VideoStabilization(val label: String, val description: String) {
     OFF("Off", "No stabilization: the widest view, every movement shows"),
     STANDARD(
         "Standard",
-        "Natural and quick to follow your movements; the viewfinder shows it too. Falls back to Strong on phones without it",
+        "Follows your movements smoothly, also when you pan while zoomed in. The viewfinder can look shakier than the video",
     ),
     STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
 
@@ -133,6 +143,8 @@ enum class VideoStabilization(val label: String, val description: String) {
         /** The stored value, or the migrated legacy boolean when only that exists. */
         fun fromStored(stored: String?, legacyEnabled: Boolean?): VideoStabilization =
             stored?.let { s -> entries.firstOrNull { it.name == s } }
+                // Test builds after 1.4.0: "Steady" was today's Standard, "Smooth pan" is part of it now.
+                ?: STANDARD.takeIf { stored == "STEADY" || stored == "SMOOTH_PAN" }
                 ?: if (legacyEnabled == false) OFF else STANDARD
     }
 }
