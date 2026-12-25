@@ -948,12 +948,15 @@ class CameraViewModel(
         // Snapshot the pipeline now: the scene state may change while the burst runs. A Zoom
         // Enhance burst is a Camera2 capture while its frames are shot.
         val zoomBurst = _uiState.value.modeCaps.pipeline == CapturePipeline.PHOTO && captureEngine.plansZoomBurst()
+        val touchNs = System.nanoTime()
         _nightPreview.value = null
+        // The countdown is part of the same update, so it runs from the first frame after the touch.
+        val hold = if (!zoomBurst && _uiState.value.modeCaps.pipeline.showsHoldStillUi) captureEngine.expectHold(touchNs) else null
         _uiState.update {
             val pipeline = if (zoomBurst) CapturePipeline.ZOOM_BURST else it.modeCaps.pipeline
             it.copy(
                 isProcessing = true, capturePipeline = pipeline, captureNumber = it.captureNumber + 1,
-                captureProgress = 0f, captureStage = null,
+                captureProgress = 0f, captureStage = hold,
             )
         }
         val capture = Any()

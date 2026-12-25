@@ -803,7 +803,7 @@ fun CameraScreen(
             val activeProTool = selectedProTool?.let { if (it in proTools) it else proTools.firstOrNull() }
             // Night capture countdown: one clock for the dial and the ring around the stop button,
             // so they start and move together.
-            val nightCountdown = com.fearmikey.camera.ui.camera.rememberNightCountdown(uiState.captureStage)
+            val nightCountdown = com.fearmikey.camera.ui.camera.rememberNightCountdown(uiState.holdStillCapture, uiState.captureStage)
             val nightCountdownProgress = remember(nightCountdown) { { nightCountdown.progress } }
             if (uiState.isProMode) {
                 ProInfoStrip(

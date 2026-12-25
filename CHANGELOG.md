@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown runs down evenly instead of jumping to its last second, and the dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
+- Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown starts the moment you touch the shutter, covers the whole time you have to hold still (also while the camera opens and measures the light) and runs evenly to the end; it learns how long your phone takes from your last Night photos. The dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
 
 ## [1.5.0] - 2026-12-24
 

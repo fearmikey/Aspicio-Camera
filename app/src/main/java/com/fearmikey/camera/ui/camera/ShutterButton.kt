@@ -169,8 +169,9 @@ fun ShutterButton(
         else spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
         label = "shutterPress"
     )
+    // After a Night capture's countdown the ring is full: go on from there, not from an empty one.
     val progressAnim by animateFloatAsState(
-        progress ?: 0f, spring(stiffness = Spring.StiffnessLow), label = "shutterProgress"
+        progress ?: if (stopCapture) 1f else 0f, spring(stiffness = Spring.StiffnessLow), label = "shutterProgress"
     )
     val busy = progress != null
     val innerAlpha by animateFloatAsState(if (busy) 0.45f else 1f, tween(200), label = "shutterBusy")

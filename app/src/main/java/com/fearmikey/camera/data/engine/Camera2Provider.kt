@@ -57,9 +57,12 @@ import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.NightHoldEstimate
+import com.fearmikey.camera.domain.model.NightHoldHistory
 import com.fearmikey.camera.domain.model.NightPreviewPacer
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
@@ -247,6 +250,12 @@ class Camera2Provider(
             lockedFocusDistance = null
         }
         currentCameraSelector = cameraSelector
+        // For the next Night capture's countdown, which is computed at the touch (expectHold).
+        if (holdLens?.first != cameraSelector) {
+            kotlin.concurrent.thread(name = "NightHoldLens") {
+                runCatching { newHold(0L, NightExposure.Metered(33_000_000L, 800, 100)) }
+            }
+        }
     }
 
     private val isFrontCamera: Boolean
@@ -347,7 +356,76 @@ class Camera2Provider(
         backgroundHandler?.postDelayed({
             finishErr(java.util.concurrent.TimeoutException("Capture timed out"))
         }, CAPTURE_TIMEOUT_MS)
-        openCamera(cameraId, { block(it, finishOk, finishErr) }, finishErr)
+        // Off the main thread: opening waits for the camera service, and for CameraX to have let go.
+        val open = { openCamera(cameraId, { block(it, finishOk, finishErr) }, finishErr) }
+        backgroundHandler?.post(open) ?: open()
+    }
+
+    // ---------------------------------------------------------------------
+    // Night's countdown (NightHold.kt)
+    // ---------------------------------------------------------------------
+
+    /** The running (or just touched) Night capture's estimate, and where its timing is kept. */
+    private class Hold(
+        val estimate: NightHoldEstimate,
+        /** Settled exposure of the viewfinder at the touch. */
+        val viewfinder: NightExposure.Metered?,
+        val camera: String,
+        val light: SceneLight,
+    )
+
+    @Volatile private var touchedHold: Hold? = null
+    private val holdPrefs = context.applicationContext.getSharedPreferences("night_hold", Context.MODE_PRIVATE)
+
+    /** Read and written under its own lock: the touch reads on the main thread. */
+    private val holdHistory by lazy {
+        NightHoldHistory(holdPrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    }
+
+    override fun expectHold(touchNs: Long): CaptureStage? = expectHold(touchNs, null)
+
+    /** [CaptureEngine.expectHold] with the viewfinder's exposure, which says how long the burst will be. */
+    fun expectHold(touchNs: Long, viewfinder: NightExposure.Metered?): CaptureStage? {
+        touchedHold = null
+        val hold = runCatching { newHold(touchNs, viewfinder) }
+            .onFailure { Log.w(TAG, "Night: no estimate at the touch", it) }.getOrNull() ?: return null
+        touchedHold = hold
+        return hold.estimate.started()
+    }
+
+    /** The lens in use and its fixed properties, looked up ahead: asking the camera service takes milliseconds. */
+    @Volatile private var holdLens: Triple<CameraSelector, String, CameraCharacteristics>? = null
+
+    private fun lensFor(selector: CameraSelector): Triple<CameraSelector, String, CameraCharacteristics>? {
+        holdLens?.takeIf { it.first == selector }?.let { return it }
+        val id = findCameraId(selector) ?: return null
+        return Triple(selector, id, cameraManager.getCameraCharacteristics(id)).also { holdLens = it }
+    }
+
+    private fun newHold(touchNs: Long, viewfinder: NightExposure.Metered?): Hold? {
+        val (_, id, chars) = lensFor(currentCameraSelector) ?: return null
+        val light = SceneLight.of(viewfinder)
+        val burstMs = viewfinder?.let {
+            val limits = nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS))
+            NightHoldEstimate.burstMs(NightExposure.plan(it, limits), limits.minFrameNs)
+        } ?: NightHoldEstimate.UNKNOWN_BURST_MS
+        // A tapped spot gets a focus scan of its own, which takes longer: kept apart.
+        val camera = if (tapMetering(chars)?.focus == true) "$id+tap" else id
+        val expected = synchronized(holdHistory) { holdHistory.expected(camera, light) }
+        return Hold(NightHoldEstimate(expected, burstMs, touchNs), viewfinder, camera, light)
+    }
+
+    /** Remembers how long [hold]'s steps took, for the next countdown. [complete]: not stopped early, no frame lost. */
+    private fun holdFinished(hold: Hold, complete: Boolean) {
+        val now = System.nanoTime()
+        val took = hold.estimate.finished(now)
+        Log.i(
+            TAG, "Night hold: expected ${hold.estimate.expectedMs} ms, took ${(now - hold.estimate.startNs) / 1_000_000} ms " +
+                "(camera ${hold.camera}, ${hold.light}, complete $complete, $took)"
+        )
+        if (!complete || took == null) return
+        val stored = synchronized(holdHistory) { holdHistory.add(hold.camera, hold.light, took) } ?: return
+        holdPrefs.edit().putString(stored.first, stored.second).apply()
     }
 
     // ---------------------------------------------------------------------
@@ -548,7 +626,9 @@ class Camera2Provider(
      * After a tap ([focusPoint]) AE/AWB meter the tapped spot and AF runs one AUTO scan there
      * (trigger), waiting for the lens to lock; the burst then keeps that focus. Under a
      * long-press lock ([lockedFocus]) the lens is set to the locked position instead and
-     * nothing is scanned.
+     * nothing is scanned. [viewfinder]: the settled exposure of the viewfinder just before. Auto-exposure
+     * starts over in the new session and creeps up to its answer; once it meters the same as the
+     * viewfinder did, waiting for it to say so gains nothing.
      */
     private fun warmUp(
         camera: CameraDevice,
@@ -557,6 +637,7 @@ class Camera2Provider(
         timeoutMs: Long = 1500,
         longExposureMetering: Boolean = false,
         stopWhenPinned: Boolean = false,
+        viewfinder: NightExposure.Metered? = null,
         onReady: (Meter) -> Unit,
     ) {
         val start = System.currentTimeMillis()
@@ -581,11 +662,7 @@ class Camera2Provider(
             lockedFocus?.let { applyLockedFocus(this, it) }
         }
         var frames = 0
-        // Frames in a row with the same exposure, ISO and boost (stopWhenPinned).
-        var unchanged = 0
-        var lastExposure: Long? = null
-        var lastIso: Int? = null
-        var lastBoost: Int? = null
+        val settling = AeSettling()
         var failedFrames = 0
         var lastResult: CaptureResult? = null
         // Reports once: when AE/AF settle, or when the time is up however results arrive. Some
@@ -620,17 +697,16 @@ class Camera2Provider(
                 lastResult = result
                 val ae = result[CaptureResult.CONTROL_AE_STATE]
                 val af = result[CaptureResult.CONTROL_AF_STATE]
-                val exposureNow = result[CaptureResult.SENSOR_EXPOSURE_TIME]
-                val isoNow = result[CaptureResult.SENSOR_SENSITIVITY]
-                val boostNow = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]
-                unchanged = if (exposureNow == lastExposure && isoNow == lastIso && boostNow == lastBoost) unchanged + 1 else 0
-                lastExposure = exposureNow
-                lastIso = isoNow
-                lastBoost = boostNow
+                settling.update(result)
                 // In the dark AE never reports converged: it sits at its longest exposure and
                 // highest gain until the timeout. Values that have stopped moving are its answer.
-                val pinned = stopWhenPinned && unchanged >= AE_PINNED_FRAMES
-                val aeDone = pinned || ae == null || ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                val pinned = stopWhenPinned && settling.pinned
+                // White balance starts over as well, and is locked for the burst: it has to be done too.
+                val awb = result[CaptureResult.CONTROL_AWB_STATE]
+                val awbDone = awb == null || awb == CaptureResult.CONTROL_AWB_STATE_CONVERGED ||
+                    awb == CaptureResult.CONTROL_AWB_STATE_LOCKED
+                val asViewfinder = awbDone && NightExposure.meterAgrees(settling.metered, viewfinder)
+                val aeDone = pinned || asViewfinder || ae == null || ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                     ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
                 val locked = af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                     af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
@@ -723,10 +799,17 @@ class Camera2Provider(
      * in a dark room AE is pinned at its limit and what it metered is still a black frame.
      */
     private fun planNight(chars: CameraCharacteristics, meter: Meter, size: Size, brighten: Double = 1.0): StackPlan {
+        val plan = NightExposure.plan(
+            NightExposure.Metered(meter.exposureNs!!, meter.iso!!, meter.boost), nightLimits(chars, size), brighten,
+        )
+        return StackPlan(plan.exposureNs, plan.exposureNs, plan.iso, plan.boost, plan.digitalGain, plan.frames, plan.maxMergeGain)
+    }
+
+    private fun nightLimits(chars: CameraCharacteristics, size: Size): NightExposure.Limits {
         val expRange = chars[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE] ?: Range(100_000L, 250_000_000L)
         val isoRange = chars[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE] ?: Range(100, 3200)
         val boostRange = chars[CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE]
-        val limits = NightExposure.Limits(
+        return NightExposure.Limits(
             exposureRangeNs = expRange.lower..expRange.upper,
             isoRange = isoRange.lower..isoRange.upper,
             boostRange = boostRange?.let { it.lower..it.upper },
@@ -734,8 +817,6 @@ class Camera2Provider(
             hasOis = hasOis(chars),
             minFrameNs = minFrameDurationNs(chars, size),
         )
-        val plan = NightExposure.plan(NightExposure.Metered(meter.exposureNs!!, meter.iso!!, meter.boost), limits, brighten)
-        return StackPlan(plan.exposureNs, plan.exposureNs, plan.iso, plan.boost, plan.digitalGain, plan.frames, plan.maxMergeGain)
     }
 
     /** Shortest frame duration of the YUV stream at [size] (the stack's capture stream). */
@@ -831,19 +912,14 @@ class Camera2Provider(
         // Early finish (finishCaptureEarly) and the countdown estimate.
         var stopped = false
         var burstSession: CameraCaptureSession? = null
-        var plannedFrameMs = 0L
-        var referenceAtMs = 0L
         var burstStartMs = 0L
         var previewPacer: NightPreviewPacer? = null
         val reportStage = { stage: CaptureStage -> stageListener?.invoke(stage) }
-        // Night: the countdown appears at the shutter press with the planned burst time and holds
-        // while the camera meters (the plan's own estimate follows once the burst starts).
-        reportStage(
-            CaptureStage(
-                CapturePhase.METERING,
-                if (kind == StackKind.NIGHT) NightExposure.BURST_BUDGET_NS / 1_000_000 else 0L,
-            )
-        )
+        // Night: the countdown runs since the touch (expectHold); every step from here on tells it
+        // how much is really left.
+        val hold = if (kind == StackKind.NIGHT) touchedHold ?: newHold(System.nanoTime(), null) else null
+        touchedHold = null
+        reportStage(hold?.estimate?.started() ?: CaptureStage(CapturePhase.METERING))
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
         val (texture, warmup) = createWarmupSurface(chars)
@@ -880,6 +956,7 @@ class Camera2Provider(
             // Finished early: the rest of the burst is not needed (its frames are closed unread).
             if (stopped) runCatching { burstSession?.abortCaptures() }
             reportStage(CaptureStage(CapturePhase.PROCESSING))
+            hold?.let { holdFinished(it, complete = !stopped && dropped == 0) }
             try {
                 Log.i(
                     TAG, "${kind.label}: ${stacker.frameCount} merged, $dropped lost, " +
@@ -927,13 +1004,10 @@ class Camera2Provider(
             stacker.addFrame(image) // closes the image
             received++
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * received / expected)
-            // Countdown: the planned pace, then the measured one (sensor + alignment).
             val nowMs = android.os.SystemClock.elapsedRealtime()
-            if (received == NightExposure.UNALIGNED_FRAMES) referenceAtMs = nowMs
             val left = expected - received - dropped
-            if (left > 0) {
-                val frameMs = NightExposure.framePaceMs(plannedFrameMs, received, nowMs - referenceAtMs)
-                reportStage(CaptureStage(CapturePhase.EXPOSING, left * frameMs.coerceAtLeast(1L)))
+            if (left > 0 && hold != null) {
+                reportStage(hold.estimate.frame(System.nanoTime(), left, received - NightExposure.UNALIGNED_FRAMES))
             }
             // The merge so far, for the viewfinder (Night).
             val pacer = previewPacer
@@ -969,8 +1043,12 @@ class Camera2Provider(
             val isLive = preview === live
             val night = kind == StackKind.NIGHT
             // Night doesn't wait out a pinned AE: its test frame measures what AE left open.
-            warmUp(camera, session, preview, longExposureMetering = true, stopWhenPinned = night) { meter ->
+            hold?.let { reportStage(it.estimate.opened(System.nanoTime())) }
+            warmUp(
+                camera, session, preview, longExposureMetering = true, stopWhenPinned = night, viewfinder = hold?.viewfinder,
+            ) { meter ->
                 reportProgress(PROGRESS_METERED)
+                hold?.let { reportStage(it.estimate.metered(System.nanoTime())) }
                 val manual = supportsManualSensor(chars) && meter.exposureNs != null && meter.iso != null
 
                 fun request(plan: StackPlan?): CaptureRequest =
@@ -1012,9 +1090,8 @@ class Camera2Provider(
                             )
                         }
                         // The stream can be slower than the exposure at this size, and each frame is
-                        // aligned as it arrives (NightExposure.FRAME_PACE_NS): the countdown's first
-                        // estimate uses the slowest, so the measured pace rarely makes it longer.
-                        plannedFrameMs = maxOf(
+                        // aligned as it arrives (NightExposure.FRAME_PACE_NS).
+                        val plannedFrameMs = maxOf(
                             plan?.frameDurationNs ?: meter.exposureNs ?: 0L, minFrameDurationNs(chars, size),
                             NightExposure.FRAME_PACE_NS,
                         ) / 1_000_000
@@ -1030,7 +1107,10 @@ class Camera2Provider(
                             maybeFinish()
                             return
                         }
-                        reportStage(CaptureStage(CapturePhase.EXPOSING, remaining * plannedFrameMs))
+                        reportStage(
+                            hold?.estimate?.burst(System.nanoTime(), remaining, plannedFrameMs, received - NightExposure.UNALIGNED_FRAMES)
+                                ?: CaptureStage(CapturePhase.EXPOSING, remaining * plannedFrameMs, System.nanoTime())
+                        )
                         session.captureBurst(List(remaining) { request(plan) }, object : CameraCaptureSession.CaptureCallback() {
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                                 val ts = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
@@ -1084,7 +1164,12 @@ class Camera2Provider(
                         )
                         if (reshoot) {
                             image.close()
-                            if (round < NIGHT_PROBE_ROUNDS) probe(next, brighten * wanted, round + 1) else burst(next)
+                            if (round < NIGHT_PROBE_ROUNDS) {
+                                hold?.let { reportStage(it.estimate.testRepeated(System.nanoTime())) }
+                                probe(next, brighten * wanted, round + 1)
+                            } else {
+                                burst(next)
+                            }
                         } else {
                             stacker.addFrame(image) // closes the image
                             received++
@@ -2567,7 +2652,6 @@ class Camera2Provider(
         // Night's exposure and frame count rules are in domain/model/NightExposure.kt.
         const val NIGHT_PROBE_ROUNDS = 2 // test frames before the burst, at most
         const val PROBE_SAMPLE_STEP = 8 // luma histogram: every 8th pixel each way
-        const val AE_PINNED_FRAMES = 6 // metering: AE values unchanged this long are final
         const val STACK_EARLY_STOP_MIN_FRAMES = 3 // finishCaptureEarly still merges at least this many
         const val LONG_EXPOSURE_FRAMES_MIN = 16
         const val LONG_EXPOSURE_FRAMES_MAX = 32

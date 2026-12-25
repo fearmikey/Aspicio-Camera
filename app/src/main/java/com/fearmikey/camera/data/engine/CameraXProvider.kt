@@ -64,6 +64,7 @@ import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.CameraModes
 import com.fearmikey.camera.domain.model.LatestOnlyQueue
 import com.fearmikey.camera.domain.model.LowLightFps
+import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightViewfinder
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
@@ -165,6 +166,10 @@ class CameraXProvider(
      * null until one arrives. Zoom Enhance's Auto denoise follows it. Written on the camera thread.
      */
     @Volatile private var previewIso: Int? = null
+
+    /** Settled auto-exposure of the running viewfinder; null while it still adjusts or nothing runs. */
+    @Volatile var viewfinderMetered: NightExposure.Metered? = null
+        private set
     @Volatile private var isLowLight = false
     private var lowLightFrameCounter = 0
     private var lowLightPending = 0
@@ -2059,6 +2064,8 @@ class CameraXProvider(
 
     // CameraX captures are single-frame (multi-frame pipelines run in Camera2Provider).
     override fun setOnCaptureProgressListener(listener: (Float) -> Unit) = Unit
+    /** Hold-still captures run in Camera2Provider. */
+    override fun expectHold(touchNs: Long): com.fearmikey.camera.domain.model.CaptureStage? = null
     override fun setOnCaptureStageListener(listener: (com.fearmikey.camera.domain.model.CaptureStage) -> Unit) = Unit
     override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) = Unit
     override fun finishCaptureEarly() = Unit
@@ -2150,6 +2157,8 @@ class CameraXProvider(
             isLowLight = false
             mainExecutor.execute { lowLightListener?.invoke(false) }
         }
+        viewfinderMetered = null
+        val settling = AeSettling()
         extender.setSessionCaptureCallback(object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
                 session: android.hardware.camera2.CameraCaptureSession,
@@ -2157,6 +2166,7 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 deliveredFrames++
+                viewfinderMetered = settling.settled(result)
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
                 trackStabilization(result)

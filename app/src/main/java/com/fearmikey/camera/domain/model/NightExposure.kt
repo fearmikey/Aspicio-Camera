@@ -46,6 +46,8 @@ object NightExposure {
 
     /** A test frame is fine as it is when it asks for less than this. */
     const val PROBE_TOLERANCE = 1.3
+    /** See [meterAgrees]. */
+    const val METER_TOLERANCE = 1.12
     /** Largest correction from one test frame (4 EV): a black frame says "more", not how much. */
     const val MAX_BRIGHTEN = 16.0
     /** Test frame targets in linear light: the mean, and the 99th percentile (lamps aside). */
@@ -163,15 +165,12 @@ object NightExposure {
     const val UNALIGNED_FRAMES = 3
 
     /**
-     * Time per frame for the countdown. The first [UNALIGNED_FRAMES] frames only wait for the
-     * reference to be picked, so they come in much faster than the rest, and an estimate from them
-     * ran the countdown down to its last second at once. Until a frame after them has been merged the
-     * plan stands; then the pace is measured from there ([sinceReferenceMs] over the frames since),
-     * never faster than planned.
+     * The new session's auto-exposure meters what the viewfinder's had settled on ([viewfinder]; null:
+     * unknown), within a sixth of a stop.
      */
-    fun framePaceMs(plannedMs: Long, received: Int, sinceReferenceMs: Long): Long {
-        val measured = received - UNALIGNED_FRAMES
-        return if (measured <= 0) plannedMs else maxOf(plannedMs, sinceReferenceMs / measured)
+    fun meterAgrees(now: Metered?, viewfinder: Metered?): Boolean {
+        if (now == null || viewfinder == null) return false
+        return meteredAmount(now) / meteredAmount(viewfinder) in 1 / METER_TOLERANCE..METER_TOLERANCE
     }
 
     private fun srgbToLinear(c: Double): Double =
