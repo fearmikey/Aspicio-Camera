@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Night harness, runs its checks with known answers (checks.cpp) and then runs it on every photo in photos/ (git-ignored; sharp photos, used
 # as the ground truth). Needs cmake, a C++17 compiler, OpenCV 4 core + imgproc + photo (or
-# OpenCV_DIR), python3 with Pillow. Grayscale results go to out/ as PNG.
+# OpenCV_DIR), python3 with Pillow. Also builds night_replay, which replay.py uses. Grayscale results go to out/ as PNG.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cmake -S "$here" -B "$here/build" -DCMAKE_BUILD_TYPE=Release ${OpenCV_DIR:+-DOpenCV_DIR="$OpenCV_DIR"} > /dev/null

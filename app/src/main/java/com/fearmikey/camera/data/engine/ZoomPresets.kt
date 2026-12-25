@@ -136,6 +136,22 @@ object ZoomPresets {
         emptyList()
     }
 
+    /**
+     * Magnification of the physical lens [physicalId] behind the logical camera [cameraId], relative
+     * to its main camera; null when that can't be told. For a lens's full sensor: a crop variant
+     * counts as the longer lens it stands for.
+     */
+    fun magnificationOf(manager: CameraManager, cameraId: String, physicalId: String?): Float? = try {
+        val lenses = manager.getCameraCharacteristics(cameraId).physicalCameraIds
+            .mapNotNull { id -> lensOf(id, manager.getCameraCharacteristics(id)) }
+        val main = lenses.maxByOrNull { it.diagonal }
+        val active = lenses.firstOrNull { it.id == physicalId }
+        if (main != null && active != null) active.equivalent / main.equivalent else null
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to compare lens $physicalId: ${e.message}")
+        null
+    }
+
     private fun lensOf(id: String, chars: CameraCharacteristics): Lens? {
         val focal = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.minOrNull() ?: return null
         val physical = chars[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE] ?: return null

@@ -66,6 +66,8 @@ data class UserPreferences(
     val zoomEnhanceSupport: FeatureSupport = FeatureSupport.UNKNOWN,
     /** A quiet notification lists what changed after an update (see [WhatsNew]); on by default. */
     val whatsNewNotifications: Boolean = true,
+    /** Debug builds only: Night shots also save their frames and camera data (NightTestData); off by default. */
+    val nightTestData: Boolean = false,
 ) {
     /** Zoom Enhance is on and this phone can run it: what the capture paths go by. */
     val zoomEnhanceActive: Boolean

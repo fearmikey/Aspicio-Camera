@@ -60,6 +60,7 @@ import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.CameraModes
 import com.fearmikey.camera.domain.model.LowLightFps
+import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.NightViewfinder
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -125,6 +126,7 @@ class CameraXProvider(
     @Volatile private var focusPinned = false
     /** Long-press lock: lens position (diopters) from the latest preview frame; null until one arrives. */
     @Volatile private var pinnedFocusDistance: Float? = null
+    @Volatile private var viewfinderFocus: NightFocus.Reading? = null
     // Camera thread only (logPortraitLens).
     private var lensLogDistance = -1f
     private var lensLogState = -2
@@ -237,6 +239,7 @@ class CameraXProvider(
         val cameraChanged = cameraSelector != lastCameraSelector || lifecycleOwner !== lastLifecycleOwner
         lastLifecycleOwner = lifecycleOwner
         lastSurfaceProvider = surfaceProvider
+        if (lastCameraSelector != cameraSelector) viewfinderFocus = null
         lastCameraSelector = cameraSelector
         this.meteringPointProvider = meteringPointProvider
 
@@ -1647,6 +1650,7 @@ class CameraXProvider(
                 deliveredFrames++
                 sessionGate.frame(session)
                 trackPinnedFocus(result)
+                NightFocusReader.read(result).takeIf { it.state == NightFocus.State.FOCUSED }?.let { viewfinderFocus = it }
                 sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }
                 if (currentMode == CameraMode.PORTRAIT) logPortraitLens(result)
                 result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY]?.let { iso ->
@@ -1926,6 +1930,9 @@ class CameraXProvider(
      * (HybridCaptureEngine hands it to Camera2Provider); null without a lock.
      */
     fun lockedFocusDistance(): Float? = if (focusPinned) pinnedFocusDistance else null
+
+    /** The last time the viewfinder was in focus, for a Night burst whose own autofocus finds nothing (NightFocus). */
+    fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus
 
     /**
      * Forgets what a tap or long-press held, drops its pending result and unfreezes exposure.

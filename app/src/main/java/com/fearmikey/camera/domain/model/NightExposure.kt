@@ -18,15 +18,22 @@ import kotlin.math.sqrt
  *  - Brightness goes into exposure time first: up to the hand-holdable time, and in the dark
  *    (where the gain would pass [LONG_FRAME_ISO]) up to [longestFrameNs]. The rest is ISO, then
  *    the ISP's post-RAW boost, then a gain applied when the stack is merged.
- *  - The burst is planned to take about [BURST_BUDGET_NS]: frames are aligned as they arrive,
- *    which takes about [FRAME_PACE_NS] each, so more short frames only make the capture longer.
+ *  - The burst is planned to take about [BURST_BUDGET_NS], and up to [DARK_BURST_BUDGET_NS] where
+ *    light is so short that even the longest frames need a very high gain: frames are aligned as
+ *    they arrive, which takes about [FRAME_PACE_NS] each, so more short frames only make the
+ *    capture longer. [Plan.burstNs] is how long the phone has to be held still.
  */
 object NightExposure {
     const val FRAMES_MIN = 6
     const val FRAMES_MAX = 12 // very dark scenes
+    /** Where light is short (see [DARK_BURST_BUDGET_NS]): as many as the merge holds (night::kMaxFrames). */
+    const val FRAMES_MAX_DARK = 16
     const val VERY_DARK_ISO_SECONDS = 400.0
     /** Planned time for the burst: how long the phone has to be held still. */
     const val BURST_BUDGET_NS = 3_000_000_000L
+    /** The same where the longest frames still need more gain than [SHORT_OF_LIGHT_ISO]: only more light helps there. */
+    const val DARK_BURST_BUDGET_NS = 6_000_000_000L
+    const val SHORT_OF_LIGHT_ISO = 6_400.0
     /** Time per frame the pipeline needs at least (sensor readout + alignment of a 12 MP frame). */
     const val FRAME_PACE_NS = 250_000_000L
     /** At most this many times the metered exposure time (bright scenes keep short frames). */
@@ -75,6 +82,11 @@ object NightExposure {
         val hasOis: Boolean,
         /** Shortest frame duration of the capture stream at the stack's size. */
         val minFrameNs: Long,
+        /**
+         * Magnification of the lens that is really in use (1 = the main camera), null if unknown. In
+         * the dark a phone shoots 5x as a crop of its main camera.
+         */
+        val lensZoom: Float? = null,
     )
 
     /** Converged (or pinned) auto-exposure. [boost] 100 = none. */
@@ -89,6 +101,8 @@ object NightExposure {
         /** Most the merge may brighten: up to [MAX_MERGED_SENSITIVITY] in total, never less than [digitalGain]. */
         val maxMergeGain: Float,
         val frames: Int,
+        /** Planned length of the burst: how long the phone has to be held still (for the countdown). */
+        val burstNs: Long,
     )
 
     /** Metered exposure "amount" in ns x ISO, with the ISP's post-RAW gain folded in. */
@@ -100,10 +114,19 @@ object NightExposure {
      * 1x): OIS holds the image still within the frame and alignment takes care of the drift
      * between frames. Zoomed in it falls with the square root of the zoom: strictly by the zoom a
      * dark 5x photo had 1/11 s frames, a fifth of what Pixel Camera used for the same scene.
+     * What counts is the lens: a crop of the main camera has pixels as coarse as at 1x, so shake
+     * costs it no more detail than there, and it gets the 1x time.
      * Without it every frame is smeared by hand shake, so only twice the limit.
      */
-    fun longestFrameNs(limits: Limits): Long =
-        if (limits.hasOis) maxOf(limits.handheldMaxNs, (limits.handheldMax1xNs / sqrt(limits.zoom.coerceAtLeast(1f))).toLong()) * 8 / 3 else limits.handheldMaxNs * 2
+    fun longestFrameNs(limits: Limits): Long {
+        val zoom = limits.zoom.coerceAtLeast(1f)
+        val lens = (limits.lensZoom ?: zoom).coerceIn(1f, zoom)
+        return if (limits.hasOis) {
+            maxOf(limits.handheldMaxNs, (limits.handheldMax1xNs / sqrt(lens)).toLong()) * 8 / 3
+        } else {
+            (if (limits.lensZoom == null) limits.handheldMaxNs else maxOf(limits.handheldMaxNs, (limits.handheldMax1xNs / lens).toLong())) * 2
+        }
+    }
 
     /**
      * [brighten]: how much brighter than the metered exposure the frames have to be (1 while
@@ -137,16 +160,51 @@ object NightExposure {
         // Darker scenes get more frames (averaging N cuts the noise by sqrt(N)), as far as the
         // time budget allows.
         val isoSeconds = amount / 1e9
+        val shortOfLight = target / exposure > SHORT_OF_LIGHT_ISO && exposure >= longestFrameNs(limits)
         val wanted = when {
+            shortOfLight -> FRAMES_MAX_DARK
             isoSeconds >= VERY_DARK_ISO_SECONDS -> FRAMES_MAX
             isoSeconds >= 150 -> 10
             isoSeconds >= 50 -> 8
             else -> FRAMES_MIN
         }
         val pace = maxOf(exposure, limits.minFrameNs, FRAME_PACE_NS)
-        val frames = minOf(wanted, (BURST_BUDGET_NS / pace).toInt()).coerceAtLeast(FRAMES_MIN)
-        return Plan(exposure, iso, boost, digitalGain.toFloat(), maxMergeGain.toFloat(), frames)
+        val budget = if (shortOfLight) DARK_BURST_BUDGET_NS else BURST_BUDGET_NS
+        val frames = minOf(wanted, (budget / pace).toInt()).coerceAtLeast(FRAMES_MIN)
+        return Plan(exposure, iso, boost, digitalGain.toFloat(), maxMergeGain.toFloat(), frames, burstNs = frames * pace)
     }
+
+    /**
+     * How much of [planned] (ns x ISO, boost included) the camera [delivered], when it falls short
+     * of it (a lens may not reach the gain the camera lists); 1 when it did as asked. The merge may
+     * make up for the rest.
+     */
+    fun shortfall(planned: Double, delivered: Double?): Double {
+        if (delivered == null || delivered <= 0.0 || planned <= 0.0) return 1.0
+        val share = delivered / planned
+        return if (share < DELIVERED_AS_ASKED) share.coerceAtLeast(1.0 / MAX_MERGE_GAIN) else 1.0
+    }
+
+    /** Rounding and quantized gains stay well above this. */
+    private const val DELIVERED_AS_ASKED = 0.85
+
+    /**
+     * A slow phone aligns frames slower than planned: past [FRAMES_MAX] frames the burst ends once
+     * it has taken longer than [DARK_BURST_BUDGET_NS].
+     */
+    fun isEnough(received: Int, elapsedMs: Long): Boolean =
+        received >= FRAMES_MAX && elapsedMs >= DARK_BURST_BUDGET_NS / 1_000_000
+
+    /**
+     * Whether auto-exposure is stuck at its limit: [unchanged] results in a row were the same, and
+     * it isn't simply that it has not started ([moved]: the values have changed at all, out of
+     * [results] so far).
+     */
+    fun isPinned(unchanged: Int, moved: Boolean, results: Int): Boolean =
+        unchanged >= PINNED_RESULTS && (moved || results >= PINNED_FROM_START)
+
+    private const val PINNED_RESULTS = 6
+    private const val PINNED_FROM_START = 12
 
     /**
      * How much brighter the frames should be, from a test frame's 8-bit luma [histogram] (256

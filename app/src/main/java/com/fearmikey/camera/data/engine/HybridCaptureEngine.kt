@@ -98,6 +98,8 @@ class HybridCaptureEngine(
         }
         // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
         camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
+        // Night's own autofocus may find nothing in the dark: then the viewfinder's focus counts.
+        camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
         // Release the device for direct Camera2 access, then always restore CameraX. The restart
         // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
         cameraXProvider.unbind()

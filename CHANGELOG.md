@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Improved
 
-- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
+- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. A small lit part in a black room (sunlight at a curtain's edge) is now merged from all frames instead of one or two, comes out bright and smooth, and the black around it stays black. Where light is that short the phone asks you to hold still for up to about 5 seconds. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
 
 ### Fixed
