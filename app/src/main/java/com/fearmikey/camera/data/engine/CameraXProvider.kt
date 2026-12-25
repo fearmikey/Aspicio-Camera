@@ -170,12 +170,8 @@ class CameraXProvider(
      */
     @Volatile private var previewIso: Int? = null
 
-    /** Settled auto-exposure of the running viewfinder; null while it still adjusts or nothing runs. */
-    @Volatile var viewfinderMetered: NightExposure.Metered? = null
-        private set
-
-    /** The physical lens the viewfinder was on last; null when the camera doesn't say. */
-    @Volatile var viewfinderLens: String? = null
+    /** What the running viewfinder's newest frame was shot with; null when nothing runs. */
+    @Volatile var viewfinderReading: ViewfinderReading? = null
         private set
     private val autoNight = AutoNight()
     private var lowLightFrameCounter = 0
@@ -2161,9 +2157,8 @@ class CameraXProvider(
         if (!monitor && autoNight.reset()) {
             mainExecutor.execute { lowLightListener?.invoke(false) }
         }
-        viewfinderMetered = null
-        viewfinderLens = null
-        val settling = AeSettling()
+        viewfinderReading = null
+        val readings = ViewfinderReading.Tracker()
         extender.setSessionCaptureCallback(object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
                 session: android.hardware.camera2.CameraCaptureSession,
@@ -2171,12 +2166,11 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 deliveredFrames++
-                viewfinderMetered = settling.settled(result)
+                val reading = readings.update(result)
+                viewfinderReading = reading
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
-                val focus = NightFocusReader.read(result)
-                viewfinderLens = focus.lens
-                if (focus.state == NightFocus.State.FOCUSED) viewfinderFocus = focus
+                if (reading.focus.state == NightFocus.State.FOCUSED) viewfinderFocus = reading.focus
                 trackStabilization(result)
                 traceZoom(request, result)
                 sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }

@@ -25,6 +25,9 @@ namespace night {
 void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, const NoiseCurve& noise, cv::Mat& rgbOut, Log& log,
                   bool reduced = false);
 
+// cv::warpAffine (INTER_CUBIC, WARP_INVERSE_MAP, BORDER_REFLECT) for CV_8UC3, faster; within one level of it.
+void moveCubic(const cv::Mat& img, const cv::Matx23d& map, cv::Mat& out);
+
 // Finishes a Long exposure burst: see NightPipeline.cpp. Releases [sum] and [peak].
 void longExposureMerge(cv::Mat& sum, cv::Mat& peak, int frames, double gain, cv::Mat& rgbOut, Log& log);
 
@@ -57,6 +60,8 @@ public:
     int frames = 0;
     // mutable: also what const helpers have to say about a frame.
     mutable Log log;
+    // Night: where the merge's time goes.
+    mutable StageTimes times;
 
     // Night (NightMerge.hpp): the first kReferenceCandidates frames wait in `pending` until the
     // sharpest of them is picked as the reference; then they and every later frame are
