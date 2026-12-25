@@ -142,6 +142,9 @@ class Camera2Provider(
      */
     @Volatile private var stackStopper: (() -> Unit)? = null
 
+    /** Tells the running stack that the camera is gone (set by captureStack while it runs). Background thread. */
+    private var cameraLost: ((Exception) -> Unit)? = null
+
     // Recording state (Slow motion, Time lapse). Only touched on the background thread: start,
     // stop, pause and abort are all posted there, so a stop can't race a start that is still
     // opening the camera.
@@ -225,13 +228,18 @@ class Camera2Provider(
 
                 override fun onDisconnected(camera: CameraDevice) {
                     camera.close()
-                    if (cameraDevice == camera) cameraDevice = null
+                    if (cameraDevice == camera) {
+                        cameraDevice = null
+                        cameraLost?.invoke(Exception("Camera taken by another app"))
+                    }
                 }
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     if (cameraDevice == camera) cameraDevice = null
-                    onError(Exception("Camera open error: $error"))
+                    val e = Exception("Camera open error: $error")
+                    cameraLost?.invoke(e)
+                    onError(e)
                 }
             }, backgroundHandler)
         } catch (e: Exception) {
@@ -1049,6 +1057,7 @@ class Camera2Provider(
         val live = attachRecordingPreview(liveViewSize(chars, size), chars)
         val cleanup = {
             stackStopper = null
+            cameraLost = null
             reader.close()
             warmup.release()
             texture.release()
@@ -1116,8 +1125,8 @@ class Camera2Provider(
                 } else {
                     onError(Exception("Failed to save ${kind.label.lowercase()} photo"))
                 }
-            } catch (e: Exception) {
-                onError(e)
+            } catch (e: Throwable) { // also out of memory: the full-size picture is made here
+                onError(e as? Exception ?: Exception("${kind.label}: photo not finished", e))
             } finally {
                 cleanup()
             }
@@ -1168,6 +1177,19 @@ class Camera2Provider(
             expected = (received + dropped).coerceAtLeast(STACK_EARLY_STOP_MIN_FRAMES).coerceAtMost(expected)
             Log.i(TAG, "${kind.label}: finishing early with $expected frames ($received received)")
             maybeFinish()
+        }
+
+        // No more frames will come, but those that did are handled by now (same thread, in order):
+        // they make the photo. Without any, the capture ends here and not at the timeout.
+        cameraLost = lost@{ e ->
+            if (done) return@lost
+            Log.w(TAG, "${kind.label}: camera lost with $received of $expected frames", e)
+            if (received == 0) {
+                fail(e)
+            } else {
+                expected = received + dropped
+                maybeFinish()
+            }
         }
 
         // runCapture's timeout closes the camera, after which no more frames arrive: free the
