@@ -18,6 +18,7 @@ import android.util.Log
 import android.widget.Toast
 import com.fearmikey.camera.BuildConfig
 import com.fearmikey.camera.data.engine.processing.isFullRange
+import com.fearmikey.camera.domain.model.NightTestSeries
 import com.fearmikey.camera.domain.model.NightTestZip
 import com.fearmikey.camera.domain.model.UserPreferences
 import java.io.ByteArrayOutputStream
@@ -47,13 +48,17 @@ class NightTestData private constructor(private val context: Context, private va
     private var rawOut: java.io.FileOutputStream? = null
     private var buffer: ByteArray? = null
     private val timestamps = ArrayList<Long>()
+    private val seriesRaw = File(context.cacheDir, "$name.series.raw.tmp")
+    private var seriesOut: java.io.FileOutputStream? = null
+    private var seriesCrops: List<Pair<String, NightTestSeries.Crop>> = emptyList()
+    private val seriesEntries = ArrayList<String>()
     private val info = StringBuilder()
     private var zip: NightTestZip? = null // worker thread
     private var copyMs = 0L
     @Volatile private var failed = false
 
     init {
-        note("Aspicio Camera ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Night test data, format 1")
+        note("Aspicio Camera ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Night test data, format 2")
         note("device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}, build ${Build.ID}")
         value("width", width)
         value("height", height)
@@ -86,6 +91,37 @@ class NightTestData private constructor(private val context: Context, private va
         }
     }
 
+    /**
+     * The picture of a [NightTestSeries] step: only two crops of it, the middle and the place with the most
+     * detail in the photo's last frame. Doesn't close [image].
+     */
+    fun seriesPicture(index: Int, step: NightTestSeries.Step, image: Image, result: CaptureResult, arrived: Boolean, tookMs: Long) {
+        if (failed) return
+        guarded("series $index") {
+            val out = seriesOut ?: seriesRaw.outputStream().also {
+                seriesOut = it
+                val last = buffer
+                seriesCrops = listOfNotNull(
+                    "center" to NightTestSeries.centerCrop(width, height),
+                    last?.let { luma -> "detail" to NightTestSeries.detailCrop(luma, width, height) },
+                )
+                seriesCrops.forEach { (name, c) -> value("series_crop.$name", "${c.x},${c.y},${c.width},${c.height}") }
+            }
+            val (y, u, v) = image.planes
+            for ((name, crop) in seriesCrops) {
+                out.write(NightTestZip.packCrop(y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride, crop))
+                seriesEntries += "series_%02d_%s.i420d".format(index, name)
+            }
+            value(
+                "series.%02d".format(index),
+                "kind=${step.kind.name.lowercase()} label=${step.label} wanted_dpt=${step.focus} focus_dpt=${result[CaptureResult.LENS_FOCUS_DISTANCE]} arrived=$arrived " +
+                    "lens_state=${result[CaptureResult.LENS_STATE]} af_state=${result[CaptureResult.CONTROL_AF_STATE]} noise_reduction=${result[CaptureResult.NOISE_REDUCTION_MODE]} " +
+                    "edge=${result[CaptureResult.EDGE_MODE]} exposure_ns=${result[CaptureResult.SENSOR_EXPOSURE_TIME]} iso=${result[CaptureResult.SENSOR_SENSITIVITY]} took_ms=$tookMs",
+            )
+            result("series $index", result)
+        }
+    }
+
     /** The camera's own account of a frame. */
     fun result(label: String, result: CaptureResult) = guarded("result") {
         note(
@@ -103,10 +139,18 @@ class NightTestData private constructor(private val context: Context, private va
                 "crop" to result[CaptureResult.SCALER_CROP_REGION],
                 "focus_dpt" to result[CaptureResult.LENS_FOCUS_DISTANCE],
                 "lens_state" to result[CaptureResult.LENS_STATE],
+                "focus_range" to result[CaptureResult.LENS_FOCUS_RANGE]?.let { "${it.first}/${it.second}" },
                 "af_mode" to result[CaptureResult.CONTROL_AF_MODE],
                 "af_state" to result[CaptureResult.CONTROL_AF_STATE],
                 "ae_mode" to result[CaptureResult.CONTROL_AE_MODE],
                 "ae_state" to result[CaptureResult.CONTROL_AE_STATE],
+                "awb_mode" to result[CaptureResult.CONTROL_AWB_MODE],
+                "awb_state" to result[CaptureResult.CONTROL_AWB_STATE],
+                "color_mode" to result[CaptureResult.COLOR_CORRECTION_MODE],
+                "color_gains" to result[CaptureResult.COLOR_CORRECTION_GAINS]?.let { "%.3f/%.3f/%.3f/%.3f".format(Locale.US, it.red, it.greenEven, it.greenOdd, it.blue) },
+                "color_matrix" to result[CaptureResult.COLOR_CORRECTION_TRANSFORM]?.let { m ->
+                    (0..8).joinToString("/") { "%.3f".format(Locale.US, m.getElement(it % 3, it / 3).toFloat()) }
+                },
                 "ois" to result[CaptureResult.LENS_OPTICAL_STABILIZATION_MODE],
                 "noise_reduction" to result[CaptureResult.NOISE_REDUCTION_MODE],
                 "edge" to result[CaptureResult.EDGE_MODE],
@@ -145,6 +189,7 @@ class NightTestData private constructor(private val context: Context, private va
         guarded("finish") {
             event("done; copying the frames for this recording took $copyMs ms")
             rawOut?.close()
+            seriesOut?.close()
             onWorker(::compress)
             onWorker(::publish)
         }
@@ -162,6 +207,18 @@ class NightTestData private constructor(private val context: Context, private va
             }
         }
         raw.delete()
+        if (seriesEntries.isNotEmpty()) {
+            seriesRaw.inputStream().use { from ->
+                seriesEntries.forEachIndexed { i, entry ->
+                    val crop = seriesCrops[i % seriesCrops.size].second
+                    val picture = ByteArray(NightTestZip.i420Size(crop.width, crop.height))
+                    var at = 0
+                    while (at < picture.size) at += from.read(picture, at, picture.size - at).also { check(it > 0) { "$entry is cut off" } }
+                    out.add(entry, checkNotNull(NightTestZip.encode(picture, crop.width, crop.height, Int.MAX_VALUE)))
+                }
+            }
+        }
+        seriesRaw.delete()
         photo?.let { out.add("photo.jpg", it) }
     }
 
@@ -217,6 +274,8 @@ class NightTestData private constructor(private val context: Context, private va
                     temp.delete()
                     runCatching { rawOut?.close() }
                     raw.delete()
+                    runCatching { seriesOut?.close() }
+                    seriesRaw.delete()
                 }
             }
         }

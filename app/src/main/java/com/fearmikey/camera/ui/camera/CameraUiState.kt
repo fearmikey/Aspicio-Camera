@@ -185,7 +185,7 @@ data class CameraUiState(
 
     /** The shutter is a stop button: the hold-still capture can still be finished early. */
     val canFinishCaptureEarly: Boolean
-        get() = isHoldStillCapture && captureStage?.phase != CapturePhase.PROCESSING
+        get() = isHoldStillCapture && captureStage?.phase?.exposed != true
 
     /** A slow multi-frame capture holds the camera: no mode changes, Back is swallowed. */
     val isSlowCapture: Boolean

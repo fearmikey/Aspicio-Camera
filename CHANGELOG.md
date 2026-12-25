@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Night: when the camera has to focus again for the photo, the lens now stays exactly where autofocus put it. Before, it was sent to the distance that was read, which could still be changing.
+- Night after zooming to another lens: the photo no longer takes over the white balance of the lens before.
 - Auto Night no longer stays on in a room that is light enough for an ordinary, instant photo. After zooming in on something dark and back out it could keep the moon on the shutter, and the next photo took seconds. It now judges the light again after every zoom and switches off sooner when it gets lighter. Night mode itself always takes a Night photo, as before.
 - Night and Long exposure: opening another camera app before the photo is finished no longer loses it. It is made from the pictures taken so far; before, the screen could stay on "Hold still" for up to 30 seconds and the photo was gone.
 - Night, Long exposure and Zoom Enhance burst photos had too much contrast: the darkest tones turned black and the brightest white. They now keep the brightness the camera recorded.
