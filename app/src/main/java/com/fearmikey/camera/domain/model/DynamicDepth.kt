@@ -137,10 +137,10 @@ $items          </rdf:Seq>
 """
     }
 
-    /** A standard XMP packet whose only content is [attributes] (with their namespaces). */
-    private fun standardXmp(attributes: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
+    /** A standard XMP packet with only these [attributes] and [elements] (with their namespaces). */
+    private fun standardXmp(attributes: String, elements: String): String = """<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP">
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-    <rdf:Description rdf:about="" $attributes/>
+    <rdf:Description rdf:about="" $attributes>$elements</rdf:Description>
   </rdf:RDF>
 </x:xmpmeta>
 """
@@ -160,7 +160,7 @@ $items          </rdf:Seq>
         val guid = guid(extended)
         val link = "xmlns:xmpNote=\"http://ns.adobe.com/xmp/note/\" xmpNote:HasExtendedXMP=\"$guid\""
         val out = ByteArrayOutputStream(extended.size + 1024)
-        out.write(standardXmpSegment(listOfNotNull(link, type?.xmpAttributes()).joinToString(" ")))
+        out.write(standardXmpSegment(link, type?.xmpElement().orEmpty()))
         val extHeader = XMP_EXTENSION_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + guid.toByteArray(Charsets.US_ASCII)
         val chunk = EXTENDED_MAX_SEGMENT - extHeader.size - 8
         var offset = 0
@@ -205,8 +205,8 @@ $items          </rdf:Seq>
     private fun num(v: Double) = String.format(Locale.US, "%.6f", v)
 
     /** The APP1 segment with [standardXmp]. */
-    internal fun standardXmpSegment(attributes: String): ByteArray = ByteArrayOutputStream().also {
-        writeSegment(it, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), standardXmp(attributes).toByteArray(Charsets.UTF_8))
+    internal fun standardXmpSegment(attributes: String = "", elements: String = ""): ByteArray = ByteArrayOutputStream().also {
+        writeSegment(it, 0xE1, XMP_HEADER.toByteArray(Charsets.US_ASCII) + byteArrayOf(0), standardXmp(attributes, elements).toByteArray(Charsets.UTF_8))
     }.toByteArray()
 
     private fun writeSegment(out: ByteArrayOutputStream, marker: Int, header: ByteArray, payload: ByteArray) {

@@ -30,14 +30,22 @@ class PhotoTypeTest {
         .newDocumentBuilder().parse(xml.byteInputStream())
         .getElementsByTagNameNS("http://www.w3.org/1999/02/22-rdf-syntax-ns#", "Description").item(0) as Element
 
+    /** The entries of the type list of a packet: `SpecialTypeID` > `Bag` > `li`. */
+    private fun types(d: Element): List<String> {
+        val rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        val property = d.getElementsByTagNameNS(gcamera, "SpecialTypeID").item(0) as Element? ?: return emptyList()
+        val items = (property.getElementsByTagNameNS(rdf, "Bag").item(0) as Element).getElementsByTagNameNS(rdf, "li")
+        return List(items.length) { items.item(it).textContent }
+    }
+
     @Test
     fun nightPhotoNamesItsTypeAndKeepsEverythingElse() {
         val photo = bytes(0xFF, 0xD8) + exif + rest
         val out = withMetadata(photo, PhotoType.NIGHT)!!
-        // The ID Google Photos looks for (checked with Google Photos 7.67).
+        // The ID Google Photos looks for (checked with Google Photos 7.67 and 8.4), as the list Pixel Camera reads.
         assertEquals(
-            "com.google.android.apps.camera.gallery.specialtype.SpecialType-NIGHT",
-            description(packets(out).single()).getAttributeNS(gcamera, "SpecialTypeID"),
+            listOf("com.google.android.apps.camera.gallery.specialtype.SpecialType-NIGHT"),
+            types(description(packets(out).single())),
         )
         // Right behind the EXIF; without that segment it is the same file.
         val head = 2 + exif.size
@@ -51,10 +59,10 @@ class PhotoTypeTest {
         val photo = bytes(0xFF, 0xD8) + exif + rest
         val item = bytes(0xFF, 0xD8, 7, 0xFF, 0xD9)
         val d = description(packets(withMetadata(photo, PhotoType.PORTRAIT, item, item)!!).single())
-        assertEquals(PhotoType.PORTRAIT.specialTypeId, d.getAttributeNS(gcamera, "SpecialTypeID"))
+        assertEquals(listOf(PhotoType.PORTRAIT.specialTypeId), types(d))
         assertEquals(32, d.getAttributeNS("http://ns.adobe.com/xmp/note/", "HasExtendedXMP").length)
         val plain = description(packets(withMetadata(photo, null, item, item)!!).single())
-        assertTrue(plain.getAttributeNS(gcamera, "SpecialTypeID").isEmpty())
+        assertTrue(types(plain).isEmpty())
     }
 
     @Test
