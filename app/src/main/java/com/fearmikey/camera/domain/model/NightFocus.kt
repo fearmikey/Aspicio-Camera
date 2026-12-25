@@ -17,6 +17,29 @@ object NightFocus {
 
     data class Choice(val distance: Float?, val fromViewfinder: Boolean)
 
+    /** How the lens is kept in place during the burst. */
+    enum class Hold {
+        /** Sent to a position in diopters. On many lenses that is only roughly the position that was read. */
+        DISTANCE,
+
+        /** Continuous autofocus is locked where it is (AF trigger, at once when it is in focus). */
+        LOCK,
+
+        /** Autofocus after a tap is locked already. */
+        LOCKED,
+    }
+
+    /**
+     * After metering in the burst's own session ([metered]: how that ended) the lens stays where autofocus put it: it may
+     * still have been moving when its position was read, and a position isn't exact.
+     * Only without focus, or with one from elsewhere ([lockedByUser]: a long press), it is sent to a distance.
+     */
+    fun hold(metered: Reading?, choice: Choice, tapped: Boolean, lockedByUser: Boolean): Hold = when {
+        metered?.state != State.FOCUSED || choice.fromViewfinder || lockedByUser -> Hold.DISTANCE
+        tapped -> Hold.LOCKED
+        else -> Hold.LOCK
+    }
+
     /**
      * Lens position to shoot with right away, null when the viewfinder has none to offer. [now]: its
      * newest frame, [last]: the last time it was in focus. After a tap ([tapped]) only the focus on the

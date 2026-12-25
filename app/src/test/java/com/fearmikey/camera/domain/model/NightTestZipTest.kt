@@ -56,6 +56,14 @@ class NightTestZipTest {
             val out = ByteArray(data.size)
             NightTestZip.pack(y, u, v, stride, stride, step, width, height, out)
             assertArrayEquals("pixel stride $step", data, out)
+            val crop = NightTestSeries.Crop(10, 6, 24, 16)
+            val part = NightTestZip.packCrop(y, u, v, stride, stride, step, crop)
+            assertEquals(NightTestZip.i420Size(24, 16), part.size)
+            for (r in 0 until 16) for (c in 0 until 24) assertEquals(data[(r + 6) * width + c + 10], part[r * 24 + c])
+            for (r in 0 until 8) for (c in 0 until 12) {
+                assertEquals(data[luma + (r + 3) * width / 2 + c + 5], part[24 * 16 + r * 12 + c])
+                assertEquals(data[luma + chroma + (r + 3) * width / 2 + c + 5], part[24 * 16 + 96 + r * 12 + c])
+            }
         }
     }
 

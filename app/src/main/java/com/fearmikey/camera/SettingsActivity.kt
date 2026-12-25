@@ -423,7 +423,7 @@ fun SettingsList(
                 )
                 SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
                 if (BuildConfig.DEBUG) {
-                    SettingsItem(Icons.Outlined.BugReport, "Save Night test data", "Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 60 MB) in Download/Aspicio. No location. Night shots take a little longer.", prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
+                    SettingsItem(Icons.Outlined.BugReport, "Save Night test data", "Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 80 MB) in Download/Aspicio. After the photo it takes about 12 test pictures with other focus and noise settings: keep the phone still until \"Processing\" shows. No location.", prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
                 }
             }
         }

@@ -99,8 +99,8 @@ data class NightHoldTiming(
 }
 
 /**
- * The last [KEPT] captures per camera, start and light. What to expect is their median, so one odd capture
- * (a busy phone, a slow focus) doesn't change the next countdown. Not thread-safe.
+ * The last [KEPT] captures per camera, start and light. What to expect is their median (of two the
+ * faster), so one odd capture (a busy phone, a slow focus) doesn't change the next countdown. Not thread-safe.
  */
 class NightHoldHistory(stored: Map<String, String> = emptyMap()) {
     private val captures = HashMap<String, List<NightHoldTiming>>()
@@ -138,7 +138,7 @@ class NightHoldHistory(stored: Map<String, String> = emptyMap()) {
 
     private fun middle(values: List<Double>): Double {
         val s = values.sorted()
-        return (s[(s.size - 1) / 2] + s[s.size / 2]) / 2
+        return s[(s.size - 1) / 2]
     }
 
     private fun key(camera: String, start: NightStart, light: SceneLight) = "$camera/$start/$light"
