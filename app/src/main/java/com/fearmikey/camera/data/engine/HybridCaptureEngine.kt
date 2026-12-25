@@ -155,11 +155,11 @@ class HybridCaptureEngine(
         cameraXProvider.unbind()
         camera2Provider.captureZoomBurst(
             shot.digitalZoom,
-            onCaptured = { merger ->
+            onCaptured = { merger, photo ->
                 onMain {
                     zoomBurstFailures = 0
                     cameraXProvider.restore()
-                    cameraXProvider.finishZoomBurst(merger, shot, onSuccess, onError)
+                    cameraXProvider.finishZoomBurst(merger, photo, shot, onSuccess, onError)
                 }
             },
             onError = { error ->
@@ -273,6 +273,7 @@ class HybridCaptureEngine(
     override fun getSlowMotionFrameRates(): List<Int> = camera2Provider.getSlowMotionFrameRates()
 
     override fun deliveredFrames(): Long = cameraXProvider.deliveredFrames()
+    override val recordingCrop get() = cameraXProvider.recordingCrop
 
     override fun pauseVideo() {
         if (slowMoActive) camera2Provider.pauseVideo() else cameraXProvider.pauseVideo()
@@ -308,6 +309,8 @@ class HybridCaptureEngine(
         cameraXProvider.setProMode(enabled)
         camera2Provider.setProMode(enabled)
     }
+
+    override fun setZoomMoving(moving: Boolean) = cameraXProvider.setZoomMoving(moving)
 
     override fun setZoom(ratio: Float) {
         cameraXProvider.setZoom(ratio)

@@ -24,20 +24,40 @@ Compared against the truth, after registering each result to it to sub-pixel pre
 | single+AI | today's Zoom Enhance (network input at 1/zoom of the photo) |
 | burst+AI x1 / x1.5 | the merge through Zoom Enhance with the network input at 1x / 1.5x the single photo's |
 
+## Realistic bursts: handheld.py
+
+`burst.py`'s motion is gentle (a few sensor pixels, whole-frame shifts) and it scores a merge that
+is stretched from a small frame. It showed the first merge ahead of a single photo while real 10x
+photos came out smeared. `handheld.py` works on full 4080x3072 frames with what a hand and a scene
+really do: a smooth sway of 500 (10x) to 3000 (60x) photo pixels per second, 0.5 deg/s of roll,
+rolling shutter, blur inside each frame, noise on the raw samples, and in the `-mover` cases a
+person-sized object that moves by itself. `sensor` is how many photo pixels one sensor pixel
+covers (1 = the photo is full of real detail, as at 10x on a 48 MP 5x telephoto) and `digital` is
+the zoom the app believes in. These are assumptions, not measurements of a phone.
+
+Results are registered to the truth with an affine fit and scored outside the moving object's
+path: PSNR, SSIM, LPIPS on the four busiest 512 px crops, the share of the truth's fine detail that
+is present (1 = all of it), and how much of the fine detail is real (its correlation with the
+truth). Streaks raise the fourth number and lower the fifth, so never judge by sharpness alone.
+
+`--old <binary>` adds the results of a `zoom_burst` built from the code before a change (build this
+folder in a checkout of it). Crop sheets go to `out/<photo>_<case>_sheet.png`.
+
 ## Run
 
 ```sh
 tools/zoom-burst-harness/run.sh                      # photos/*.jpg|png + a synthetic chart
 tools/zoom-burst-harness/run.sh --zoom 4,6,8 --noise day,dim --size 1600x1200
+tools/zoom-burst-harness/run.sh handheld --cases 10x,10x-mover,d2 --mover person.jpg --old ../old/build/zoom_burst
 ```
 
 Needs cmake, a C++17 compiler, OpenCV 4 core + imgproc (`libopencv-dev`, or `OpenCV_DIR`),
 ONNX Runtime 1.32.0 (`pip install onnxruntime==1.32.0`, or `ORT_LIBRARY`) with the headers the
 app's build unpacks (`./gradlew :app:unpackOnnxRuntime`, or `ORT_INCLUDE_DIR`), and python3
-with Pillow and NumPy. Put sharp test photos (public-domain or your own; they are git-ignored
+with Pillow and NumPy (`handheld.py` also needs opencv-python, and torch + lpips for LPIPS). Put sharp test photos (public-domain or your own; they are git-ignored
 and never committed) in `photos/`. Timings use 4 OpenCV threads like the app
 (`ZOOM_BURST_THREADS`); the network uses its own 4 (ZoomEnhanceNet.cpp).
 
 `zoom_burst merge <out.ppm> <gridW> <gridH> <crop> <sharpen> <frame.ppm>...` and
-`zoom_burst enhance <model.onnx> <in.ppm> <inW> <inH> <outW> <outH> <denoise> <out.ppm>` can
+`zoom_burst enhance <model.onnx> <in.ppm> <inW> <inH> <outW> <outH> <denoise> <out.ppm> [keepSigma]` can
 also be run on their own (P6 PPM in and out).

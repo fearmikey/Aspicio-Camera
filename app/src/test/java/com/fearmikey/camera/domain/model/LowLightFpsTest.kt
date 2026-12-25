@@ -73,4 +73,11 @@ class LowLightFpsTest {
         // A fresh run is needed again.
         assertFalse(fps.update(sixtieth, 3200))
     }
+
+    @Test
+    fun waitsUntilTheZoomRests() {
+        assertFalse(LowLightFps.zoomSettled(nowMs = 1_000, lastZoomChangeMs = 990))
+        assertFalse(LowLightFps.zoomSettled(nowMs = 1_000, lastZoomChangeMs = 501))
+        assertTrue(LowLightFps.zoomSettled(nowMs = 1_000, lastZoomChangeMs = 500))
+    }
 }

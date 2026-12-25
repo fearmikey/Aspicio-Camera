@@ -45,6 +45,7 @@ import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.HdrBracket
@@ -61,6 +62,7 @@ import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.ZoomBurst
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -97,7 +99,7 @@ class Camera2Provider(
     @Volatile private var isProMode = false
     private var currentPrefs: UserPreferences = UserPreferences()
     private var currentCameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-    private var currentZoomRatio: Float = 1.0f
+    @Volatile private var currentZoomRatio: Float = 1.0f
     private var targetRotation: Int = Surface.ROTATION_0
     private var exposureIndex: Int = 0
     /** Visible viewfinder width / height (setViewfinderAspectRatio); null until measured. */
@@ -1157,42 +1159,52 @@ class Camera2Provider(
 
     /**
      * Zoom Enhance's burst (multi-frame super-resolution, see [ZoomBurst]): meters on an
-     * offscreen surface like the stacks, then shoots [ZoomBurst.FRAMES] short YUV frames of the
-     * zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
+     * offscreen surface like the stacks, then shoots one full-size JPEG with the camera's own
+     * processing (the photo that is saved) and right after it [ZoomBurst.FRAMES] short YUV frames
+     * of the zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
      * ISP noise reduction minimal and sharpening off (the merge sharpens once), and streams them
-     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger once every
-     * frame has arrived or been lost, after the camera is closed; the caller finishes the merge
-     * and saves (it owns the merger then). [digitalZoom] is the zoom past the lens stop.
+     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger and the JPEG
+     * once every frame has arrived or been lost, after the camera is closed; the caller finishes
+     * the merge and saves (it owns the merger then). Without the JPEG the burst fails.
+     * [digitalZoom] is the zoom past the lens stop.
      */
-    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger) -> Unit, onError: (Exception) -> Unit) {
+    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger, ByteArray) -> Unit, onError: (Exception) -> Unit) {
         // Set on the camera thread before the first frame; handed over only on success.
         var merger: ZoomBurstMerger? = null
+        var photo: ByteArray? = null
         runCapture(
             onSuccess = {
                 val m = merger
-                if (m != null) onCaptured(m) else onError(Exception("Zoom burst produced no merge"))
+                val p = photo
+                if (m != null && p != null) {
+                    onCaptured(m, p)
+                } else {
+                    m?.release()
+                    onError(Exception("Zoom burst produced no photo"))
+                }
             },
             onError = { e ->
                 merger?.release()
                 onError(e)
             },
-        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, ok, err) }
+        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, { photo = it }, ok, err) }
     }
 
     private fun zoomBurst(
         camera: CameraDevice,
         digitalZoom: Float,
         onMerger: (ZoomBurstMerger) -> Unit,
+        onPhoto: (ByteArray) -> Unit,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
     ) {
         val chars = characteristics(camera)
-        // The photo is what a 12 MP Camera2 still would be; the stream only needs the crop's detail.
-        val photo = pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS)
+        // The photo is an ordinary 12 MP still; the burst stream only needs the crop's detail.
+        val photo = pickSize(chars, ImageFormat.JPEG, MAX_NIGHT_PIXELS)
         val cameraMaxZoom = chars[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]?.upper ?: currentZoomRatio
         val plan = ZoomBurst.plan(photo.width, photo.height, digitalZoom, currentZoomRatio, cameraMaxZoom)
         val size = pickSize(chars, ImageFormat.YUV_420_888, plan.streamMaxPixels)
-        val merger = ZoomBurstMerger(plan, photo.width, photo.height, outputRotation(chars), photoAspect())
+        val merger = ZoomBurstMerger(plan, outputRotation(chars), photoAspect())
         if (!merger.isValid) {
             onError(Exception("Zoom burst: merge not available"))
             return
@@ -1202,11 +1214,15 @@ class Camera2Provider(
         var received = 0
         var dropped = 0
         var done = false
+        var photoDone = false
         val expected = plan.frames
+        val tap = tapMetering(chars)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+        val photoReader = ImageReader.newInstance(photo.width, photo.height, ImageFormat.JPEG, 1)
         val (texture, warmup) = createWarmupSurface(chars)
         val cleanup = {
             reader.close()
+            photoReader.close()
             warmup.release()
             texture.release()
         }
@@ -1218,10 +1234,10 @@ class Camera2Provider(
             }
         }
         val maybeFinish = finish@{
-            if (done || received + dropped < expected) return@finish
+            if (done || !photoDone || received + dropped < expected) return@finish
             done = true
             cleanup()
-            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}")
+            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}, photo ${photo.width}x${photo.height}")
             if (received == 0) onError(Exception("Zoom burst: every frame was lost")) else onSuccess("")
         }
         reader.setOnImageAvailableListener({ r ->
@@ -1234,12 +1250,20 @@ class Camera2Provider(
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * (received + dropped) / expected)
             maybeFinish()
         }, backgroundHandler)
-        // runCapture's own timeout closes the camera; this frees the reader too (posted later, runs second).
+        photoReader.setOnImageAvailableListener({ r ->
+            val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
+            val bytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            if (done) return@setOnImageAvailableListener
+            onPhoto(bytes)
+            photoDone = true
+            maybeFinish()
+        }, backgroundHandler)
+        // runCapture's own timeout closes the camera; this frees the readers too (posted later, runs second).
         backgroundHandler?.postDelayed({ fail(java.util.concurrent.TimeoutException("Zoom burst timed out")) }, CAPTURE_TIMEOUT_MS)
 
         try {
             createSession(
-                camera, listOf(warmup, reader.surface),
+                camera, listOf(warmup, reader.surface, photoReader.surface),
                 onConfigured = { session ->
                     warmUp(camera, session, warmup) { meter ->
                         reportProgress(PROGRESS_METERED)
@@ -1271,16 +1295,28 @@ class Camera2Provider(
                                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
                                 if (stackPlan != null) applyStackExposure(this, stackPlan, meter) else set(CaptureRequest.CONTROL_AE_LOCK, true)
                             }.build()
-                            session.captureBurst(List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
+                            // First, closest to the shutter press: what a single photo would be.
+                            val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                addTarget(photoReader.surface)
+                                applyCommon(this)
+                                set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                                tap?.let { applyTapMetering(this, chars, it) }
+                                lockedFocus(chars)?.let { applyLockedFocus(this, it) }
+                            }.build()
+                            session.captureBurst(listOf(still) + List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
                                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                                     // A captured image still arrives at the reader; otherwise count it lost.
-                                    if (!f.wasImageCaptured()) {
-                                        dropped++
-                                        maybeFinish()
+                                    if (f.wasImageCaptured()) return
+                                    if (r === still) {
+                                        fail(Exception("Zoom burst: the photo failed (${f.reason})"))
+                                        return
                                     }
+                                    dropped++
+                                    maybeFinish()
                                 }
 
                                 override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest, target: Surface, frameNumber: Long) {
+                                    if (target == photoReader.surface) fail(Exception("Zoom burst: the photo was lost"))
                                     if (target != reader.surface) return
                                     dropped++
                                     maybeFinish()
@@ -1307,8 +1343,12 @@ class Camera2Provider(
         val size = pickSize(chars, ImageFormat.JPEG, MAX_HDR_PIXELS)
         val rotation = outputRotation(chars)
         val location = locationProvider()
+        // Short of memory: the frames are merged at the size of the fallback below, right away.
+        val light = currentPrefs.limits.hdr == FeatureLevel.LIGHT
         // Frames by bracket index, so a missing one can't shift the order fusion expects.
         val frames = arrayOfNulls<Bitmap>(HDR_EV_STOPS.size)
+        // The JPEG of a frame there was no memory to decode, and its bracket index.
+        var spare: Pair<Int, ByteArray>? = null
         // Brackets accounted for: images that arrived plus frames reported lost.
         var received = 0
         // Merging runs once: when every bracket is accounted for, or from the watchdog with
@@ -1332,15 +1372,25 @@ class Camera2Provider(
             val got = frames.filterNotNull()
             Log.i(TAG, "HDR: merging ${got.size}/${HDR_EV_STOPS.size} frames ($why)")
             try {
-                val fused = when (HdrBracket.mergeFor(got.size)) {
-                    HdrBracket.Merge.FUSE -> fuseWithFallback(got)
-                    HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
-                    HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                val uri = if (HdrBracket.preferSpare(got.size, spare?.first, HDR_EV_STOPS.size)) {
+                    Log.w(TAG, "HDR: no memory to merge; saving one frame as the camera made it")
+                    mediaSaver.saveCameraJpeg(java.nio.ByteBuffer.wrap(spare!!.second), "HDR", location, rotation)
+                } else try {
+                    val fused = when (HdrBracket.mergeFor(got.size)) {
+                        HdrBracket.Merge.FUSE -> fuseWithFallback(got)
+                        HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
+                        HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                    }
+                    reportProgress(PROGRESS_MERGED)
+                    val upright = finishBitmap(rotate(fused, rotation), chars)
+                    mediaSaver.saveJpeg(upright, "HDR", location).also { upright.recycle() }
+                } catch (e: OutOfMemoryError) {
+                    // The normal exposure needs no more memory: it is turned by its EXIF tag.
+                    Log.e(TAG, "HDR: out of memory; saving the normal exposure only", e)
+                    val keep = got[HdrBracket.fallbackFrameIndex(got.size)]
+                    got.forEach { if (it !== keep) it.recycle() }
+                    mediaSaver.saveJpeg(keep, "HDR", location, rotationDegrees = rotation)
                 }
-                reportProgress(PROGRESS_MERGED)
-                val upright = finishBitmap(rotate(fused, rotation), chars)
-                val uri = mediaSaver.saveJpeg(upright, "HDR", location)
-                upright.recycle()
                 if (uri != null) {
                     reportProgress(1f)
                     onSuccess(uri.toString())
@@ -1362,7 +1412,17 @@ class Camera2Provider(
 
         reader.setOnImageAvailableListener({ r ->
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
-            val bitmap = image.use { decodeJpeg(it) }?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
+            val bitmap = image.use {
+                try {
+                    decodeJpeg(it)?.let { b -> if (light) shrinkForMerge(b) else b }?.also { b -> if (p3) ImageTags.tag(b, ImageTags.displayP3) }
+                } catch (e: OutOfMemoryError) {
+                    Log.e(TAG, "HDR: no memory to decode frame $received", e)
+                    if (HdrBracket.keepAsSpare(received, spare?.first, HDR_EV_STOPS.size)) {
+                        spare = jpegBytes(it)?.let { jpeg -> received to jpeg }
+                    }
+                    null
+                }
+            }
             if (finished.get()) {
                 bitmap?.recycle()
                 return@setOnImageAvailableListener
@@ -1439,14 +1499,14 @@ class Camera2Provider(
      */
     private fun fuseWithFallback(frames: List<Bitmap>): Bitmap {
         val start = System.currentTimeMillis()
-        processor.fuseHdrFrames(frames)?.let {
+        fuseOrNull(frames)?.let {
             Log.i(TAG, "HDR: fused at full size in ${System.currentTimeMillis() - start} ms")
             return it
         }
         HdrBracket.fallbackSize(frames[0].width, frames[0].height)?.let { (w, h) ->
             val small = frames.map { Bitmap.createScaledBitmap(it, w, h, true) }
             try {
-                processor.fuseHdrFrames(small)?.let {
+                fuseOrNull(small)?.let {
                     Log.w(TAG, "HDR: full-size fusion failed; fused at ${w}x$h in ${System.currentTimeMillis() - start} ms")
                     return it
                 }
@@ -1456,6 +1516,19 @@ class Camera2Provider(
         }
         Log.w(TAG, "HDR: fusion failed; saving the normal exposure only")
         return frames[HdrBracket.fallbackFrameIndex(frames.size)].copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** A bracket frame at about [HdrBracket.FALLBACK_PIXELS] (or itself when it isn't larger). */
+    private fun shrinkForMerge(frame: Bitmap): Bitmap {
+        val (w, h) = HdrBracket.fallbackSize(frame.width, frame.height) ?: return frame
+        return Bitmap.createScaledBitmap(frame, w, h, true).also { if (it !== frame) frame.recycle() }
+    }
+
+    private fun fuseOrNull(frames: List<Bitmap>): Bitmap? = try {
+        processor.fuseHdrFrames(frames)
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "HDR: no memory to fuse ${frames[0].width}x${frames[0].height}", e)
+        null
     }
 
     /** Sets a manual exposure [ev] stops away from the metered exposure. */
@@ -1684,6 +1757,14 @@ class Camera2Provider(
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inMutable = false
         })?.let { ImageTags.normalizeDecoded(it) }
+    }
+
+    /** A camera JPEG's bytes, or null when there isn't even room for those. */
+    private fun jpegBytes(image: Image): ByteArray? = try {
+        val buffer = image.planes[0].buffer.duplicate().apply { rewind() }
+        ByteArray(buffer.remaining()).also { buffer.get(it) }
+    } catch (e: OutOfMemoryError) {
+        null
     }
 
     private fun rotate(bitmap: Bitmap, degrees: Int): Bitmap {
@@ -1933,12 +2014,19 @@ class Camera2Provider(
     }
 
     /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
-    private fun videoStabilizationMode(chars: CameraCharacteristics, what: String): Int {
-        val available = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
-        val setting = currentPrefs.videoStabilization
-        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
-        Log.i(TAG, "$what: " + com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
-        return mode
+    private fun applyVideoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics, what: String, forZoom: Boolean = false) {
+        val electronic = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+        val optical = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
+        val zoom = currentZoomRatio * (LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f)
+        val chosen = currentPrefs.videoStabilization
+        val setting = if (!forZoom) chosen else {
+            VideoStabilizationPolicy.forZoom(chosen, zoom, false, electronic, guaranteedSize = true)
+        }
+        val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
+        val why = if (setting != chosen) " (set to Standard, Strong for a zoom of ${zoom}x)" else ""
+        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting.name, electronic, optical, choice) + why)
+        builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
+        choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }
 
     /**
@@ -1971,7 +2059,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Time-lapse"))
+                    applyVideoStabilization(this, chars, "Time-lapse")
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }
@@ -2028,7 +2116,11 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Lens video"))
+                    // The session is new and the zoom fixed: Strong for far zoom needs no switch here.
+                    applyVideoStabilization(
+                        this, chars, "Lens video",
+                        forZoom = size.width <= LensVideo.FHD_WIDTH && video.encoderFps <= 30,
+                    )
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }

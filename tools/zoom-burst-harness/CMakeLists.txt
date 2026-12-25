@@ -36,7 +36,8 @@ set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/main/cpp")
 add_executable(zoom_burst main.cpp
         "${ENGINE_DIR}/ZoomBurst.cpp"
         "${ENGINE_DIR}/NightMerge.cpp"
-        "${ENGINE_DIR}/ZoomEnhanceNet.cpp")
+        "${ENGINE_DIR}/ZoomEnhanceNet.cpp"
+        "${ENGINE_DIR}/OnnxPin.cpp")
 target_compile_options(zoom_burst PRIVATE -Wall -Wextra)
 target_include_directories(zoom_burst PRIVATE "${ENGINE_DIR}" ${OpenCV_INCLUDE_DIRS} "${ORT_INCLUDE_DIR}")
 target_link_libraries(zoom_burst PRIVATE ${OpenCV_LIBS} "${ORT_LINK}")
