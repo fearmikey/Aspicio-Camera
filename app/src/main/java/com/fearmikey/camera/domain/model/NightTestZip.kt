@@ -98,6 +98,24 @@ class NightTestZip(
             }
         }
 
+        /** Like [pack], but only [crop] (even position and size) of the picture. */
+        fun packCrop(
+            y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, yRowStride: Int, uvRowStride: Int, uvPixelStride: Int, crop: NightTestSeries.Crop,
+        ): ByteArray {
+            val out = ByteArray(i420Size(crop.width, crop.height))
+            val luma = y.duplicate()
+            for (row in 0 until crop.height) {
+                luma.position((crop.y + row) * yRowStride + crop.x)
+                luma.get(out, row * crop.width, crop.width)
+            }
+            var at = crop.width * crop.height
+            for (plane in listOf(u, v)) for (row in 0 until crop.height / 2) {
+                val start = (crop.y / 2 + row) * uvRowStride + crop.x / 2 * uvPixelStride
+                for (i in 0 until crop.width / 2) out[at++] = plane.get(start + i * uvPixelStride)
+            }
+            return out
+        }
+
         /** [i420] compressed without loss, or null when it takes more than [most] bytes. */
         fun encode(i420: ByteArray, width: Int, height: Int, most: Int): ByteArray? {
             val deflater = Deflater(Deflater.BEST_SPEED).apply { setStrategy(Deflater.HUFFMAN_ONLY) }

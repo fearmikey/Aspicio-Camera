@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Night: when the camera has to focus again for the photo, the lens now stays exactly where autofocus put it. Before, it was sent to the distance that was read, which could still be changing.
+- Night after zooming to another lens: the photo no longer takes over the white balance of the lens before.
 - Auto Night no longer stays on in a room that is light enough for an ordinary, instant photo. After zooming in on something dark and back out it could keep the moon on the shutter, and the next photo took seconds. It now judges the light again after every zoom and switches off sooner when it gets lighter. Night mode itself always takes a Night photo, as before.
 - Night, Long exposure and Zoom Enhance burst photos had too much contrast: the darkest tones turned black and the brightest white. They now keep the brightness the camera recorded.
 - Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown starts the moment you touch the shutter, covers the whole time you have to hold still (also while the camera opens and measures the light) and runs evenly to the end; it learns how long your phone takes from your last Night photos. The dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.

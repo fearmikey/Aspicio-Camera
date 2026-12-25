@@ -33,6 +33,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.fearmikey.camera.BuildConfig
 import com.fearmikey.camera.data.engine.gesture.GestureResult
 import com.fearmikey.camera.data.engine.processing.ImageProcessor
 import com.fearmikey.camera.data.engine.processing.ImageTags
@@ -68,6 +69,7 @@ import com.fearmikey.camera.domain.model.NightHoldLimit
 import com.fearmikey.camera.domain.model.NightPreviewPacer
 import com.fearmikey.camera.domain.model.NightQuickBurst
 import com.fearmikey.camera.domain.model.NightStart
+import com.fearmikey.camera.domain.model.NightTestSeries
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.SceneLight
@@ -343,6 +345,10 @@ class Camera2Provider(
         }
     }
 
+    /** The test pictures of "Save Night test data" (debug builds) take time of their own. */
+    private fun captureTimeoutMs(): Long =
+        if (BuildConfig.DEBUG && currentPrefs.nightTestData) CAPTURE_TIMEOUT_MS + TEST_SERIES_TIMEOUT_MS else CAPTURE_TIMEOUT_MS
+
     /** Opens the current lens and runs [block] with single-shot completion callbacks and a timeout. */
     private fun runCapture(
         onSuccess: (String) -> Unit,
@@ -371,7 +377,7 @@ class Camera2Provider(
         // Never leave the UI stuck in "processing" if a frame goes missing.
         backgroundHandler?.postDelayed({
             finishErr(java.util.concurrent.TimeoutException("Capture timed out"))
-        }, CAPTURE_TIMEOUT_MS)
+        }, captureTimeoutMs())
         // Off the main thread: opening waits for the camera service, and for CameraX to have let go.
         val open = { openCamera(cameraId, { block(it, finishOk, finishErr) }, finishErr) }
         backgroundHandler?.post(open) ?: open()
@@ -503,8 +509,10 @@ class Camera2Provider(
         /** Autofocus' verdict and the lens in use when metering ended; null without any result. */
         val focus: NightFocus.Reading? = null,
         val result: CaptureResult? = null,
+        /** How a Night burst keeps the lens in place. */
+        val hold: NightFocus.Hold = NightFocus.Hold.DISTANCE,
     ) {
-        fun focusedAt(distance: Float?) = Meter(exposureNs, iso, boost, distance, focus, result)
+        fun focusedAt(distance: Float?, hold: NightFocus.Hold) = Meter(exposureNs, iso, boost, distance, focus, result, hold)
     }
 
     private fun characteristics(camera: CameraDevice) = cameraManager.getCameraCharacteristics(camera.id)
@@ -897,12 +905,14 @@ class Camera2Provider(
         )
     }
 
-    /** [meter] with the viewfinder's focus when metering ended without any (NightFocus). */
-    private fun keepViewfinderFocus(meter: Meter): Meter {
+    /** [meter] of a Night session of its own: with the focus it found, or the viewfinder's when it found none (NightFocus). */
+    private fun nightFocus(meter: Meter, chars: CameraCharacteristics): Meter {
         val choice = NightFocus.choose(meter.focus ?: return meter, viewfinderFocus)
-        if (!choice.fromViewfinder) return meter
-        Log.i(TAG, "Night: autofocus ${meter.focus.state} at ${meter.focusDistance}, using the viewfinder's ${choice.distance}")
-        return meter.focusedAt(choice.distance)
+        // Without a tap metering ran continuous autofocus, which a still request then locks.
+        val lockable = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
+        val hold = if (lockable) NightFocus.hold(meter.focus, choice, tapMetering(chars)?.focus == true, lockedFocus(chars) != null) else NightFocus.Hold.DISTANCE
+        Log.i(TAG, "Night: autofocus ${meter.focus.state} at ${meter.focusDistance}, burst at ${choice.distance} (viewfinder's: ${choice.fromViewfinder}), $hold")
+        return meter.focusedAt(choice.distance, hold)
     }
 
     /** Magnification per camera and physical lens (0 = unknown), read once, ahead of the touch (bindToLifecycle). */
@@ -1065,10 +1075,18 @@ class Camera2Provider(
             }
         }
 
+        // Test data only: takes the test pictures (true: it has started) and then calls maybeFinish again.
+        var testSeries: (() -> Boolean)? = null
+        var runningSeries: NightTestSeriesCapture? = null
+        var heldUntilNs = 0L
         // Merges once every planned frame has arrived or been lost. A lost frame (buffer error,
         // failed request) costs a little noise/smoothness instead of the whole shot.
         val maybeFinish = finish@{
-            if (done || received + dropped < expected) return@finish
+            if (done || runningSeries != null || received + dropped < expected) return@finish
+            if (heldUntilNs == 0L) heldUntilNs = System.nanoTime()
+            val series = testSeries
+            testSeries = null
+            if (series != null && !stopped && series()) return@finish
             done = true
             val endNs = burstTimer?.endNs ?: 0L
             // Finished early: the rest of the burst is not needed (its frames are closed unread).
@@ -1076,7 +1094,7 @@ class Camera2Provider(
             reportStage(CaptureStage(CapturePhase.PROCESSING))
             hold?.let {
                 holdFinished(
-                    it, complete = !stopped && endNs != 0L && dropped == 0, endNs = if (endNs != 0L) endNs else System.nanoTime(),
+                    it, complete = !stopped && endNs != 0L && dropped == 0, endNs = if (endNs != 0L) endNs else heldUntilNs,
                     firstFrameMs = ((burstTimer?.firstNs ?: 0L) - it.estimate.startNs).coerceAtLeast(0L) / 1_000_000, frames = "$received frames",
                 )
             }
@@ -1131,6 +1149,10 @@ class Camera2Provider(
                 image.close()
                 return@setOnImageAvailableListener
             }
+            runningSeries?.let {
+                it.image(image) // closes the image
+                return@setOnImageAvailableListener
+            }
             val probe = onProbeFrame
             if (probe != null) {
                 onProbeFrame = null
@@ -1172,7 +1194,7 @@ class Camera2Provider(
         // runCapture's timeout closes the camera, after which no more frames arrive: free the
         // native accumulator (hundreds of MB at 12 MP) instead of leaking it. Posted after
         // runCapture's own timeout, so it runs second; a merge in progress blocks this thread.
-        backgroundHandler?.postDelayed({ fail(java.util.concurrent.TimeoutException("Capture timed out")) }, CAPTURE_TIMEOUT_MS)
+        backgroundHandler?.postDelayed({ fail(java.util.concurrent.TimeoutException("Capture timed out")) }, captureTimeoutMs())
 
         // Meters on [preview] (the live view, or the offscreen surface), then runs the burst.
         fun meterAndCapture(session: CameraCaptureSession, preview: Surface) {
@@ -1183,17 +1205,19 @@ class Camera2Provider(
             fun timeLeftNs(): Long = hold?.estimate?.let { NightHoldLimit.burstLeftNs(it.limitMs, (System.nanoTime() - it.startNs) / 1_000_000) }
                 ?: NightHoldLimit.burstLeftNs(NightHoldLimit.SHORTEST_MS, 0L)
             fun metered(metered: Meter) {
-                val meter = if (night) keepViewfinderFocus(metered) else metered
+                val meter = if (night && metered.result != null) nightFocus(metered, chars) else metered
+                var focusHold = meter.hold
+                var lockFocus = focusHold == NightFocus.Hold.LOCK // with the first frame, test frame or not
                 testData?.run {
                     metered.result?.let { result("metering ended", it) }
-                    event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance}")
+                    event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance} ${meter.hold}")
                     note("zoom $currentZoomRatio, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
                     value("zoom", currentZoomRatio)
                 }
                 reportProgress(PROGRESS_METERED)
                 val manual = supportsManualSensor(chars) && meter.exposureNs != null && meter.iso != null
 
-                fun request(plan: StackPlan?): CaptureRequest =
+                fun request(plan: StackPlan?, adjust: CaptureRequest.Builder.() -> Unit = {}): CaptureRequest =
                     camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                         addTarget(reader.surface)
                         if (isLive) addTarget(preview)
@@ -1215,10 +1239,47 @@ class Camera2Provider(
                         }
                         if (plan != null) {
                             applyStackExposure(this, plan, meter)
+                            if (focusHold != NightFocus.Hold.DISTANCE) {
+                                holdFocus(this, chars, focusHold, lockNow = lockFocus)
+                                lockFocus = false
+                            }
                         } else {
                             set(CaptureRequest.CONTROL_AE_LOCK, true)
                         }
+                        adjust()
                     }.build()
+
+                // The test pictures after the photo ("Save Night test data"); false when there are none.
+                fun takeTestSeries(plan: StackPlan, data: NightTestData): Boolean {
+                    val handler = backgroundHandler ?: return false
+                    if ((burstTimer?.endNs ?: 0L) != 0L) runCatching { session.abortCaptures() }
+                    // Not earlier: asking the camera service would hold up the photo.
+                    data.note(focusFacts(chars, meter.focus?.lens))
+                    val step = focusStep(chars, meter.focus?.lens, size)
+                    val steps = nightTestSteps(chars, meter, step)
+                    // In the dark frames as long as the photo's would take too long for a dozen pictures.
+                    val exposureNs = minOf(plan.exposureNs, TEST_SERIES_MAX_NS)
+                    fun exposed(ns: Long): StackPlan {
+                        val gain = splitSensitivity(chars, plan.sensorAmount / ns)
+                        return StackPlan(ns, ns, gain.iso, gain.boost, 1f, 1)
+                    }
+                    val series = NightTestSeriesCapture(
+                        session, handler, reader.surface, steps, step, maxOf(exposureNs, minFrameDurationNs(chars, size)), data,
+                        request = { one, search ->
+                            val short = one.kind == NightTestSeries.Kind.SHORT
+                            request(exposed(if (short) exposureNs / NightTestSeries.SHORT_SHARE else exposureNs)) { applyTestStep(this, one, search) }
+                        },
+                        onDone = {
+                            runningSeries = null
+                            reportStage(CaptureStage(CapturePhase.PROCESSING))
+                            maybeFinish()
+                        },
+                    )
+                    runningSeries = series
+                    reportStage(CaptureStage(CapturePhase.TEST_SERIES))
+                    series.start()
+                    return true
+                }
 
                 // Submits the frames of [plan] (null: no manual sensor). A test frame that was
                 // kept is already in the stack and counts as the first one.
@@ -1248,12 +1309,14 @@ class Camera2Provider(
                             hold?.estimate?.burst(System.nanoTime(), expected, frameNs / 1_000_000)
                                 ?: CaptureStage(CapturePhase.EXPOSING, expected * frameNs / 1_000_000, System.nanoTime())
                         )
+                        if (testData != null && plan != null) testSeries = { takeTestSeries(plan, testData) }
                         val timer = hold?.let { h ->
                             val thread = HandlerThread("NightTiming").also { it.start() }
                             timing = thread
                             BurstTimer(
                                 Handler(thread.looper), chars, plan?.exposureNs ?: meter.exposureNs ?: frameNs, h.estimate,
                                 NightBurstGate(expected, frameNs, h.estimate.startNs + h.estimate.limitMs * 1_000_000), reportStage,
+                                afterwards = if (testData != null && plan != null) CapturePhase.TEST_SERIES else CapturePhase.PROCESSING,
                             ) { exposed, startNs, endNs ->
                                 backgroundHandler?.post {
                                     if (done) return@post
@@ -1288,11 +1351,22 @@ class Camera2Provider(
                                     shotExif = exposureExif(result)
                                     val lens = result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID]
                                     Log.i(TAG, "${kind.label}: lens $lens, zoom $currentZoomRatio, $shotExif")
+                                    if (night) {
+                                        val focus = "AF mode ${result[CaptureResult.CONTROL_AF_MODE]} state ${result[CaptureResult.CONTROL_AF_STATE]}, " +
+                                            "lens at ${result[CaptureResult.LENS_FOCUS_DISTANCE]}, moving ${result[CaptureResult.LENS_STATE] == CaptureResult.LENS_STATE_MOVING}"
+                                        Log.i(TAG, "Night: first frame: $focus")
+                                        // Its focus and colors came from another lens.
+                                        if (meter.focus?.lens != null && lens != null && lens != meter.focus.lens) {
+                                            Log.w(TAG, "Night: lens $lens took over from ${meter.focus.lens}")
+                                            testData?.event("lens $lens took over from ${meter.focus.lens}")
+                                        }
+                                    }
                                 }
                                 lastTimestamp = ts
                             }
 
                             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
+                                if (runningSeries != null) return // left over when the burst ended early
                                 Log.w(TAG, "${kind.label} frame failed: ${f.reason} (image captured: ${f.wasImageCaptured()})")
                                 // A captured image still arrives at the reader; otherwise count it lost.
                                 if (!f.wasImageCaptured()) {
@@ -1303,7 +1377,7 @@ class Camera2Provider(
 
                             override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest, target: Surface, frameNumber: Long) {
                                 // A lost live-view buffer costs nothing; only the stack's frames count.
-                                if (target != reader.surface) return
+                                if (target != reader.surface || runningSeries != null) return
                                 Log.w(TAG, "${kind.label} frame $frameNumber: buffer lost")
                                 dropped++
                                 maybeFinish()
@@ -1331,6 +1405,8 @@ class Camera2Provider(
                     val check = NightExposure.checkFrame(plan, nightLimits(chars, size, camera.id, meter.focus?.lens))
                     val evBias = exposureIndex * (chars[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]?.toDouble() ?: 0.0)
                     var lensMoves = false
+                    var reported = false
+                    var whenReported: (() -> Unit)? = null
                     fun go(wanted: Double) {
                         val total = if (wanted >= NightExposure.PROBE_TOLERANCE) brighten * wanted else brighten
                         val next = planNight(chars, meter, size, total, timeLeftNs())
@@ -1358,7 +1434,14 @@ class Camera2Provider(
                         } finally {
                             image.close()
                         }
-                        go(wanted)
+                        // What the lens did comes with the result: usually before the picture, else right after it.
+                        if (reported) {
+                            go(wanted)
+                        } else {
+                            val once = { whenReported?.let { whenReported = null; it() }; Unit }
+                            whenReported = { go(wanted) }
+                            backgroundHandler?.postDelayed(once, PROBE_RESULT_MS) ?: once()
+                        }
                     }
                     val lost = {
                         if (onProbeFrame != null) {
@@ -1372,7 +1455,15 @@ class Camera2Provider(
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                                 testData?.result("test frame $round", result)
                                 lensMoves = result[CaptureResult.LENS_STATE] == CaptureResult.LENS_STATE_MOVING
+                                // It had started to search again: back to where it was in focus.
+                                if (focusHold == NightFocus.Hold.LOCK && result[CaptureResult.CONTROL_AF_STATE] == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
+                                    focusHold = NightFocus.Hold.DISTANCE
+                                    Log.i(TAG, "Night: focus lost before it was locked, back to ${meter.focusDistance}")
+                                    testData?.event("focus lost before it was locked, back to ${meter.focusDistance}")
+                                }
                                 plannedExif = exposureExif(result)
+                                reported = true
+                                whenReported?.let { whenReported = null; it() }
                             }
 
                             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
@@ -1472,6 +1563,8 @@ class Camera2Provider(
         private val estimate: NightHoldEstimate,
         private val gate: NightBurstGate,
         private val report: (CaptureStage) -> Unit,
+        /** What follows the last frame. */
+        private val afterwards: CapturePhase,
         private val onEnd: (exposed: Int, firstNs: Long, endNs: Long) -> Unit,
     ) {
         /** Frame timestamps then follow SystemClock.elapsedRealtimeNanos. */
@@ -1536,7 +1629,7 @@ class Camera2Provider(
         private fun end() {
             ended = true
             // The phone may move from here on; the rest of the merge doesn't need it.
-            report(CaptureStage(CapturePhase.PROCESSING))
+            report(CaptureStage(afterwards))
             endNs = System.nanoTime()
             if (firstNs == 0L) firstNs = endNs
             onEnd(gate.exposed, firstNs, endNs)
@@ -1567,6 +1660,60 @@ class Camera2Provider(
     private fun exposureExif(plan: StackPlan): Map<String, String> = buildMap {
         ExposureExif.seconds(plan.exposureNs)?.let { put("ExposureTime", it) }
         put("ISOSpeedRatings", (plan.iso.toLong() * (plan.boost ?: 100) / 100).coerceAtMost(65_535).toString())
+    }
+
+    /** Keeps the lens where the session's own autofocus has it. [lockNow]: with this frame. */
+    private fun holdFocus(builder: CaptureRequest.Builder, chars: CameraCharacteristics, hold: NightFocus.Hold, lockNow: Boolean) {
+        if (hold == NightFocus.Hold.LOCKED) {
+            // The mode and spot of the tap's scan: another mode would let go of the lens.
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_AUTO
+            tapMetering(chars)?.let { builder[CaptureRequest.CONTROL_AF_REGIONS] = arrayOf(it.region) }
+        } else {
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            if (lockNow) builder[CaptureRequest.CONTROL_AF_TRIGGER] = CaptureRequest.CONTROL_AF_TRIGGER_START
+        }
+    }
+
+    // Test pictures after a Night photo (debug builds with "Save Night test data" on, NightTestSeries).
+
+    private fun physicalChars(chars: CameraCharacteristics, lens: String?): CameraCharacteristics =
+        lens?.let { runCatching { cameraManager.getCameraCharacteristics(it) }.getOrNull() } ?: chars
+
+    /** Lens step of the test pictures for the lens in use, as large on the picture for every lens. */
+    private fun focusStep(chars: CameraCharacteristics, lens: String?, size: Size): Float {
+        val own = physicalChars(chars, lens)
+        val sensorMm = own[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.width
+        return NightTestSeries.focusStep(
+            own[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.minOrNull(),
+            own[CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES]?.minOrNull(), sensorMm?.let { it / size.width },
+        )
+    }
+
+    private fun nightTestSteps(chars: CameraCharacteristics, meter: Meter, step: Float): List<NightTestSeries.Step> = NightTestSeries.steps(
+        chosen = meter.focusDistance, step = step, nearest = chars[CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE] ?: 0f,
+        autofocus = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) == true,
+        photoNoiseReduction = stackNoiseReduction(chars),
+        noiseReductions = chars[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES]?.toList().orEmpty(),
+        edges = chars[CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES]?.toList().orEmpty(),
+    )
+
+    private fun applyTestStep(builder: CaptureRequest.Builder, step: NightTestSeries.Step, search: Boolean) {
+        builder[CaptureRequest.NOISE_REDUCTION_MODE] = step.noiseReduction
+        builder[CaptureRequest.EDGE_MODE] = step.edge
+        builder[CaptureRequest.CONTROL_AF_TRIGGER] = CaptureRequest.CONTROL_AF_TRIGGER_IDLE
+        if (step.kind == NightTestSeries.Kind.AUTOFOCUS) {
+            builder[CaptureRequest.CONTROL_AF_MODE] = CaptureRequest.CONTROL_AF_MODE_AUTO
+            if (search) builder[CaptureRequest.CONTROL_AF_TRIGGER] = CaptureRequest.CONTROL_AF_TRIGGER_START
+        } else {
+            step.focus?.let { applyLockedFocus(builder, it) }
+        }
+    }
+
+    /** What the lens can do, for the test data. */
+    private fun focusFacts(chars: CameraCharacteristics, lens: String?): String = listOf("camera" to chars, "lens $lens" to physicalChars(chars, lens)).joinToString("; ") { (name, c) ->
+        "$name: focus calibration ${c[CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION]}, nearest ${c[CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE]}, " +
+            "hyperfocal ${c[CameraCharacteristics.LENS_INFO_HYPERFOCAL_DISTANCE]}, sensor ${c[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]} ${c[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]}, " +
+            "noise reduction ${c[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES]?.toList()}, edge ${c[CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES]?.toList()}"
     }
 
     /** Applies [plan] (AE off). The post-RAW boost is always set explicitly when supported. */
@@ -2978,6 +3125,8 @@ class Camera2Provider(
         const val NIGHT_METER_MS = 600L
         const val NIGHT_TAP_EXTRA_MS = 300L
         const val SENSOR_READOUT_MS = 30L // from the end of the first row's exposure to the last row's
+        const val TEST_SERIES_MAX_NS = 100_000_000L
+        const val PROBE_RESULT_MS = 40L // the longest wait for a test frame's result after its picture
         const val PROBE_BLOCK = 8 // luma histogram: means of 8 x 8 px
         const val STACK_EARLY_STOP_MIN_FRAMES = 3 // finishCaptureEarly still merges at least this many
         const val LONG_EXPOSURE_FRAMES_MIN = 16
@@ -2999,6 +3148,7 @@ class Camera2Provider(
         const val LENS_VIDEO_AUDIO_SAMPLE_RATE = 48_000
         /** Warm-up ends this long after its limit even if no frame result ever arrives (CamX). */
         const val WARMUP_GRACE_MS = 300L
+        const val TEST_SERIES_TIMEOUT_MS = 20_000L
         const val CAPTURE_TIMEOUT_MS = 30_000L // up to 32 full-resolution frames + merge on slow phones
         // Shutter ring progress per stage (multi-frame captures).
         const val PROGRESS_METERED = 0.08f

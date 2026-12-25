@@ -6,6 +6,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.RggbChannelVector
+import com.fearmikey.camera.domain.model.LensValue
 import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
 
@@ -37,21 +38,19 @@ class ViewfinderReading(
     /** Follows the frames of one viewfinder session. One thread. */
     class Tracker {
         private val settling = AeSettling()
-        private var color: WhiteBalance? = null
-        private var frames = 0
+        private val color = LensValue<WhiteBalance>()
 
         fun update(result: CaptureResult): ViewfinderReading {
-            frames++
             val awb = result[CaptureResult.CONTROL_AWB_STATE]
             val settled = awb == null || awb == CaptureResult.CONTROL_AWB_STATE_CONVERGED || awb == CaptureResult.CONTROL_AWB_STATE_LOCKED
-            // One that never settles is as good after a second as it gets.
-            if (settled || (color == null && frames >= 30)) {
+            // Gains and matrix belong to one lens: after a zoom to another they don't fit any more.
+            color.update(result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID], settled) {
                 val gains = result[CaptureResult.COLOR_CORRECTION_GAINS]
                 val transform = result[CaptureResult.COLOR_CORRECTION_TRANSFORM]
-                if (gains != null && transform != null) color = WhiteBalance(gains, transform)
+                if (gains != null && transform != null) WhiteBalance(gains, transform) else null
             }
             val metered = settling.settled(result)
-            return ViewfinderReading(metered, settling.converged, settling.metered, NightFocusReader.read(result), color, result[CaptureResult.LENS_APERTURE])
+            return ViewfinderReading(metered, settling.converged, settling.metered, NightFocusReader.read(result), color.value, result[CaptureResult.LENS_APERTURE])
         }
     }
 

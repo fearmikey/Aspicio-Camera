@@ -32,6 +32,22 @@ class NightFocusTest {
     }
 
     @Test
+    fun focusFoundInTheSession_isLockedInsteadOfSentToADistance() {
+        val metered = Reading(0.12f, State.FOCUSED, "4", 5f)
+        fun hold(m: Reading?, tapped: Boolean = false, user: Boolean = false, other: Reading? = viewfinder.copy(lens = "4")) =
+            NightFocus.hold(m, m?.let { NightFocus.choose(it, other) } ?: NightFocus.Choice(null, false), tapped, user)
+        assertEquals(NightFocus.Hold.LOCK, hold(metered))
+        assertEquals(NightFocus.Hold.LOCKED, hold(metered, tapped = true))
+        assertEquals(NightFocus.Hold.DISTANCE, hold(metered, user = true))
+        // Nothing found: the viewfinder's position, or the lens stays where it is. A trigger would only lock the failure.
+        assertEquals(NightFocus.Hold.DISTANCE, hold(metered.copy(state = State.FAILED)))
+        assertEquals(NightFocus.Hold.DISTANCE, hold(metered.copy(state = State.SEARCHING), other = null))
+        // Fixed lens, no autofocus.
+        assertEquals(NightFocus.Hold.DISTANCE, hold(metered.copy(state = State.UNKNOWN)))
+        assertEquals(NightFocus.Hold.DISTANCE, hold(null))
+    }
+
+    @Test
     fun viewfinderFocus_isUsedRightAway() {
         fun at(d: Float?, state: NightFocus.State, lens: String = "2", zoom: Float = 5f) = NightFocus.Reading(d, state, lens, zoom)
         val focused = NightFocus.State.FOCUSED
