@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,8 +51,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
+import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
+import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
+import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.domain.model.AppIcon
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
@@ -67,7 +72,9 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import com.fearmikey.camera.ui.theme.CameraAppTheme
 
@@ -364,14 +371,14 @@ fun SettingsList(
         }
         item {
             SettingsGroup("Photo") {
-                SettingsItem(Icons.Outlined.HdrOn, "HDR", "Capture an exposure bracket and merge it for more detail in highlights and shadows (slower). Rear camera, not with the flash or RAW + JPEG.", prefs.hdrPhoto, onCheckedChange = { toggle(SettingToggle.HDR, it) })
+                SettingsItem(Icons.Outlined.HdrOn, "HDR", if (prefs.limits.hdr == FeatureLevel.OFF) "Not available: merging HDR photos needs more memory than this phone has." else "Capture an exposure bracket and merge it for more detail in highlights and shadows (slower). Rear camera, not with the flash or RAW + JPEG." + (if (prefs.limits.hdr == FeatureLevel.LIGHT) " On this phone HDR photos are about 4 MP, to save memory." else ""), prefs.hdrPhotoActive, enabled = prefs.limits.hdr != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.HDR, it) })
                 SettingsItem(Icons.Outlined.PhotoSizeSelectLarge, "Resolution", "${prefs.resolution.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.PHOTO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Photo, "File format", "${prefs.saveMode.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.FILE_FORMAT })
                 SettingsItem(Icons.Outlined.HdrAuto, "Ultra HDR", if (photoColor.ultraHdr) "Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard." else "Not available: this camera doesn't offer Ultra HDR photos (needs Android 14 or newer).", prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
                 SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
-                SettingsItem(Icons.Outlined.Layers, "Save depth for other apps", "Portrait photos also carry a depth map and the photo without blur, so gallery apps that read depth photos can change the blur later. Portrait files get about twice as big.", prefs.portraitSaveDepth, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
+                SettingsItem(Icons.Outlined.Layers, "Save depth for other apps", if (prefs.limits.portraitDepth == FeatureLevel.OFF) "Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly." else "Portrait photos also carry a depth map and the photo without blur, so gallery apps that read depth photos can change the blur later. Portrait files get about twice as big.", prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
                 SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
                 SettingsItem(Icons.Outlined.Tune, "Zoom Enhance detail", zoomDetailDescription(prefs.zoomEnhanceDetail, autoDetail), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DETAIL })
                 SettingsItem(Icons.Outlined.Grain, "Zoom Enhance noise reduction", zoomDenoiseDescription(prefs.zoomEnhanceDenoise), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DENOISE })
@@ -382,6 +389,12 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HighQuality, "Resolution", prefs.videoResolution.value, onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
                 SettingsItem(Icons.Outlined.Speed, "Frame rate", prefs.videoFrameRate.label, onClick = { dialog = SettingsDialog.FRAME_RATE })
                 SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
+                CalibrationRow()
+                // Debuggable builds only, once a video was recorded.
+                val clipData = remember(prefs.videoStabilization) { AppStabilizerShare.files(context) }
+                if (clipData.isNotEmpty()) {
+                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${clipData.size} videos and calibrations. No location, picture or sound.", onClick = { AppStabilizerShare.share(context) })
+                }
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
                 SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
@@ -427,6 +440,29 @@ fun SettingsList(
             }
         }
     }
+}
+
+/**
+ * The guided calibration, on phones where it can make a difference (CalibrationOffer): a one-time action, not a choice
+ * of stabilization. Asks for the speed check if it hasn't run yet; the row appears once the phone passed.
+ */
+@Composable
+private fun CalibrationRow() {
+    val context = LocalContext.current
+    if (LocalInspectionMode.current) return
+    val speed by AppStabilizerCheck.speed.collectAsState()
+    val changes by GyroDelays.changes.collectAsState()
+    val offered by produceState(false, changes) {
+        value = withContext(Dispatchers.IO) { CalibrationOffer.possible(context) && CalibrationOffer.useful(context) }
+        if (value) AppStabilizerCheck.request(context, delayMs = 500)
+    }
+    if (!offered || !CalibrationOffer.fastEnough(context, speed)) return
+    val done = remember(changes) { CalibrationOffer.done(context) }
+    SettingsItem(
+        Icons.Outlined.ScreenRotationAlt, "Calibrate stabilization",
+        done?.let { "$it. Tap to measure again." } ?: "Once, about 15 seconds: helps Standard keep videos steadier when you pan or zoom in far",
+        onClick = { StabilizerCalibrationActivity.open(context) },
+    )
 }
 
 /** A Zoom Enhance detail level for its setting row and dialog; Auto names the level it picks here. */

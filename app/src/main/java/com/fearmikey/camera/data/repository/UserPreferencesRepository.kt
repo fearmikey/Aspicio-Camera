@@ -6,6 +6,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.fearmikey.camera.domain.model.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -89,6 +92,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
+    /** Read in the background while DataStore opens its file, so the first settings don't wait for it. */
+    private val limits = CoroutineScope(Dispatchers.IO).async {
+        runCatching { DeviceLimitsSource.read(context) }.getOrDefault(DeviceLimits())
+    }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.dataStore.data
         .catch { exception ->
@@ -176,6 +184,7 @@ class UserPreferencesRepository(private val context: Context) {
                 },
                 whatsNewNotifications = preferences[PreferencesKeys.WHATS_NEW_NOTIFICATIONS] ?: true,
                 nightTestData = preferences[PreferencesKeys.NIGHT_TEST_DATA] ?: false,
+                limits = limits.await(),
             )
         }
 

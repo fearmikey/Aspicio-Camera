@@ -1,9 +1,12 @@
 package com.fearmikey.camera.data.engine.processing
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.media.Image
 import android.util.Log
+import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.ZoomBurstPlan
 
@@ -14,14 +17,11 @@ import com.fearmikey.camera.domain.model.ZoomBurstPlan
  * Not thread-safe: feed frames and [finish] from one thread at a time.
  *
  * @param plan the burst (grid and crop, sensor orientation).
- * @param photoWidth the saved photo's size before rotation (what Camera2 would save at 12 MP).
  * @param rotationDegrees clockwise turn that makes the frames upright.
- * @param aspect the viewfinder's shape (long/short) the photo is center-cropped to; null = none.
+ * @param aspect the viewfinder's shape (long/short) the pictures are center-cropped to; null = none.
  */
 class ZoomBurstMerger(
     val plan: ZoomBurstPlan,
-    val photoWidth: Int,
-    val photoHeight: Int,
     val rotationDegrees: Int,
     val aspect: Float?,
 ) {
@@ -46,36 +46,56 @@ class ZoomBurstMerger(
     }
 
     /**
-     * The merged burst, upright and cropped to the viewfinder: [grid] at the merge's own size
-     * (what Zoom Enhance upscales) and [photo] stretched to the photo's size (saved as the
-     * photo without AI). Null when no frame arrived or memory ran out. Releases the merge.
+     * The merged burst, upright and cropped to the viewfinder, at the merge's own size: what Zoom
+     * Enhance upscales, in the brightness and color of [photo] ([uprightPhoto]). Null when no frame arrived or memory ran out. Releases the merge.
      */
-    fun finish(): Result? {
+    fun finish(photo: Bitmap): Result? {
         if (ptr == 0L) return null
         val swap = rotationDegrees % 180 != 0
         var grid: Bitmap? = null
-        var photo: Bitmap? = null
         try {
             grid = Bitmap.createBitmap(
                 if (swap) plan.gridHeight else plan.gridWidth, if (swap) plan.gridWidth else plan.gridHeight, Bitmap.Config.ARGB_8888,
             )
-            photo = Bitmap.createBitmap(
-                if (swap) photoHeight else photoWidth, if (swap) photoWidth else photoHeight, Bitmap.Config.ARGB_8888,
-            )
-            val counts = IntArray(3)
-            if (!NativeVisionBridge.nativeZoomBurstFinish(ptr, rotationDegrees, grid, photo, counts)) {
+            val counts = IntArray(4)
+            if (!NativeVisionBridge.nativeZoomBurstFinish(ptr, rotationDegrees, photo, grid, counts)) {
                 grid.recycle()
-                photo.recycle()
                 return null
             }
-            return Result(cropToView(grid), cropToView(photo), received = counts[0], merged = counts[1])
+            return Result(cropToView(grid), received = counts[0], merged = counts[1], matchedPercent = counts[2], blownPercent = counts[3])
         } catch (e: OutOfMemoryError) {
             Log.e(TAG, "No memory for the merged burst", e)
             grid?.recycle()
-            photo?.recycle()
             return null
         } finally {
             release()
+        }
+    }
+
+    /**
+     * The burst's full-size photo ([jpeg], in the sensor's orientation) made upright and framed
+     * like the merge: cropped to the viewfinder and, past the camera's maximum zoom, to the
+     * merge's own crop, scaled back to full size (as any other extended-zoom photo). Null when
+     * it can't be decoded.
+     */
+    fun uprightPhoto(jpeg: ByteArray): Bitmap? = try {
+        decodeUpright(jpeg)
+    } catch (e: OutOfMemoryError) {
+        Log.e(TAG, "No memory for the burst's photo", e)
+        null
+    }
+
+    private fun decodeUpright(jpeg: ByteArray): Bitmap? {
+        val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.let { ImageTags.normalizeDecoded(it) } ?: return null
+        val view = aspect?.let { FrameGeometry.centerCrop(decoded.width, decoded.height, it) }
+            ?: FrameGeometry.Box(0, 0, decoded.width, decoded.height)
+        val box = ExtendedZoom.cropBox(view, plan.crop)
+        val matrix = Matrix().apply {
+            if (box.width != view.width) postScale(view.width.toFloat() / box.width, view.height.toFloat() / box.height)
+            postRotate(rotationDegrees.toFloat())
+        }
+        return Bitmap.createBitmap(decoded, box.left, box.top, box.width, box.height, matrix, true).also {
+            if (it !== decoded) decoded.recycle()
         }
     }
 
@@ -96,7 +116,7 @@ class ZoomBurstMerger(
         }
     }
 
-    class Result(val grid: Bitmap, val photo: Bitmap, val received: Int, val merged: Int)
+    class Result(val grid: Bitmap, val received: Int, val merged: Int, val matchedPercent: Int, val blownPercent: Int)
 
     private companion object {
         const val TAG = "ZoomBurstMerger"

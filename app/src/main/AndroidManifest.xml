@@ -202,6 +202,13 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.Camera" />
 
+        <!-- The guided calibration of video stabilization (Settings > Video, the setup). Relays itself out when turned. -->
+        <activity
+            android:name=".StabilizerCalibrationActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:theme="@style/Theme.Camera" />
+
         <!-- This version's release notes: the "What's new" notification and Settings > About open it. -->
         <activity
             android:name=".WhatsNewActivity"

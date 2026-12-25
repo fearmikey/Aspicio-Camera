@@ -53,6 +53,11 @@ class LowLightFps {
         /** Agreeing evaluations before going back to 60 (about 4 s at one per 15 frames at 30 fps). */
         const val EXIT_RUNS = 8
 
+        /** No evaluations until the zoom has rested this long (lens switches change the exposure). */
+        const val ZOOM_REST_MS = 500L
+
+        fun zoomSettled(nowMs: Long, lastZoomChangeMs: Long): Boolean = nowMs - lastZoomChangeMs >= ZOOM_REST_MS
+
         fun cost(exposureNs: Long, iso: Int, boostPercent: Int = 100): Double =
             exposureNs / 1e9 * iso * boostPercent.coerceAtLeast(100) / 100.0
 

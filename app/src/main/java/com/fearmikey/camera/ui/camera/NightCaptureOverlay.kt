@@ -1,5 +1,6 @@
 package com.fearmikey.camera.ui.camera
 
+import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -28,6 +29,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.withFrameNanos
@@ -47,6 +49,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
+import com.fearmikey.camera.domain.model.NightCountdownClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.ceil
@@ -139,58 +142,84 @@ private const val DIAL_TICKS_PER_SECOND = 5
 /**
  * The countdown of a Night capture, shared by [NightCaptureDial] and the ring around the stop
  * button ([ShutterButton]'s stopProgress) so both start and move together. Made by
- * [rememberNightCountdown].
+ * [rememberNightCountdown]; [NightCountdownClock] decides how it runs.
  */
 @Stable
 class NightCountdown {
-    /** Length of the scale: the first estimate of this capture (0 while none is running). */
+    private var clock: NightCountdownClock? = null
+    private var startNs = 0L
+
+    /** The capture it runs for (CameraUiState.holdStillCapture). */
+    internal var capture: Int? = null
+        private set
+
+    /** Length of the scale: what this capture was expected to take at the touch (0 before the first one). */
     var totalMs by mutableFloatStateOf(0f)
-        internal set
+        private set
     /** Shown time left; never goes up during a capture. */
     var remainingMs by mutableFloatStateOf(0f)
-        internal set
-    /** 0 at the shutter press, 1 at the end of the burst. */
+        private set
+    /** 0 at the touch, 1 at the end of the burst. */
     val progress: Float get() = if (totalMs <= 0f) 0f else (1f - remainingMs / totalMs).coerceIn(0f, 1f)
+
+    internal val finished: Boolean get() = clock?.finished == true
+
+    internal fun start(capture: Int, stage: CaptureStage) {
+        this.capture = capture
+        startNs = stage.atNs
+        val total = stage.remainingMs.toFloat()
+        clock = NightCountdownClock(total, stage.atNs)
+        totalMs = total
+        // Up to now: the first frame already shows the time since the touch.
+        advance(System.nanoTime(), stage)
+    }
+
+    internal fun advance(nowNs: Long, stage: CaptureStage) {
+        val clock = clock ?: return
+        val leftMs = if (stage.phase == CapturePhase.PROCESSING) null else stage.leftMs(nowNs)
+        clock.advance(nowNs, leftMs)
+        remainingMs = clock.remainingMs
+    }
+
+    /** `adb shell setprop log.tag.NightCountdown DEBUG`: logs what every display frame showed. */
+    internal fun trace(nowNs: Long, stage: CaptureStage) {
+        if (!Log.isLoggable(TRACE_TAG, Log.DEBUG)) return
+        val left = if (stage.phase == CapturePhase.PROCESSING) null else stage.leftMs(nowNs).toInt()
+        Log.d(TRACE_TAG, "#$capture t=${(nowNs - startNs) / 1_000_000} shown=${remainingMs.toInt()} left=$left rate=${clock?.rate}")
+    }
+
+    private companion object {
+        const val TRACE_TAG = "NightCountdown"
+    }
 }
 
-/** The stage reports that drive a [NightCountdown]: metering (holds) and exposing (runs). */
+/** The stages that a [NightCountdown] counts down: up to the last frame, with an estimate. */
 internal fun CaptureStage?.countsDown(): Boolean =
-    this != null && (phase == CapturePhase.EXPOSING || (phase == CapturePhase.METERING && remainingMs > 0L))
+    this != null && phase != CapturePhase.PROCESSING && remainingMs > 0L
 
 /**
- * Runs a [NightCountdown] from the engine's [stage] reports. It appears with the first report
- * (metering, at the shutter press) at that estimate and holds there while the camera meters;
- * once frames are exposed it runs down in real time toward each new estimate. It never goes
- * up: when an estimate is longer than what is shown (the measured frame pace is slower than
- * planned), it slows down so that it reaches zero together with that estimate instead; when it is
- * shorter, it speeds up the same way.
+ * Runs a [NightCountdown] for the hold-still capture number [capture] (null: none) from the engine's
+ * [stage] reports. The first one comes with the touch itself, so the frame that shows the dial already
+ * runs.
  */
 @Composable
-fun rememberNightCountdown(stage: CaptureStage?): NightCountdown {
+fun rememberNightCountdown(capture: Int?, stage: CaptureStage?): NightCountdown {
     val countdown = remember { NightCountdown() }
     // Set before the first frame is drawn, so the dial never shows an empty scale.
-    if (stage.countsDown() && countdown.totalMs == 0f) {
-        countdown.totalMs = stage!!.remainingMs.toFloat()
-        countdown.remainingMs = countdown.totalMs
+    if (capture != null && stage != null && stage.countsDown() && countdown.capture != capture) {
+        countdown.start(capture, stage)
+        countdown.trace(System.nanoTime(), stage)
     }
-    LaunchedEffect(stage == null) {
-        // The capture ended: the next one starts a new scale.
-        if (stage == null) {
-            countdown.totalMs = 0f
-            countdown.remainingMs = 0f
-        }
-    }
-    LaunchedEffect(stage) {
-        if (stage?.phase != CapturePhase.EXPOSING) return@LaunchedEffect
-        val reported = stage.remainingMs.toFloat()
-        val start = withFrameNanos { it }
-        var last = start
-        while (true) {
+    val latestStage by rememberUpdatedState(stage)
+    LaunchedEffect(capture) {
+        if (capture == null) return@LaunchedEffect
+        while (!(countdown.capture == capture && countdown.finished)) {
             withFrameNanos { now ->
-                val target = (reported - (now - start) / 1e6f).coerceAtLeast(0f)
-                val stepMs = (now - last) / 1e6f
-                last = now
-                countdown.remainingMs = countdownStep(countdown.remainingMs, target, stepMs)
+                val current = latestStage
+                if (current != null && countdown.capture == capture) {
+                    countdown.advance(now, current)
+                    countdown.trace(now, current)
+                }
             }
         }
     }
@@ -198,19 +227,10 @@ fun rememberNightCountdown(stage: CaptureStage?): NightCountdown {
 }
 
 /**
- * One frame of a [NightCountdown]: the time left to show after [stepMs] when [shown] was shown
- * and the current estimate is [target]. It runs faster or slower than real time so that both reach
- * zero together, and never jumps (the metering estimate is a fixed 3 s, a lit scene's burst takes
- * half of that) or goes up.
- */
-internal fun countdownStep(shown: Float, target: Float, stepMs: Float): Float =
-    if (target <= stepMs) 0f else (shown - stepMs * shown / target).coerceAtLeast(0f)
-
-/**
  * Countdown of a Night capture: the seconds left in a pill above a dial whose scale (a tall
- * tick per second, from the start of the burst to its end) slides left under a fixed marker.
- * Shown from the shutter press (the engine's metering report) until the frames are in; it
- * reads [countdown], the clock the stop button's ring follows too.
+ * tick per second, from the touch to the last frame) slides left under a fixed marker. It is
+ * there from the touch until the frames are in, and reads [countdown], the clock the stop
+ * button's ring follows too.
  */
 @Composable
 fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: Modifier = Modifier) {
@@ -222,7 +242,7 @@ fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: 
     AnimatedVisibility(
         visible = stage.countsDown() && countdown.totalMs > 0f,
         enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.92f),
-        exit = fadeOut(tween(160)),
+        exit = fadeOut(tween(NightCountdownClock.FINISH_MS.toInt())),
         modifier = modifier,
     ) {
         Column(
@@ -301,7 +321,8 @@ private fun NightCaptureOverlayPreview() {
             val motion = remember { MutableStateFlow(Offset(0.5f, -0.3f)) }
             NightCaptureStatusPill(processing = false, motionFlow = motion)
             NightCaptureReticle(motion)
-            NightCaptureDial(rememberNightCountdown(CaptureStage(CapturePhase.EXPOSING, remainingMs = 2000)), CaptureStage(CapturePhase.EXPOSING, remainingMs = 2000))
+            val stage = remember { CaptureStage(CapturePhase.EXPOSING, remainingMs = 2000, atNs = System.nanoTime()) }
+            NightCaptureDial(rememberNightCountdown(1, stage), stage)
         }
     }
 }

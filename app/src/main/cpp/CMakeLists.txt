@@ -14,6 +14,7 @@ add_library(panorama_engine SHARED
         PalmDetector.cpp
         PalmHeuristic.cpp
         PanoramaEngine.cpp
+        PictureMotion.cpp
         PortraitDepthNet.cpp
         PortraitEngine.cpp
         PortraitSegNet.cpp

@@ -32,11 +32,12 @@ class Lpips(nn.Module):
             nn.Conv2d(192, 384, 3, padding=1), nn.ReLU(True),
             nn.Conv2d(384, 256, 3, padding=1), nn.ReLU(True),
             nn.Conv2d(256, 256, 3, padding=1), nn.ReLU(True))
-        state = torch.load(alex_path, map_location='cpu', weights_only=True)
+        # Both official files are in PyTorch's old (pre-1.6) format, which weights_only can't read.
+        state = torch.load(alex_path, map_location='cpu', weights_only=False)
         f.load_state_dict({k[len('features.'):]: v for k, v in state.items() if k.startswith('features.')})
         self.f = f.eval()
         self.taps = [1, 4, 7, 9, 11]
-        lin = torch.load(lin_path, map_location='cpu', weights_only=True)
+        lin = torch.load(lin_path, map_location='cpu', weights_only=False)
         self.lins = [lin['lin%d.model.1.weight' % i] for i in range(5)]
         self.shift = torch.tensor([-.030, -.088, -.188]).view(1, 3, 1, 1)
         self.scale = torch.tensor([.458, .448, .450]).view(1, 3, 1, 1)

@@ -4,19 +4,40 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Added
-
-- What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
-
 ### Improved
 
-- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. A small lit part in a black room (sunlight at a curtain's edge) is now merged from all frames instead of one or two, comes out bright and smooth, and the black around it stays black. Where light is that short the phone asks you to hold still for up to about 5 seconds. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
+- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. A small lit part in a black room (sunlight at a curtain's edge) is now merged from all frames instead of one or two, comes out bright and smooth, and the black around it stays black. Where light is that short you hold still for about 8 or 9 seconds, and the countdown says so from the start. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
 
 ### Fixed
 
 - Night, Long exposure and Zoom Enhance burst photos had too much contrast: the darkest tones turned black and the brightest white. They now keep the brightness the camera recorded.
-- Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown runs down evenly instead of jumping to its last second, and the dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
+- Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown starts the moment you touch the shutter, covers the whole time you have to hold still (also while the camera opens and measures the light) and runs evenly to the end; it learns how long your phone takes from your last Night photos. The dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
+
+## [1.5.0] - 2026-12-24
+
+### Added
+
+- Calibrate stabilization (Settings > Video, and an optional page at the end of the setup): point the phone at something detailed and well lit, tilt it gently for about 15 seconds, and "Standard" can use the app's own stabilizer for steadier videos when you pan or zoom in far. It only appears on phones that can benefit, and nothing changes if you skip it or it can't measure. The pictures it compares with the motion sensor stay in memory and are gone after a moment.
+- What's new notification: the first time the app opens after an update, one quiet notification (no sound, no popup) lists what changed in that version, so the camera is never held up by a dialog. Tapping it shows the release notes in the app; Settings > About > What's new shows them too. It needs Android 13's notification permission, which is optional: the setup's permissions page asks for it on new installs, and Settings > Advanced > What's new notifications (on by default) asks when it is turned on. Without the permission nothing is shown and the camera never asks.
+
+### Changed
+
+- The app checks how much memory the phone has and adjusts. With about 4 GB, HDR photos are merged at 4 MP and Portrait's viewfinder shows a simpler blur (photos still blur by distance). With about 3 GB or less, HDR is turned off and Portrait blurs evenly. Settings and the setup's test page say so. Phones with 6 GB or more keep everything, and your settings are not changed.
+- Portrait gives its memory back after you leave the mode (several hundred MB): right away with 4 GB or less, after 30 seconds with 6 or 8 GB, and after 10 minutes with 12 GB or more, so switching back and forth stays quick. It is freed earlier when you leave the app or memory runs short.
+- Stabilization "Standard" can now use the app's own stabilizer, which follows a pan at an even speed when you are zoomed in far, where the camera's holds the picture and then leaps after you, and stays steady when you zoom out and back in. The app picks the better one before each recording: its own for 1080p up to 30 fps with the back camera, without HDR, on phones that are fast enough, have the memory and whose motion sensor timing is known (built in for the Pixel 10 Pro XL, measured with Calibrate stabilization on others). Otherwise the camera's stabilization works as before. With its own, the viewfinder is cropped to what is recorded (12% less in width and height) but not steadied, so it can look shakier than the video.
+- Zooming while recording is smoother: zoom presets and the volume keys glide at an even speed with soft starts and stops (10x to .5x takes just under 2 seconds instead of 0.4), changing your mind mid-zoom carries on from there, and pinching is lightly smoothed. In a hurry? Tap the same zoom button again. The zoom runs independently of the screen, so a busy screen no longer makes it hitch. The switch from one lens to another can still show. Outside recording the zoom is as fast as before.
+- Stabilization "Standard" switches to Strong for recordings that start zoomed in to about 7x or more (1080p at 30 fps, on cameras that offer it), which was steadier in slow pans at 10x. It switches before you record and stays for the whole clip, also when you zoom out. The viewfinder can look shakier than the video. Off and Strong stay as chosen.
+- Stabilization "Off" now also turns the lens's optical stabilization off, where the camera allows it.
+
+### Fixed
+
+- Videos could lose much of their sound before the end on slow or busy phones. The sound no longer waits for the screen while recording. Applies to Video mode and to videos recorded by holding the shutter.
+- A shot is no longer lost, and the app no longer closes, when memory runs out during an HDR, 12 MP or Portrait photo. The app then saves a simpler version, at worst the photo as the camera delivered it.
+- Soft, smeared photos at 10x with Zoom Enhance on. On phones with a high-resolution 5x telephoto (such as Pixel Pros), 10x is sharp without upscaling, but the app could take the lens for an ordinary one and save a merged low-resolution burst instead, also as the original. 10x is now a normal full-size photo there, and Zoom Enhance starts further in.
+- With Zoom Enhance on, the original photo is always the camera's own full-size shot now, never the merged burst.
+- Zoom Enhance no longer smears the background when something large moves in the picture or the hand turns a little between frames, and it keeps the detail the photo already has instead of redrawing it.
+- A far zoom shot is no longer lost when memory runs out while it is finished: the photo is then saved as the camera delivered it.
 - Switching modes or changing the video resolution twice in quick succession, or a very short hold-to-record in Photo, could leave the viewfinder frozen, and recordings saved nothing until you left the app and came back. The camera now starts cleanly in that case. If the viewfinder still freezes, the app restarts the camera by itself after a few seconds, never during a recording.
 - When a recording saves nothing because the camera sent no picture, the message now says so instead of "Video too short".
 

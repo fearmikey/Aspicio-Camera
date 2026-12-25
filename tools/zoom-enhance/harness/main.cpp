@@ -151,6 +151,27 @@ void checkLimiter() {
           std::fabs(paper - 0.9f) < 1e-6f, line);
 }
 
+void checkKeepDetail() {
+    // The network's picture: 20 levels too dark everywhere, with fine stripes of its own that
+    // the photo (flat gray) doesn't have. The tone comes back, the stripes stay.
+    const cv::Mat photo(200, 300, CV_8UC4, cv::Scalar(120, 120, 120, 255));
+    cv::Mat out(400, 600, CV_8UC3);
+    for (int y = 0; y < out.rows; ++y) {
+        for (int x = 0; x < out.cols; ++x) out.at<cv::Vec3b>(y, x) = cv::Vec3b::all(x % 2 ? 110 : 90);
+    }
+    cv::Mat off = out.clone();
+    zoom::keepDetail(photo, 0.f, off);
+    zoom::keepDetail(photo, 2.f, out);
+    int lo = 255, hi = 0;
+    for (int y = 0; y < out.rows; ++y) {  // every row: no seams between strips
+        lo = std::min<int>(lo, out.at<cv::Vec3b>(y, 300)[0]);
+        hi = std::max<int>(hi, out.at<cv::Vec3b>(y, 301)[0]);
+    }
+    char line[160];
+    std::snprintf(line, sizeof line, "keep detail: stripes 90/110 on a 120 photo -> %d/%d, off = unchanged", lo, hi);
+    check(lo == 110 && hi == 130 && off.at<cv::Vec3b>(5, 5)[0] == 110, line);
+}
+
 cv::Mat syntheticPhoto(int w, int h) {
     cv::Mat m(h, w, CV_8UC4);
     for (int y = 0; y < h; ++y) {
@@ -194,6 +215,7 @@ int selftest() {
     checkPin();
     checkTiles();
     checkLimiter();
+    checkKeepDetail();
     if (!loadModel()) return 1;
     checkBackends();
     std::printf("%s\n", failures ? "SELFTEST FAILED" : "selftest passed");
