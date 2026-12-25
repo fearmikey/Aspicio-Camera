@@ -61,8 +61,11 @@ import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.CameraModes
 import com.fearmikey.camera.domain.model.LatestOnlyQueue
 import com.fearmikey.camera.domain.model.LowLightFps
+import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.NightViewfinder
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -163,6 +166,10 @@ class CameraXProvider(
      * null until one arrives. Zoom Enhance's Auto denoise follows it. Written on the camera thread.
      */
     @Volatile private var previewIso: Int? = null
+
+    /** Settled auto-exposure of the running viewfinder; null while it still adjusts or nothing runs. */
+    @Volatile var viewfinderMetered: NightExposure.Metered? = null
+        private set
     @Volatile private var isLowLight = false
     private var lowLightFrameCounter = 0
     private var lowLightPending = 0
@@ -187,10 +194,19 @@ class CameraXProvider(
      * The camera also closes without a rebind when the app goes to the background (full settings,
      * another app) and CameraX reopens it at 1x: put the requested zoom back each time it opens.
      * Observed with the lifecycle owner, so it gets the latest state on returning; reapplying the
-     * same zoom to an open camera is harmless.
+     * same zoom to an open camera is harmless. The low-light boost is lost the same way (CameraX
+     * clears it when the use cases detach). Neither closes the camera, so this can't loop.
      */
     private val cameraOpenObserver = androidx.lifecycle.Observer<CameraState> { state ->
-        if (state.type == CameraState.Type.OPEN) camera?.cameraControl?.setZoomRatio(hardwareZoom())
+        val cam = camera
+        if (state.type == CameraState.Type.OPEN && cam != null) {
+            cam.cameraControl.setZoomRatio(hardwareZoom())
+            val boostOff = cam.cameraInfo.lowLightBoostState.value == androidx.camera.core.LowLightBoostState.OFF
+            if (NightViewfinder.reappliesBoost(currentMode, torchOn, boostOff)) {
+                Log.i(TAG, "Low-light boost: off after the camera opened, asking for it again")
+                applyLowLightBoost(cam)
+            }
+        }
     }
     /** Visible viewfinder width / height (setViewfinderAspectRatio); null until measured. */
     private var viewfinderWOverH: Float? = null
@@ -762,6 +778,7 @@ class CameraXProvider(
             sensorClockIsRealtime = sensorClockIsRealtime(cam)
             if (hadFocusHold) cam.cameraControl.cancelFocusAndMetering()
             applyProConfigLive()
+            applyLowLightBoost(cam)
             if (zoomRatio != 1f) cam.cameraControl.setZoomRatio(hardwareZoom())
             if (exposureIndex != 0) {
                 val range = cam.cameraInfo.exposureState.exposureCompensationRange
@@ -1226,6 +1243,14 @@ class CameraXProvider(
                 Log.i(TAG, "Video AE fps range: ${choice.reason}")
             }
         }
+        if (CameraModes.brightensViewfinder(currentMode)) {
+            NightViewfinder.fpsRange(aeFpsRanges(cam).map { it.lower to it.upper })?.let { (lower, upper) ->
+                builder.setCaptureRequestOption(
+                    android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                    android.util.Range(lower, upper)
+                )
+            }
+        }
         if (isPanoramaActive) {
             // Constant exposure and color across the sweep avoids visible bands at seams.
             builder.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_LOCK, true)
@@ -1293,6 +1318,37 @@ class CameraXProvider(
             Log.w(TAG, "Unable to apply manual controls: ${e.message}")
             null
         }
+    }
+
+    /** What [applyLowLightBoost] asked the bound camera for last. */
+    private var lowLightBoostOn = false
+
+    /** The torch as last requested; it and the low-light boost exclude each other. */
+    private var torchOn = false
+
+    /**
+     * Night and Astro: Android 15's low-light boost for the viewfinder, on cameras that have it
+     * (it only acts when the scene is dark). Without it the lower frame rate from
+     * [NightViewfinder] is all the viewfinder gets. The photo itself is metered on its own.
+     */
+    private fun applyLowLightBoost(cam: Camera) {
+        val wanted = CameraModes.brightensViewfinder(currentMode)
+        if (!wanted && !lowLightBoostOn) return
+        if (!cam.cameraInfo.isLowLightBoostSupported) {
+            lowLightBoostOn = false
+            if (wanted) Log.i(TAG, "Low-light boost: not offered by this camera")
+            return
+        }
+        lowLightBoostOn = wanted
+        val done = cam.cameraControl.enableLowLightBoostAsync(wanted)
+        done.addListener({
+            try {
+                done.get()
+                Log.i(TAG, "Low-light boost: ${if (wanted) "on" else "off"}")
+            } catch (e: Exception) {
+                Log.w(TAG, "Low-light boost not changed: ${e.cause?.message ?: e.message}")
+            }
+        }, mainExecutor)
     }
 
     /**
@@ -1465,6 +1521,7 @@ class CameraXProvider(
                 // Nothing the session depends on changed (e.g. Video <-> Slow motion):
                 // keep streaming and only refresh the live request options.
                 applyProConfigLive()
+                camera?.let { applyLowLightBoost(it) }
                 mainExecutor.execute { cameraReadyListener?.invoke() }
                 return
             }
@@ -1928,7 +1985,11 @@ class CameraXProvider(
     }
 
     override fun setTorchEnabled(enabled: Boolean) {
-        camera?.cameraControl?.enableTorch(enabled)
+        torchOn = enabled
+        val cam = camera ?: return
+        cam.cameraControl.enableTorch(enabled)
+        // The torch switches the boost off (CameraX: the last one set wins).
+        if (enabled) lowLightBoostOn = false else applyLowLightBoost(cam)
     }
 
     override fun playShutterSound() {
@@ -2003,7 +2064,10 @@ class CameraXProvider(
 
     // CameraX captures are single-frame (multi-frame pipelines run in Camera2Provider).
     override fun setOnCaptureProgressListener(listener: (Float) -> Unit) = Unit
+    /** Hold-still captures run in Camera2Provider. */
+    override fun expectHold(touchNs: Long): com.fearmikey.camera.domain.model.CaptureStage? = null
     override fun setOnCaptureStageListener(listener: (com.fearmikey.camera.domain.model.CaptureStage) -> Unit) = Unit
+    override fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit) = Unit
     override fun finishCaptureEarly() = Unit
 
     override fun setOnCodeScanListener(listener: (CodeScanFrame) -> Unit) {
@@ -2093,6 +2157,8 @@ class CameraXProvider(
             isLowLight = false
             mainExecutor.execute { lowLightListener?.invoke(false) }
         }
+        viewfinderMetered = null
+        val settling = AeSettling()
         extender.setSessionCaptureCallback(object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
                 session: android.hardware.camera2.CameraCaptureSession,
@@ -2100,6 +2166,7 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 deliveredFrames++
+                viewfinderMetered = settling.settled(result)
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
                 trackStabilization(result)

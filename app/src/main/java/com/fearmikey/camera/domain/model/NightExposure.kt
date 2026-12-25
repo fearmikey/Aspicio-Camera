@@ -46,6 +46,8 @@ object NightExposure {
 
     /** A test frame is fine as it is when it asks for less than this. */
     const val PROBE_TOLERANCE = 1.3
+    /** See [meterAgrees]. */
+    const val METER_TOLERANCE = 1.12
     /** Largest correction from one test frame (4 EV): a black frame says "more", not how much. */
     const val MAX_BRIGHTEN = 16.0
     /** Test frame targets in linear light: the mean, and the 99th percentile (lamps aside). */
@@ -157,6 +159,18 @@ object NightExposure {
         val top = srgbToLinear(high / 255.0).coerceAtLeast(floor)
         val bias = 2.0.pow(evBias)
         return minOf(FRAME_MEAN * bias / mean, FRAME_HIGH * bias / top).coerceIn(1.0, MAX_BRIGHTEN)
+    }
+
+    /** Frames held back until the merge picks its reference (night::kReferenceCandidates): not aligned yet. */
+    const val UNALIGNED_FRAMES = 3
+
+    /**
+     * The new session's auto-exposure meters what the viewfinder's had settled on ([viewfinder]; null:
+     * unknown), within a sixth of a stop.
+     */
+    fun meterAgrees(now: Metered?, viewfinder: Metered?): Boolean {
+        if (now == null || viewfinder == null) return false
+        return meteredAmount(now) / meteredAmount(viewfinder) in 1 / METER_TOLERANCE..METER_TOLERANCE
     }
 
     private fun srgbToLinear(c: Double): Double =

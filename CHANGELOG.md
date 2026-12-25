@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Improved
+
+- Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
+
+### Fixed
+
+- Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown starts the moment you touch the shutter, covers the whole time you have to hold still (also while the camera opens and measures the light) and runs evenly to the end; it learns how long your phone takes from your last Night photos. The dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

@@ -143,4 +143,16 @@ class NightExposureTest {
         // Deliberately dark: never darker than metered.
         assertEquals(1.0, NightExposure.brightenFor(frame(60), evBias = -2.0), 1e-9)
     }
+
+    @Test
+    fun meterAgrees_withinASixthOfAStop() {
+        val viewfinder = NightExposure.Metered(33_000_000L, 1600, 100)
+        // Same light, split differently between time, ISO and boost.
+        assertTrue(NightExposure.meterAgrees(NightExposure.Metered(66_000_000L, 800, null), viewfinder))
+        assertTrue(NightExposure.meterAgrees(NightExposure.Metered(33_000_000L, 800, 200), viewfinder))
+        // Still creeping up, or nothing to compare with.
+        assertTrue(!NightExposure.meterAgrees(NightExposure.Metered(33_000_000L, 1300, 100), viewfinder))
+        assertTrue(!NightExposure.meterAgrees(null, viewfinder))
+        assertTrue(!NightExposure.meterAgrees(viewfinder, null))
+    }
 }

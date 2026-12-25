@@ -60,6 +60,8 @@ public:
     void add(const cv::Mat& rgb, const cv::Mat& smallWeights);
     int frames() const { return frames_; }
     bool empty() const { return frames_ == 0; }
+    // The weighted mean x frames() at a smaller [size] (area-averaged). Keeps the sums.
+    cv::Mat smallFrameSum(const cv::Size& size) const;
     // The weighted mean x frames(), as the CV_16UC3 frame sum the Night tone map expects.
     // Releases the sums.
     cv::Mat frameSum();

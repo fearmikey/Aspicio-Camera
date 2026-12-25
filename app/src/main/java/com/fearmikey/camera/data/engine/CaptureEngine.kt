@@ -154,6 +154,20 @@ interface CaptureEngine {
     fun setOnCaptureStageListener(listener: (CaptureStage) -> Unit)
 
     /**
+     * Called at the touch, right before [capturePhoto], when that will run a hold-still capture:
+     * how long the phone will have to be held still, for the countdown's first frame (the stages
+     * reported later refine it). [touchNs]: System.nanoTime of the touch. Null when unknown.
+     */
+    fun expectHold(touchNs: Long): CaptureStage?
+
+    /**
+     * Night only: the merge so far (main thread), small, upright in portrait and not mirrored,
+     * as frames join it (NightPreviewPacer: fewer on slow phones). The viewfinder shows it instead
+     * of the raw dark frames. Not rendered while [isShown] (any thread) says that nothing shows it.
+     */
+    fun setOnNightPreviewListener(isShown: () -> Boolean, listener: (android.graphics.Bitmap) -> Unit)
+
+    /**
      * Ends the frame burst of the running multi-frame capture now and merges what it has (a
      * few frames at least); the photo still arrives through [capturePhoto]'s callbacks. Does
      * nothing when no such capture is running or it is already merging.

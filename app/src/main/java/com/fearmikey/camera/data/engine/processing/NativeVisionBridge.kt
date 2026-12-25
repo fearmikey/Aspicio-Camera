@@ -33,6 +33,9 @@ object NativeVisionBridge {
     // linear mean x minGain with light-trail recovery (maxGain unused). Both are sharpened once
     // and dithered from 16 to 8 bits.
     external fun nativeNightFinish(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
+    // Night: the merge so far, area-averaged to the size of [out] and tone mapped like the photo.
+    // False before the reference frame is picked.
+    external fun nativeNightPreview(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
     external fun nativeNightRelease(ptr: Long)
 
     // Gyro delay (PictureMotion.cpp): gray copy of an RGBA frame, its long side at most 320, and how far the

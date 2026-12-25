@@ -919,6 +919,30 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightF
     }
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightPreview(
+        JNIEnv* env, jobject, jlong ptr, jobject outBitmap, jint rotationDegrees, jfloat minGain,
+        jfloat maxGain) {
+    auto* s = reinterpret_cast<NightStacker*>(ptr);
+    if (!s || s->longExposure || s->robust.empty()) return JNI_FALSE;
+    LockedBitmap out(env, outBitmap);
+    if (!out.ok()) return JNI_FALSE;
+    try {
+        const bool swap = rotationDegrees % 180 != 0;
+        const cv::Size size = swap ? cv::Size(out.mat().rows, out.mat().cols) : out.mat().size();
+        cv::Mat sum = s->robust.smallFrameSum(size);
+        cv::Mat rgb;
+        nightToneMap(sum, s->robust.frames(), static_cast<double>(minGain), static_cast<double>(maxGain), rgb);
+        rotateInPlace(rgb, rotationDegrees);
+        if (rgb.size() != out.mat().size()) return JNI_FALSE;
+        writeRgbToRgba(rgb, out.mat());
+        return JNI_TRUE;
+    } catch (const cv::Exception& e) {
+        LOGE("Night preview failed: %s", e.what());
+        return JNI_FALSE;
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightRelease(
         JNIEnv*, jobject, jlong ptr) {

@@ -102,6 +102,26 @@ void RobustSum::add(const cv::Mat& rgb, const cv::Mat& smallWeights) {
     ++frames_;
 }
 
+cv::Mat RobustSum::smallFrameSum(const cv::Size& size) const {
+    cv::Mat sum, weight;
+    cv::resize(sum_, sum, size, 0, 0, cv::INTER_AREA);
+    cv::resize(weight_, weight, size, 0, 0, cv::INTER_AREA);
+    cv::Mat out(size, CV_16UC3);
+    for (int r = 0; r < size.height; ++r) {
+        const auto* s = sum.ptr<uint16_t>(r);
+        const auto* w = weight.ptr<uint16_t>(r);
+        auto* d = out.ptr<uint16_t>(r);
+        for (int c = 0; c < size.width; ++c, s += 3, d += 3) {
+            const double scale = static_cast<double>(frames_) / std::max<int>(w[c], 1);
+            // Sum and weight are rounded separately: stay inside the tone map's table.
+            for (int k = 0; k < 3; ++k) {
+                d[k] = static_cast<uint16_t>(std::min(std::lround(s[k] * scale), 255L * frames_));
+            }
+        }
+    }
+    return out;
+}
+
 cv::Mat RobustSum::frameSum() {
     cv::Mat out(sum_.size(), CV_16UC3);
     const int n = frames_;
