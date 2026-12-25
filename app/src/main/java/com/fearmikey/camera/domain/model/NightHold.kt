@@ -49,7 +49,7 @@ data class NightHoldTiming(
             planScale in 0.1..10.0 && paceScale in 0.1..20.0
 
     companion object {
-        /** Before anything was measured: about what a Pixel 10 Pro XL took (the owner's recordings). */
+        /** Before anything was measured: about what a Pixel 10 Pro XL took (two captures in the owner's recording). */
         fun firstUse(light: SceneLight): NightHoldTiming = when (light) {
             SceneLight.LIT -> NightHoldTiming(400, 1200, 250, 1.0, 1.9)
             SceneLight.DIM, SceneLight.UNKNOWN -> NightHoldTiming(400, 1300, 350, 1.0, 1.6)
