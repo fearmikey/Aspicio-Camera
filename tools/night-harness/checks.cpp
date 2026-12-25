@@ -247,6 +247,61 @@ void checkDarkBurst() {
     check(weight < 0.3, "a lit thing that moved is not merged (weight " + std::to_string(weight) + ")");
 }
 
+// A dim room as auto-exposure hands it over: a gray wall, a lamp and a shadow that light in the lens
+// keeps from being black. Its noise comes in blotches. The first frame (the test frame) has more of it.
+void checkDimRoom() {
+    constexpr int kFrames = 8;
+    cv::Mat scene(kDarkH, kDarkW, CV_32F, cv::Scalar(86));
+    cv::rectangle(scene, {1200, 500, 420, 260}, cv::Scalar(205), cv::FILLED);
+    cv::rectangle(scene, {1700, 300, 160, 900}, cv::Scalar(32), cv::FILLED);
+    cv::rectangle(scene, {300, 1300, 500, 40}, cv::Scalar(120), cv::FILLED);
+    cv::GaussianBlur(scene, scene, cv::Size(0, 0), 2.0);
+    const cv::Rect wall(200, 300, 800, 800), lamp(1260, 560, 300, 140), shadow(1740, 400, 80, 700);
+    cv::RNG rng(23);
+    night::NightStacker stacker(kDarkW, kDarkH, false, 5.0);
+    for (int i = 0; i < kFrames; ++i) {
+        cv::Mat f = scene.clone(), rgb, small;
+        for (const int cell : {4, 8, 24}) {
+            cv::Mat noise(kDarkH / cell, kDarkW / cell, CV_32F);
+            rng.fill(noise, cv::RNG::NORMAL, 0, i == 0 ? 2.1 : 1.4);
+            cv::resize(noise, noise, scene.size(), 0, 0, cv::INTER_CUBIC);
+            f += noise;
+        }
+        f.convertTo(f, CV_8U);
+        cv::resize(f, small, cv::Size(kDarkW / 4, kDarkH / 4), 0, 0, cv::INTER_AREA);
+        cv::cvtColor(f, rgb, cv::COLOR_GRAY2RGB);
+        stacker.addNightFrame(std::move(rgb), small);
+        ++stacker.frames;
+    }
+    check(stacker.robust.frames() == kFrames, "dim room: all frames merged");
+    bool noisyReference = false;
+    for (const std::string& line : stacker.log.lines) noisyReference = noisyReference || line.find("reference is frame 0") != std::string::npos;
+    check(!noisyReference, "dim room: the noisiest frame is not the reference");
+    // Blotches of the plain wall, 8 px and up, before and after.
+    const auto blotches = [&](const cv::Mat& image) {
+        cv::Mat f, fine, coarse;
+        image(wall).convertTo(f, CV_32F);
+        cv::GaussianBlur(f, fine, cv::Size(0, 0), 3.0);
+        cv::GaussianBlur(f, coarse, cv::Size(0, 0), 24.0);
+        cv::Scalar mean, sd;
+        cv::meanStdDev(fine - coarse, mean, sd);
+        return sd[0];
+    };
+    const cv::Mat sums = stacker.robust.smallFrameSum(scene.size());
+    cv::Mat merged(kDarkH, kDarkW, CV_32F), out, luma;
+    for (int r = 0; r < kDarkH; ++r) {
+        for (int c = 0; c < kDarkW; ++c) merged.at<float>(r, c) = static_cast<float>(sums.at<cv::Vec3w>(r, c)[1]) / kFrames;
+    }
+    stacker.finish(1.0, 32.0, out);
+    cv::cvtColor(out, luma, cv::COLOR_RGB2GRAY);
+    const double wallMean = cv::mean(luma(wall))[0], lampMean = cv::mean(luma(lamp))[0], shadowMean = cv::mean(luma(shadow))[0];
+    check(wallMean > 70 && wallMean < 100, "dim room: the wall is not washed out (" + std::to_string(wallMean) + ", 86 in the frames)");
+    check(lampMean > 200, "dim room: the lamp stays bright (" + std::to_string(lampMean) + ")");
+    check(shadowMean < 20, "dim room: the shadow is dark (" + std::to_string(shadowMean) + ", 32 in the frames)");
+    const double before = blotches(merged), after = blotches(luma);
+    check(after < 0.5 * before, "dim room: the wall's blotches go (" + std::to_string(before) + " -> " + std::to_string(after) + ")");
+}
+
 void checkReach() {
     // Zoomed in, a frame may lie much further away.
     cv::Mat scene(768, 1020, CV_8UC1), moved;
@@ -270,6 +325,7 @@ int main() {
     checkCaptureStops();
     checkReach();
     checkDarkBurst();
+    checkDimRoom();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

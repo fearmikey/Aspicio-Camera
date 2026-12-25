@@ -78,6 +78,7 @@ private:
         cv::Mat rgb;
         cv::Mat small;  // 1/4-scale luma
         double sharpness = 0.0;
+        double calm = 0.0;  // calmDetail
     };
 
     // Long exposure.

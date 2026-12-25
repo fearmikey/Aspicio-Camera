@@ -19,7 +19,8 @@ double lumaNoise(const cv::Mat& luma);
 // where nearly all of it is black there is nothing left to measure, and frames cropped from a
 // smaller sensor image (digital zoom) have none in the finest band and all of it in the coarse ones.
 struct NoiseCurve {
-    static constexpr int kBands = 5;
+    static constexpr int kBands = 6;
+    static constexpr int kSeenBands = 5;  // that count for visible() and total()
     static constexpr int kLevels = 256;
     bool valid = false;
     int typical = 0;  // brightness of most of the picture
@@ -27,6 +28,8 @@ struct NoiseCurve {
 
     // What the eye sees of it at that brightness: the strongest band, in terms of the finest one.
     double visible(int level) const;
+    // How much its coarse bands ask to be cleaned there, 0..1 (blotches on a plain wall).
+    double blotches(int level) const;
     // All bands together: the standard deviation of a pixel.
     double total(int level) const;
 };
