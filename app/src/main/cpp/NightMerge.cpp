@@ -7,7 +7,10 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <iterator>
+#include <mutex>
 #include <vector>
 
 namespace night {
@@ -26,6 +29,22 @@ double approxMedian(const cv::Mat& m) {
     auto mid = v.begin() + static_cast<long>(v.size() / 2);
     std::nth_element(v.begin(), mid, v.end());
     return *mid;
+}
+
+inline int lumaOf(const uint8_t* rgb) { return (77 * rgb[0] + 150 * rgb[1] + 29 * rgb[2] + 128) >> 8; }
+
+// Brightness steps for the tolerance of matchWeights (8-bit levels).
+constexpr float kLevelSteps[] = {0, 3, 7, 14, 28, 56, 112, 180, 256};
+constexpr int kLevelBins = static_cast<int>(std::size(kLevelSteps)) - 1;
+// A tile's typical difference between two frames, from the calm quarter of the reference's own
+// fine structure at that brightness (measured on simulated noise). It keeps something that moved,
+// and is alone at its brightness, from passing for noise.
+constexpr float kDifferencePerStructure = 2.6f;
+
+float quantile(std::vector<float>& v, double q) {
+    auto at = v.begin() + static_cast<long>(static_cast<double>(v.size() - 1) * q);
+    std::nth_element(v.begin(), at, v.end());
+    return *at;
 }
 
 }  // namespace
@@ -55,15 +74,49 @@ Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
     // What a well-aligned region differs by (noise between the two frames): the typical tile,
     // since most of a handheld frame is static and aligned. Never below kNoiseFloor levels.
     match.noise = std::max(approxMedian(local), kNoiseFloor);
-    const float lo = static_cast<float>(kAcceptNoise * match.noise);
-    const float hi = static_cast<float>(kRejectNoise * match.noise);
+    // In a mostly black frame that is the noise of black, nearly none, and the few lit parts would
+    // all be taken for moving: brighter parts than most of the frame have their own.
+    cv::Mat level, structure;
+    cv::boxFilter(a, level, CV_32F, cv::Size(kTile, kTile));
+    cv::GaussianBlur(a, structure, cv::Size(0, 0), 1.5);
+    cv::absdiff(a, structure, structure);
+    cv::boxFilter(structure, structure, CV_32F, cv::Size(kTile, kTile));
+    std::vector<float> differences[kLevelBins], structures[kLevelBins];
+    const auto binOf = [](float v) {
+        int i = 0;
+        while (i + 1 < kLevelBins && v >= kLevelSteps[i + 1]) ++i;
+        return i;
+    };
+    for (int r = 0; r < local.rows; r += 2) {
+        const auto* d = local.ptr<float>(r);
+        const auto* l = level.ptr<float>(r);
+        const auto* s = structure.ptr<float>(r);
+        for (int c = 0; c < local.cols; c += 2) {
+            const int i = binOf(l[c]);
+            differences[i].push_back(d[c]);
+            structures[i].push_back(s[c]);
+        }
+    }
+    const double typicalLevel = approxMedian(level);
+    std::array<float, 256> tolerated;
+    float bins[kLevelBins];
+    for (int i = 0; i < kLevelBins; ++i) {
+        bins[i] = static_cast<float>(match.noise);
+        if (kLevelSteps[i + 1] <= typicalLevel || differences[i].size() < 100) continue;
+        bins[i] = std::max(bins[i], std::min(quantile(differences[i], 0.5), kDifferencePerStructure * quantile(structures[i], 0.25)));
+        match.mostNoise = std::max(match.mostNoise, static_cast<double>(bins[i]));
+    }
+    for (int v = 0; v < 256; ++v) tolerated[v] = bins[binOf(static_cast<float>(v))];
     match.weights.create(local.size(), CV_8UC1);
     double sum = 0.0;
     for (int r = 0; r < local.rows; ++r) {
         const auto* d = local.ptr<float>(r);
+        const auto* l = level.ptr<float>(r);
         auto* w = match.weights.ptr<uint8_t>(r);
         for (int c = 0; c < local.cols; ++c) {
             // Full weight up to lo, none from hi, linear in between.
+            const float n = tolerated[std::clamp(static_cast<int>(l[c]), 0, 255)];
+            const float lo = static_cast<float>(kAcceptNoise) * n, hi = static_cast<float>(kRejectNoise) * n;
             const float t = std::clamp((hi - d[c]) / (hi - lo), 0.f, 1.f);
             w[c] = static_cast<uint8_t>(std::lround(t * kWeightOne));
             sum += t;
@@ -79,19 +132,26 @@ void RobustSum::add(const cv::Mat& rgb, const cv::Mat& smallWeights) {
     if (sum_.empty()) {
         sum_ = cv::Mat::zeros(rgb.size(), CV_16UC3);
         weight_ = cv::Mat::zeros(rgb.size(), CV_16UC1);
+        turns_ = cv::Mat::zeros(rgb.size(), CV_16SC1);
+        turnWeight_ = cv::Mat::zeros(rgb.size(), CV_8SC1);
     }
     CV_Assert(rgb.size() == sum_.size());
     cv::Mat w;
     if (!smallWeights.empty()) cv::resize(smallWeights, w, rgb.size(), 0, 0, cv::INTER_LINEAR);
+    const int turn = frames_ % 2 ? -1 : 1;
     cv::parallel_for_(cv::Range(0, rgb.rows), [&](const cv::Range& range) {
         for (int r = range.start; r < range.end; ++r) {
             const auto* src = rgb.ptr<uint8_t>(r);
             const auto* wr = w.empty() ? nullptr : w.ptr<uint8_t>(r);
             auto* dst = sum_.ptr<uint16_t>(r);
             auto* ws = weight_.ptr<uint16_t>(r);
+            auto* t = turns_.ptr<int16_t>(r);
+            auto* tw = turnWeight_.ptr<int8_t>(r);
             for (int c = 0; c < rgb.cols; ++c, src += 3, dst += 3) {
                 const int k = wr ? wr[c] : kWeightOne;
                 if (k == 0) continue;
+                t[c] = cv::saturate_cast<int16_t>(t[c] + turn * k * lumaOf(src));
+                tw[c] = cv::saturate_cast<int8_t>(tw[c] + turn * k);
                 dst[0] = static_cast<uint16_t>(dst[0] + k * src[0]);
                 dst[1] = static_cast<uint16_t>(dst[1] + k * src[1]);
                 dst[2] = static_cast<uint16_t>(dst[2] + k * src[2]);
@@ -122,7 +182,47 @@ cv::Mat RobustSum::smallFrameSum(const cv::Size& size) const {
     return out;
 }
 
+NoiseCurve RobustSum::noise(int every) const {
+    if (frames_ < 3) return {};
+    constexpr int kSide = 256;
+    const int across = sum_.cols / kSide, down = sum_.rows / kSide;
+    if (across < 1 || down < 1) return {};
+    NoiseMeter all;
+    std::mutex lock;
+    cv::parallel_for_(cv::Range(0, (across * down + every - 1) / every), [&](const cv::Range& range) {
+        NoiseMeter meter;
+        cv::Mat noise(kSide, kSide, CV_32F), mean(kSide, kSide, CV_32F);
+        for (int k = range.start; k < range.end; ++k) {
+            const int i = k * every;
+            const int x = i % across * kSide, y = i / across * kSide;
+            for (int r = 0; r < kSide; ++r) {
+                const auto* s = sum_.ptr<uint16_t>(y + r) + 3 * x;
+                const auto* w = weight_.ptr<uint16_t>(y + r) + x;
+                const auto* t = turns_.ptr<int16_t>(y + r) + x;
+                const auto* tw = turnWeight_.ptr<int8_t>(y + r) + x;
+                auto* n = noise.ptr<float>(r);
+                auto* m = mean.ptr<float>(r);
+                for (int c = 0; c < kSide; ++c, s += 3) {
+                    const float inv = 1.0f / static_cast<float>(w[c]);  // the reference has full weight
+                    const float share = static_cast<float>(tw[c]) * inv;
+                    const float luma = (77.0f * s[0] + 150.0f * s[1] + 29.0f * s[2]) * inv / 256.0f;
+                    // Few frames match there: nothing to compare.
+                    const bool known = std::abs(share) < 0.6f;
+                    n[c] = known ? (static_cast<float>(t[c]) * inv - share * luma) / std::sqrt(1.0f - share * share) : 0.0f;
+                    m[c] = known ? luma : -1000.0f;  // still negative after smoothing next to it
+                }
+            }
+            meter.add(noise, mean);
+        }
+        const std::lock_guard<std::mutex> hold(lock);
+        all.add(meter);
+    });
+    return all.curve();
+}
+
 cv::Mat RobustSum::frameSum() {
+    turns_.release();
+    turnWeight_.release();
     cv::Mat out(sum_.size(), CV_16UC3);
     const int n = frames_;
     cv::parallel_for_(cv::Range(0, sum_.rows), [&](const cv::Range& range) {

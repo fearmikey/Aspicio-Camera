@@ -1,6 +1,7 @@
 // Checks with known answers for the native Night code; exits with 1 when one fails. No photos needed.
 #include "NightAlign.hpp"
 #include "NightDenoise.hpp"
+#include "NightPipeline.hpp"
 #include "YuvDecode.hpp"
 
 #include <opencv2/imgproc.hpp>
@@ -163,6 +164,102 @@ void checkCaptureStops() {
     check(near(night::captureStops(102400.0 / 25600), 5), "ISO 25600 frames count 5 stops");
 }
 
+// A burst like a dark room with sunlight at the curtain's edge: black but for 2% of it, where the
+// noise is far stronger than in the black around it. [cell]: sensor pixels per frame pixel (a crop).
+struct Burst {
+    std::vector<cv::Mat> frames;
+    cv::Mat lit;  // where the light is, in the first frame
+};
+
+constexpr int kDarkW = 2048, kDarkH = 1536;
+
+Burst darkBurst(int count, int cell, double step) {
+    Burst burst;
+    cv::RNG rng(11);
+    cv::Mat scene(kDarkH, kDarkW, CV_32F, cv::Scalar(0));
+    cv::rectangle(scene, {900, 700, 330, 170}, cv::Scalar(50), cv::FILLED);
+    cv::ellipse(scene, {1320, 940}, {190, 40}, 12, 0, 360, cv::Scalar(56), cv::FILLED);
+    cv::GaussianBlur(scene, scene, cv::Size(0, 0), 1.5);
+    burst.lit = scene > 40;
+    for (int i = 0; i < count; ++i) {
+        cv::Mat f, noise(kDarkH / cell, kDarkW / cell, CV_32F), rgb;
+        cv::warpAffine(scene, f, cv::Matx23d(1, 0, i * step, 0, 1, -i * step / 2), f.size());
+        rng.fill(noise, cv::RNG::NORMAL, 0, 1);
+        if (cell > 1) cv::resize(noise, noise, scene.size(), 0, 0, cv::INTER_CUBIC);
+        cv::Mat strength = 1.0 + f * 0.12;
+        f += noise.mul(strength);
+        f.convertTo(f, CV_8U);
+        cv::cvtColor(f, rgb, cv::COLOR_GRAY2RGB);
+        burst.frames.push_back(rgb);
+    }
+    return burst;
+}
+
+void checkDarkBurst() {
+    for (const int cell : {1, 4}) {
+        const std::string name = cell > 1 ? "dark burst, digital crop: " : "dark burst: ";
+        Burst burst = darkBurst(10, cell, 9.0);
+        night::NightStacker stacker(kDarkW, kDarkH, false, 5.0);
+        for (const cv::Mat& f : burst.frames) {
+            cv::Mat gray, small;
+            cv::cvtColor(f, gray, cv::COLOR_RGB2GRAY);
+            cv::resize(gray, small, cv::Size(kDarkW / 4, kDarkH / 4), 0, 0, cv::INTER_AREA);
+            stacker.addNightFrame(f.clone(), small);
+            ++stacker.frames;
+        }
+        const int merged = stacker.robust.frames();
+        check(merged == 10, name + std::to_string(merged) + " of 10 frames merged");
+        const night::NoiseCurve noise = stacker.robust.noise();
+        check(noise.valid, name + "noise is measured");
+        if (cell == 1) {
+            // White noise of 1 + 0.12 x 50 = 7 levels, averaged over 10 frames (and smoothed by moving them).
+            const double total = noise.total(50);
+            check(total > 1.3 && total < 2.6, name + "noise of the lit part is " + std::to_string(total) + " (2.2 without moving the frames)");
+        } else {
+            const float coarse = std::max(noise.sigma[1][50], noise.sigma[2][50]);
+            check(coarse > 1.3f * noise.sigma[0][50], name + "its noise is in the coarser bands (" + std::to_string(coarse) + ", finest " + std::to_string(noise.sigma[0][50]) + ")");
+        }
+        cv::Mat out, luma;
+        stacker.finish(1.0, 4.0, out);
+        cv::cvtColor(out, luma, cv::COLOR_RGB2GRAY);
+        cv::Scalar litMean, litSd, darkMean, darkSd;
+        cv::Mat lit, dark;
+        cv::erode(burst.lit, lit, cv::Mat(), {-1, -1}, 40);
+        cv::dilate(burst.lit, dark, cv::Mat(), {-1, -1}, 120);
+        // The reference may be one of the first three frames, up to 18 px away.
+        cv::meanStdDev(luma, litMean, litSd, lit);
+        cv::meanStdDev(luma, darkMean, darkSd, dark == 0);
+        check(litMean[0] > 150, name + "the lit part is bright (" + std::to_string(litMean[0]) + ")");
+        check(litSd[0] < 0.05 * litMean[0], name + "and smooth (" + std::to_string(litSd[0]) + ")");
+        check(darkMean[0] < 6 && darkSd[0] < 2.5, name + "black stays black (" + std::to_string(darkMean[0]) + " +- " + std::to_string(darkSd[0]) + ")");
+    }
+    // Something lit that moved must not pass for noise, even though nothing else is that bright.
+    Burst still = darkBurst(1, 1, 0.0);
+    cv::Mat a, b, moved;
+    cv::cvtColor(still.frames[0], a, cv::COLOR_RGB2GRAY);
+    cv::warpAffine(a, moved, cv::Matx23d(1, 0, 300, 0, 1, 120), a.size());
+    cv::resize(a, a, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+    cv::resize(moved, b, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+    cv::Mat litSmall;
+    cv::resize(still.lit, litSmall, a.size(), 0, 0, cv::INTER_AREA);
+    const cv::Mat inside = litSmall > 200;
+    const double weight = cv::mean(night::matchWeights(a, b).weights, inside)[0] / night::kWeightOne;
+    check(weight < 0.3, "a lit thing that moved is not merged (weight " + std::to_string(weight) + ")");
+}
+
+void checkReach() {
+    // Zoomed in, a frame may lie much further away.
+    cv::Mat scene(768, 1020, CV_8UC1), moved;
+    cv::RNG rng(4);
+    rng.fill(scene, cv::RNG::UNIFORM, 0, 256);
+    cv::GaussianBlur(scene, scene, cv::Size(0, 0), 4.0);
+    cv::warpAffine(scene, moved, cv::Matx23d(1, 0, 85, 0, 1, -40), scene.size(), cv::INTER_LINEAR, cv::BORDER_REFLECT);
+    night::Aligner aligner(5.0);
+    aligner.setReference(scene);
+    const night::Motion found = aligner.align(moved);
+    check(std::hypot(found.shift.x + 85, found.shift.y - 40) < 0.2, "at 5x a shift of 85,-40 is found (" + std::to_string(found.shift.x) + "," + std::to_string(found.shift.y) + ")");
+}
+
 }  // namespace
 
 int main() {
@@ -171,6 +268,8 @@ int main() {
     checkAlign();
     checkDenoise();
     checkCaptureStops();
+    checkReach();
+    checkDarkBurst();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

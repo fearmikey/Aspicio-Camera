@@ -33,6 +33,7 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #define LOG_TAG "VisionNDK"
@@ -119,8 +120,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
 
 JNIEXPORT jlong JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightCreate(
-        JNIEnv*, jobject, jint width, jint height, jboolean longExposure) {
-    return reinterpret_cast<jlong>(new night::NightStacker(width, height, longExposure == JNI_TRUE));
+        JNIEnv*, jobject, jint width, jint height, jboolean longExposure, jfloat zoom) {
+    return reinterpret_cast<jlong>(new night::NightStacker(width, height, longExposure == JNI_TRUE, zoom));
 }
 
 JNIEXPORT jboolean JNICALL
@@ -197,6 +198,15 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightP
         LOGE("Night preview failed: %s", e.what());
         return JNI_FALSE;
     }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightReport(
+        JNIEnv* env, jobject, jlong ptr) {
+    const auto* s = reinterpret_cast<night::NightStacker*>(ptr);
+    std::string text;
+    if (s) for (const std::string& line : s->log.lines) text += line + "\n";
+    return env->NewStringUTF(text.c_str());
 }
 
 JNIEXPORT void JNICALL

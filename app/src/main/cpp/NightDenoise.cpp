@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,61 @@ void shrink(cv::Mat& band, float t) {
             auto* x = band.ptr<float>(r);
             const auto* e = energy.ptr<float>(r);
             for (int c = 0; c < band.cols; ++c) x[c] *= std::max(0.0f, 1.0f - t2 / std::max(e[c], 1e-3f));
+        }
+    });
+}
+
+// Middle of each brightness bin of NoiseMeter, in 8-bit levels.
+constexpr float kLevelCenters[] = {0.5f, 1.5f, 3.0f, 5.5f, 9.0f, 14.0f, 22.0f, 34.0f, 52.0f, 78.0f, 114.0f, 160.0f, 220.0f};
+// Threshold per band where the noise is known, in units of it: where there may be texture...
+constexpr float kKnownThreshold[kBands] = {1.3f, 1.2f, 1.0f, 0.8f, 0.55f};
+// ...and where there is none to protect: in the dark, or where the noise is coarser than a camera's
+// own frames have it (a digital crop: detail that fine isn't in them).
+constexpr float kFeaturelessThreshold[kBands] = {1.65f, 1.6f, 1.5f, 1.4f, 1.3f};
+
+// 1 where the picture is as good as black, 0 from a brightness where texture shows.
+double darkness(int level) { return std::clamp((24.0 - level) / 16.0, 0.0, 1.0); }
+
+// Noise reduction for [noise] at [level] (8-bit levels). In the dark a grain of a level or two is
+// already as strong as the picture there, which holds no texture to protect.
+double strengthAt(double noise, int level) {
+    constexpr double kDarkFrom = 0.5, kDarkFull = 1.8;
+    const double dark = darkness(level);
+    return std::max(denoiseStrength(noise), dark * std::clamp((noise - kDarkFrom) / (kDarkFull - kDarkFrom), 0.0, 1.0));
+}
+
+float knownThreshold(const NoiseCurve& noise, int band, int level) {
+    const double expected = kMostNoise[band] * std::max(noise.sigma[0][level], 0.05f);
+    const double coarse = std::clamp(noise.sigma[band][level] / expected - 1.0, 0.0, 1.0);
+    const double dark = darkness(level);
+    return kKnownThreshold[band] + (kFeaturelessThreshold[band] - kKnownThreshold[band]) * static_cast<float>(std::max(coarse, dark));
+}
+
+// Most noise of a darker part, in units of the typical part's.
+constexpr float kDarkerNoise = 1.3f;
+
+int levelBin(float level) {
+    constexpr int kCount = static_cast<int>(std::size(kLevelCenters));
+    for (int i = 0; i + 1 < kCount; ++i) {
+        if (level < 0.5f * (kLevelCenters[i] + kLevelCenters[i + 1])) return i;
+    }
+    return kCount - 1;
+}
+
+// Like shrink() with a threshold per brightness: [level] is the picture without the band.
+void shrinkByLevel(cv::Mat& band, const cv::Mat& level, const std::vector<float>& t2) {
+    cv::Mat energy;
+    cv::multiply(band, band, energy);
+    cv::GaussianBlur(energy, energy, cv::Size(7, 7), 1.8);
+    cv::parallel_for_(cv::Range(0, band.rows), [&](const cv::Range& range) {
+        for (int r = range.start; r < range.end; ++r) {
+            auto* x = band.ptr<float>(r);
+            const auto* e = energy.ptr<float>(r);
+            const auto* l = level.ptr<float>(r);
+            for (int c = 0; c < band.cols; ++c) {
+                const float t = t2[std::clamp(static_cast<int>(l[c] * (1.0f / 257.0f) + 0.5f), 0, 255)];
+                x[c] *= std::max(0.0f, 1.0f - t / std::max(e[c], 1e-3f));
+            }
         }
     });
 }
@@ -131,23 +187,22 @@ double captureStops(double maxGain) {
     return std::log2(kCleanMaxGain / std::clamp(maxGain, 1.0, kCleanMaxGain));
 }
 
-void denoiseLuma(cv::Mat& luma, double strength) {
-    CV_Assert(luma.type() == CV_16UC1);
-    if (strength <= 0.0 || std::min(luma.cols, luma.rows) < (1 << (kBands + 2))) return;
+namespace {
+
+// Splits [luma] into bands, lets [reduce] shrink each one (band, the picture without it, index)
+// and puts it together again.
+template <typename Reduce>
+void denoiseBands(cv::Mat& luma, const Reduce& reduce) {
     cv::Mat current;
     luma.convertTo(current, CV_32F);
     std::vector<cv::Mat> bands;
-    float finest = 0.0f;
     for (int i = 0; i < kBands; ++i) {
         cv::Mat low, up;
         cv::pyrDown(current, low);
         cv::pyrUp(low, up, current.size());
         current -= up;
-        const float measured = bandSigma(current, up);
+        reduce(current, up, i);
         up.release();
-        if (i == 0) finest = measured;
-        const float t = static_cast<float>(strength) * kThreshold[i] * std::min(measured, kMostNoise[i] * finest);
-        shrink(current, t);
         // 16-bit is plenty for a difference band and halves the memory (12 MP). Stored at half
         // scale: a star or a distant lamp differs from its surroundings by more than 32767.
         cv::Mat band;
@@ -163,6 +218,163 @@ void denoiseLuma(cv::Mat& luma, double strength) {
         current = up;
     }
     current.convertTo(luma, CV_16U);
+}
+
+}  // namespace
+
+void denoiseLuma(cv::Mat& luma, double strength) {
+    CV_Assert(luma.type() == CV_16UC1);
+    if (strength <= 0.0 || std::min(luma.cols, luma.rows) < (1 << (kBands + 2))) return;
+    float finest = 0.0f;
+    denoiseBands(luma, [&](cv::Mat& band, const cv::Mat& low, int i) {
+        const float measured = bandSigma(band, low);
+        if (i == 0) finest = measured;
+        shrink(band, static_cast<float>(strength) * kThreshold[i] * std::min(measured, kMostNoise[i] * finest));
+    });
+}
+
+void denoiseLuma(cv::Mat& luma, const NoiseCurve& noise) {
+    CV_Assert(luma.type() == CV_16UC1 && noise.valid);
+    if (std::min(luma.cols, luma.rows) < (1 << (kBands + 2))) return;
+    float strength[NoiseCurve::kLevels];
+    bool any = false;
+    for (int l = 0; l < NoiseCurve::kLevels; ++l) {
+        strength[l] = static_cast<float>(strengthAt(noise.visible(l), l));
+        any = any || strength[l] > 0.0f;
+    }
+    if (!any) return;
+    denoiseBands(luma, [&](cv::Mat& band, const cv::Mat& low, int i) {
+        std::vector<float> t2(NoiseCurve::kLevels);
+        for (int l = 0; l < NoiseCurve::kLevels; ++l) {
+            const float t = 257.0f * strength[l] * knownThreshold(noise, i, l) * noise.sigma[i][l];
+            t2[l] = t * t;
+        }
+        shrinkByLevel(band, low, t2);
+    });
+}
+
+double NoiseCurve::visible(int level) const {
+    double most = 0.0;
+    for (int b = 0; b < kBands; ++b) most = std::max(most, static_cast<double>(sigma[b][level] / kMostNoise[b]));
+    return most;
+}
+
+double NoiseCurve::total(int level) const {
+    double sum = 0.0;
+    for (const auto& band : sigma) sum += band[level] * band[level];
+    return std::sqrt(sum);
+}
+
+NoiseMeter::NoiseMeter() : counts_(static_cast<size_t>(kBands) * kLevelBins * kSteps) {
+    static_assert(kLevelBins == std::size(kLevelCenters) && NoiseCurve::kBands == kBands);
+}
+
+void NoiseMeter::add(cv::Mat noise, cv::Mat mean) {
+    constexpr int kEdge = 2;  // the pyramid's filters see a border there
+    for (int b = 0; b < kBands && std::min(noise.cols, noise.rows) >= 8; ++b) {
+        cv::Mat low, up, meanLow;
+        cv::pyrDown(noise, low);
+        cv::pyrUp(low, up, noise.size());
+        cv::pyrDown(mean, meanLow);
+        for (int r = kEdge; r < noise.rows - kEdge; ++r) {
+            const auto* n = noise.ptr<float>(r);
+            const auto* u = up.ptr<float>(r);
+            const auto* m = mean.ptr<float>(r);
+            for (int c = kEdge; c < noise.cols - kEdge; ++c) {
+                if (m[c] < 0.0f) continue;
+                const int step = std::min(kSteps - 1, static_cast<int>(std::abs(n[c] - u[c]) * 16.0f));
+                ++counts_[(static_cast<size_t>(b) * kLevelBins + levelBin(m[c])) * kSteps + step];
+            }
+        }
+        noise = low;
+        mean = meanLow;
+    }
+}
+
+void NoiseMeter::add(const NoiseMeter& other) {
+    for (size_t i = 0; i < counts_.size(); ++i) counts_[i] += other.counts_[i];
+}
+
+NoiseCurve NoiseMeter::curve() const {
+    // The brightness most of the picture is darker than.
+    uint64_t pixels[kLevelBins] = {}, all = 0, darker = 0;
+    for (int l = 0; l < kLevelBins; ++l) {
+        for (int i = 0; i < kSteps; ++i) pixels[l] += counts_[static_cast<size_t>(l) * kSteps + i];
+        all += pixels[l];
+    }
+    int typical = 0;
+    while (typical + 1 < kLevelBins && (darker += pixels[typical]) * 2 < all) ++typical;
+    NoiseCurve out;
+    for (int b = 0; b < kBands; ++b) {
+        float at[kLevelBins];
+        bool known[kLevelBins];
+        bool any = false;
+        for (int l = 0; l < kLevelBins; ++l) {
+            const uint32_t* h = &counts_[(static_cast<size_t>(b) * kLevelBins + l) * kSteps];
+            uint64_t total = 0;
+            for (int i = 0; i < kSteps; ++i) total += h[i];
+            known[l] = total >= 150;
+            at[l] = 0.0f;
+            if (!known[l]) continue;
+            any = true;
+            // Of noise cut off at black the middle says little: also ask how far the rare specks go.
+            uint64_t seen = 0;
+            float one = -1.0f, two = -1.0f;
+            for (int i = 0; i < kSteps; ++i) {
+                seen += h[i];
+                if (one < 0.0f && static_cast<double>(seen) >= 0.6827 * static_cast<double>(total)) one = (i + 0.5f) / 16.0f;
+                if (static_cast<double>(seen) >= 0.9545 * static_cast<double>(total)) { two = (i + 0.5f) / 16.0f; break; }
+            }
+            at[l] = std::max(one, two / 2.0f);
+        }
+        if (!any) return out;
+        // Darker parts have no more noise than that. If they seem to, frames were laid a period
+        // apart on a pattern (the joints of tiles), and the pattern must not be smoothed away.
+        for (int l = 0; l < typical; ++l) {
+            if (known[typical]) at[l] = std::min(at[l], kDarkerNoise * at[typical]);
+        }
+        // Brightnesses the picture hardly has: like the nearest one it has.
+        for (int l = 0; l < kLevelBins; ++l) {
+            if (known[l]) continue;
+            for (int d = 1; d < kLevelBins; ++d) {
+                if (l + d < kLevelBins && known[l + d]) { at[l] = at[l + d]; break; }
+                if (l - d >= 0 && known[l - d]) { at[l] = at[l - d]; break; }
+            }
+        }
+        for (int v = 0; v < NoiseCurve::kLevels; ++v) {
+            int l = 0;
+            while (l + 1 < kLevelBins && kLevelCenters[l + 1] < static_cast<float>(v)) ++l;
+            const int k = std::min(l + 1, kLevelBins - 1);
+            const float f = k == l ? 0.0f : std::clamp((static_cast<float>(v) - kLevelCenters[l]) / (kLevelCenters[k] - kLevelCenters[l]), 0.0f, 1.0f);
+            out.sigma[b][v] = at[l] + f * (at[k] - at[l]);
+        }
+    }
+    out.typical = static_cast<int>(std::lround(kLevelCenters[typical]));
+    out.valid = true;
+    return out;
+}
+
+void fadeDarkChroma(cv::Mat& small, const cv::Mat& luma, const NoiseCurve& noise) {
+    CV_Assert(small.type() == CV_16UC1 && luma.type() == CV_16UC1 && small.size() == luma.size());
+    constexpr double kNone = 1.0, kAll = 3.0;  // brightness in units of the noise
+    float keep[NoiseCurve::kLevels];
+    for (int l = 0; l < NoiseCurve::kLevels; ++l) {
+        const double visible = noise.visible(l), rise = visible > 0.0 ? l / visible : kAll;
+        const double t = std::clamp((rise - kNone) / (kAll - kNone), 0.0, 1.0);
+        keep[l] = static_cast<float>(1.0 - strengthAt(visible, l) * (1.0 - t * t * (3.0 - 2.0 * t)));
+    }
+    cv::Mat smooth;
+    cv::GaussianBlur(luma, smooth, cv::Size(0, 0), 3.0);
+    for (int r = 0; r < small.rows; ++r) {
+        auto* c = small.ptr<uint16_t>(r);
+        const auto* y = smooth.ptr<uint16_t>(r);
+        for (int x = 0; x < small.cols; ++x) {
+            const float level = y[x] / 257.0f;
+            const int l = std::min(static_cast<int>(level), NoiseCurve::kLevels - 2);
+            const float k = keep[l] + (level - l) * (keep[l + 1] - keep[l]);
+            c[x] = static_cast<uint16_t>(32768.5f + (c[x] - 32768.0f) * k);
+        }
+    }
 }
 
 void denoiseSmallChroma(cv::Mat& small, double strength) {

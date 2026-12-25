@@ -18,7 +18,7 @@ object NativeVisionBridge {
     // Night / Long exposure: aligned temporal merge of a YUV_420_888 burst. [longExposure]
     // accumulates linear light + per-pixel peak instead of the night 8-bit sum. [fullRange]: the
     // frame's values run from 0 to 255 (YuvRange), else video range.
-    external fun nativeNightCreate(width: Int, height: Int, longExposure: Boolean): Long
+    external fun nativeNightCreate(width: Int, height: Int, longExposure: Boolean, zoom: Float): Long
     external fun nativeNightAddFrame(
         ptr: Long,
         y: ByteBuffer,
@@ -38,6 +38,8 @@ object NativeVisionBridge {
     // Night: the merge so far, area-averaged to the size of [out] and tone mapped like the photo.
     // False before the reference frame is picked.
     external fun nativeNightPreview(ptr: Long, out: Bitmap, rotationDegrees: Int, minGain: Float, maxGain: Float): Boolean
+    // The log lines of this burst so far.
+    external fun nativeNightReport(ptr: Long): String
     external fun nativeNightRelease(ptr: Long)
 
     // Zoom Enhance burst (ZoomBurst.cpp): multi-frame super-resolution merge of a YUV_420_888

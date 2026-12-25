@@ -20,7 +20,10 @@
 namespace night {
 
 // Tone maps a sum of [frames] 8-bit frames (CV_16UC3): see NightPipeline.cpp. Releases [acc].
-void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cv::Mat& rgbOut, Log& log);
+// [noise]: of the mean frame (RobustSum::noise), not valid when unknown. [reduced]: the sum is a
+// reduced copy for the viewfinder, exposed like the photo but with less noise of its own.
+void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, const NoiseCurve& noise, cv::Mat& rgbOut, Log& log,
+                  bool reduced = false);
 
 // Finishes a Long exposure burst: see NightPipeline.cpp. Releases [sum] and [peak].
 void longExposureMerge(cv::Mat& sum, cv::Mat& peak, int frames, double gain, cv::Mat& rgbOut, Log& log);
@@ -39,7 +42,7 @@ struct YuvFrame {
 // Aligned temporal merge of a burst. One thread at a time.
 class NightStacker {
 public:
-    NightStacker(int w, int h, bool longExp) : width(w), height(h), longExposure(longExp) {}
+    NightStacker(int w, int h, bool longExp, double zoom = 1.0) : width(w), height(h), longExposure(longExp), aligner(zoom) {}
 
     // False when the frame can't be used (Night counts frames the merge leaves out as received).
     bool add(const YuvFrame& frame);
@@ -84,8 +87,9 @@ private:
     cv::Point2d refineShift(const cv::Mat& y, const cv::Point2d& coarse) const;
     void accumulate(const cv::Mat& rgb);
     // Night.
-    bool alignFrame(const cv::Mat& small, Motion& motion) const;
-    void mergeNightFrame(const cv::Mat& rgb, const cv::Mat& small, double frameSharpness);
+    bool alignFrame(int index, const cv::Mat& small, Motion& motion) const;
+    // [index]: of the frame in the burst, for the log.
+    void mergeNightFrame(int index, const cv::Mat& rgb, const cv::Mat& small, double frameSharpness);
 
     cv::Mat refSmall;      // downscaled luma of the reference frame
     std::vector<Patch> patches;
