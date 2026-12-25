@@ -3,10 +3,10 @@ package com.fearmikey.camera.ui.camera
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -241,7 +241,9 @@ fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: 
 
     AnimatedVisibility(
         visible = stage.countsDown() && countdown.totalMs > 0f,
-        enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.92f),
+        // At once: letting go of the camera holds up the main thread right after the first frame, and
+        // an animation would stand still at its invisible start meanwhile.
+        enter = EnterTransition.None,
         exit = fadeOut(tween(NightCountdownClock.FINISH_MS.toInt())),
         modifier = modifier,
     ) {

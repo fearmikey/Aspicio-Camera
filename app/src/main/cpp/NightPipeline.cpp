@@ -2,12 +2,14 @@
 
 #include "NightPipeline.hpp"
 
+#include <opencv2/core/hal/intrin.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace night {
@@ -30,6 +32,18 @@ constexpr double kNightHighPercentile = 0.90;
 constexpr double kNightPeakTarget = 3.0;
 constexpr double kNightPeakPercentile = 0.99;
 constexpr float kNightClipped = 0.9f;      // linear luminance from which a pixel is a clipped light
+// Frames the camera could expose fully (a dim room, not a dark one) are bright enough as they are:
+// lifted to kNightKey, their walls and shadows turned into a pale, flat haze.
+constexpr double kNightExposedKey = 0.08;    // target of such frames
+constexpr double kNightExposedFrom = 0.03;   // log-average luminance of the frames where that starts...
+constexpr double kNightExposedFull = 0.075;  // ...and where it holds in full
+// They get the look (black point, contrast) in full all the same. Brighter frames have contrast of their own, and
+// so have those whose 90th percentile lies far above their log-average (stops): their shadows would close.
+constexpr double kNightLookFull = 0.085;
+constexpr double kNightLookNone = 0.13;
+constexpr double kNightFlatFull = 1.7;
+constexpr double kNightFlatNone = 2.2;
+constexpr double kNightExposedMaxBlack = 0.0125;  // most of the black point such frames get
 constexpr double kNightMaxGain = 32.0;     // brightening cap (5 EV), incl. the capture plan's shortfall
 constexpr double kNightBlackPercentile = 0.005;
 constexpr double kNightMaxBlack = 0.02;    // black point never above this...
@@ -139,6 +153,8 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut, Lo
         } catch (const std::exception& e) {  // out of memory: a noisy photo is better than none
             log.add("Night noise reduction failed: %s", e.what());
         }
+        // The color blotches come from the same frames: they go where the luma's do.
+        if (params.noise.valid) strength = std::max(strength, params.noise.blotches(params.noise.typical));
         if (strength >= 1.0) chromaScale = std::max(chromaScale, 4);
     }
     const bool saturate = std::abs(params.saturation - 1.0) > 1e-3;
@@ -210,9 +226,12 @@ inline double contrasted(double e, double contrast) {
                            : 1.0 - (1.0 - kNightPivot) * std::pow((1.0 - e) / (1.0 - kNightPivot), contrast);
 }
 
-inline double contrastFor(double gain) {
-    return 1.0 + (kNightContrast - 1.0) * std::clamp(std::log2(gain) / kNightFullLookStops, 0.0, 1.0);
+// How much of the night look a picture gets, 0..1: with its brightening, at least [least].
+inline double lookFor(double gain, double least) {
+    return std::max(least, std::clamp(std::log2(gain) / kNightFullLookStops, 0.0, 1.0));
 }
+
+inline double contrastFor(double look) { return 1.0 + (kNightContrast - 1.0) * look; }
 
 // What nightToneMap makes of a gray of [level] (8-bit levels in and out).
 double toned(double level, double black, double gain, double contrast) {
@@ -221,15 +240,14 @@ double toned(double level, double black, double gain, double contrast) {
     return 255.0 * contrasted(linearToSrgb(y), contrast);
 }
 
-int levelOf(int level, double black, double gain) {
-    return std::clamp(static_cast<int>(std::lround(toned(level, black, gain, contrastFor(gain)))), 0, 255);
+int levelOf(int level, double black, double gain, double contrast) {
+    return std::clamp(static_cast<int>(std::lround(toned(level, black, gain, contrast))), 0, 255);
 }
 
 // The noise of the frames' mean as the tone map shows it: per brightness of the finished luma.
-NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain) {
+NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain, double contrast) {
     NoiseCurve out;
-    const double contrast = contrastFor(gain);
-    out.typical = levelOf(noise.typical, black, gain);
+    out.typical = levelOf(noise.typical, black, gain, contrast);
     for (int b = 0; b < NoiseCurve::kBands; ++b) {
         float* sigma = out.sigma[b];
         std::fill_n(sigma, NoiseCurve::kLevels, -1.0f);
@@ -274,7 +292,11 @@ NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain) {
 //     - black point per channel: a low percentile (the sensor/ISP pedestal, which a large gain
 //       would turn into a colored haze), capped so it can never eat the picture;
 //     - log-average and 90th percentile luminance above the black point.
-//     Gain = kNightKey / log-average, limited so the 90th percentile is not pushed past
+//     Frames of a dim room that auto-exposure managed to expose are meant to look about as they
+//     are: brightened to kNightKey the owner's room came out pale next to Pixel Camera's (walls
+//     at 112 instead of 80, shadows at 39 instead of 13). Their target falls to kNightExposedKey,
+//     and they get the black point and the contrast even without brightening (`leastLook`).
+//     Gain = key / log-average, limited so the 90th percentile is not pushed past
 //     kNightHighTarget (a lit facade under a black sky sets the exposure, not the sky) nor
 //     the 99th percentile of the unclipped pixels past kNightPeakTarget (a lit doorway down
 //     a black hallway is less than a tenth of the frame), never below 1 (never darker than
@@ -286,7 +308,7 @@ NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain) {
 //     an S-curve around kNightPivot gives back the contrast the roll-off took and lets the
 //     deepest shadows (and their noise) fall to black. Shoulder and S-curve are one factor
 //     per pixel, so colors keep their hue. Black point, contrast and saturation fade in with
-//     the brightening, so a scene that needed none comes out unchanged.
+//     the brightening (at least `leastLook`), so a bright scene comes out unchanged.
 //  3. YCrCb clean-up: chroma median (the gain amplifies color blotches; coarser at high
 //     gains), chroma scale, cored unsharp mask on luma (gentler at high gains, where the
 //     "detail" is mostly noise).
@@ -335,16 +357,25 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     // for that part: there all of it goes, or black comes out as a gray, grainy haze.
     std::vector<float> rawLum(count);
     for (size_t i = 0; i < count; ++i) rawLum[i] = static_cast<float>(kLumWeight[0] * lin[0][i] + kLumWeight[1] * lin[1][i] + kLumWeight[2] * lin[2][i]);
+    const double highStops = std::log2(std::max(percentile(rawLum, kNightHighPercentile), 1e-4) / rawLogAvg);
     const double litShare = percentile(std::move(rawLum), kNightPeakPercentile) / std::max(rawLogAvg, 1e-4);
     const double sparse = (1.0 - smoothstepf(static_cast<float>(kSparseBlackLevel), static_cast<float>(kSparseMostLevel), static_cast<float>(rawLogAvg)))
         * smoothstepf(static_cast<float>(kSparseFromStops), static_cast<float>(kSparseFullStops), static_cast<float>(std::log2(std::max(litShare, 1.0))));
     const double blackShare = kNightBlackShare + (kSparseBlackShare - kNightBlackShare) * sparse;
     const double blackPercentile = kNightBlackPercentile + (kSparseBlackPercentile - kNightBlackPercentile) * sparse;
+    const auto rampOf = [&](double from, double full) {
+        return smoothstepf(static_cast<float>(std::log2(from)), static_cast<float>(std::log2(full)), static_cast<float>(std::log2(rawLogAvg)));
+    };
+    const double exposed = rampOf(kNightExposedFrom, kNightExposedFull);
+    const double key = kNightKey * std::pow(kNightExposedKey / kNightKey, exposed);
+    const double flat = 1.0 - smoothstepf(static_cast<float>(kNightFlatFull), static_cast<float>(kNightFlatNone), static_cast<float>(highStops));
+    const double leastLook = exposed * flat * (1.0 - rampOf(kNightLookFull, kNightLookNone));
     const double need = std::clamp(std::log2(kNightKey / rawLogAvg) / kNightFullLookStops, 0.0, 1.0);
     double black[3];
     for (int k = 0; k < 3; ++k) {
         const double channelLogAvg = std::exp(channelLogSum[k] / static_cast<double>(count));
-        const double cap = std::min(kNightMaxBlack, blackShare * channelLogAvg) * need;
+        const double cap = std::max(std::min(kNightMaxBlack, blackShare * channelLogAvg) * need,
+                                    std::min(kNightExposedMaxBlack, blackShare * channelLogAvg) * leastLook);
         black[k] = std::clamp(percentile(lin[k], blackPercentile), 0.0, cap);
         if (sparse > 0.0 && noise.valid) {
             // Noise around the pedestal is cut off below it only, which would leave a haze again.
@@ -374,7 +405,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double peak = unclipped.size() * 100 >= count ? percentile(std::move(unclipped), kNightPeakPercentile) : 0.0;
     const double high = percentile(std::move(lum), kNightHighPercentile);
 
-    const double autoGain = std::min({kNightKey / std::max(logAvg, 1e-4), kNightHighTarget / std::max(high, 1e-4),
+    const double autoGain = std::min({key / std::max(logAvg, 1e-4), kNightHighTarget / std::max(high, 1e-4),
                                       kNightPeakTarget / std::max(peak, 1e-4)});
     // `maxGain` (what the collected light supports) limits the automatic brightening, but never
     // the exposure the capture plan asked the merge to make up.
@@ -386,17 +417,18 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
         const int lit = static_cast<int>(std::lround(255.0 * linearToSrgb(std::min(1.0, peak + grayBlack))));
         const double most = std::min({autoGain, gain * std::pow(kSparseMoreGain, sparse), kNightMaxGain});
         for (double g = most; g > gain; g /= 1.1) {
-            const NoiseCurve shown = toneMapped(noise, grayBlack, g);
-            if (shown.visible(levelOf(dark, grayBlack, g)) <= kSparseDarkNoise && shown.visible(levelOf(lit, grayBlack, g)) <= kSparseLitNoise) gain = g;
+            const double c = contrastFor(lookFor(g, leastLook));
+            const NoiseCurve shown = toneMapped(noise, grayBlack, g, c);
+            if (shown.visible(levelOf(dark, grayBlack, g, c)) <= kSparseDarkNoise && shown.visible(levelOf(lit, grayBlack, g, c)) <= kSparseLitNoise) gain = g;
         }
         log.add("Night: %.1f stops between the lit part and the rest, gain up to %.2f, taken %.2f", std::log2(std::max(litShare, 1.0)), most, gain);
     }
     const double stops = std::log2(gain);
-    const double look = std::clamp(stops / kNightFullLookStops, 0.0, 1.0);
-    const double contrast = contrastFor(gain);
+    const double look = lookFor(gain, leastLook);
+    const double contrast = contrastFor(look);
     log.add("Night tone map: logAvg %.4f p90 %.4f p99 %.4f black %.4f/%.4f/%.4f gain limits %.2f..%.2f -> gain %.2f "
-         "contrast %.2f",
-         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast);
+         "contrast %.2f key %.3f",
+         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast, key);
 
     // --- 2. tone curve ---
     // Frame sum (exact; no intermediate rounding) -> linear light above black, x gain.
@@ -457,7 +489,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     FinishParams finish;
     finish.chromaDenoiseScale = noiseStops >= std::log2(kNightStrongChromaGain) ? 4 : 2;
     finish.lumaDenoise = true;
-    if (noise.valid && !reduced) finish.noise = toneMapped(noise, grayBlack, gain);
+    if (noise.valid && !reduced) finish.noise = toneMapped(noise, grayBlack, gain, contrast);
     finish.saturation = 1.0 + (kNightSaturation - 1.0) * look;
     finish.sharpenAmount = kNightSharpenAmount / (1.0 + 0.25 * noiseStops);
     finish.sharpenCoring = static_cast<int>(kNightSharpenCoring * (1.0 + 0.5 * noiseStops));
@@ -687,9 +719,107 @@ bool NightStacker::alignFrame(int index, const cv::Mat& small, Motion& motion) c
 
 namespace {
 
+// Bicubic weights for a position 1/32 px steps past a pixel, for 4 x 4 pixels, sum 1 << 15 (as cv::warpAffine).
+struct CubicWeights {
+    static constexpr int kSteps = 32;
+    alignas(16) int16_t w[kSteps * kSteps][16];
+
+    CubicWeights() {
+        float one[kSteps][4];
+        for (int i = 0; i < kSteps; ++i) {
+            constexpr float kA = -0.75f;
+            const float x = static_cast<float>(i) / kSteps;
+            one[i][0] = ((kA * (x + 1) - 5 * kA) * (x + 1) + 8 * kA) * (x + 1) - 4 * kA;
+            one[i][1] = ((kA + 2) * x - (kA + 3)) * x * x + 1;
+            one[i][2] = ((kA + 2) * (1 - x) - (kA + 3)) * (1 - x) * (1 - x) + 1;
+            one[i][3] = 1.f - one[i][0] - one[i][1] - one[i][2];
+        }
+        for (int y = 0; y < kSteps; ++y) {
+            for (int x = 0; x < kSteps; ++x) {
+                int16_t* to = w[y * kSteps + x];
+                int sum = 0, most = 5;
+                for (int k = 0; k < 16; ++k) {
+                    to[k] = cv::saturate_cast<int16_t>(one[y][k / 4] * one[x][k % 4] * (1 << 15));
+                    sum += to[k];
+                    if (to[k] > to[most]) most = k;
+                }
+                // A position right on a pixel: 1 << 15 doesn't fit, and one less rounds to the same.
+                to[most] = cv::saturate_cast<int16_t>(to[most] + (1 << 15) - sum);
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// cv::warpAffine for CV_8UC3 with INTER_CUBIC and BORDER_REFLECT, which has no vector code: most of the
+// merge's time on a phone. The positions are rounded to 1/32 px like there.
+void moveCubic(const cv::Mat& img, const cv::Matx23d& map, cv::Mat& out) {
+    static const CubicWeights weights;
+    out.create(img.size(), CV_8UC3);
+    constexpr int kBits = 10, kSub = 5;
+    const auto fixed = [](double v) { return cv::saturate_cast<int>(v * (1 << kBits)); };
+    std::vector<int> dx(img.cols), dy(img.cols);
+    for (int c = 0; c < img.cols; ++c) {
+        dx[c] = fixed(map(0, 0) * c);
+        dy[c] = fixed(map(1, 0) * c);
+    }
+    cv::parallel_for_(cv::Range(0, img.rows), [&](const cv::Range& range) {
+        for (int r = range.start; r < range.end; ++r) {
+            const int x0 = fixed(map(0, 1) * r + map(0, 2)) + (1 << (kBits - kSub - 1));
+            const int y0 = fixed(map(1, 1) * r + map(1, 2)) + (1 << (kBits - kSub - 1));
+            uint8_t* to = out.ptr<uint8_t>(r);
+            for (int c = 0; c < img.cols; ++c, to += 3) {
+                const int x = (x0 + dx[c]) >> (kBits - kSub), y = (y0 + dy[c]) >> (kBits - kSub);
+                const int ix = (x >> kSub) - 1, iy = (y >> kSub) - 1;
+                const int16_t* w = weights.w[(y & (CubicWeights::kSteps - 1)) * CubicWeights::kSteps + (x & (CubicWeights::kSteps - 1))];
+#if CV_SIMD128
+                // Each step reads 14 bytes from the first pixel on: 12 for the pixels, 2 past them.
+                if (ix >= 0 && iy >= 0 && ix + 5 < img.cols && iy + 3 < img.rows) {
+                    cv::v_int32x4 sum = cv::v_setall_s32(1 << 14);
+                    for (int k = 0; k < 4; ++k) {
+                        const uint8_t* p = img.ptr<uint8_t>(iy + k) + 3 * ix;
+                        const auto pairs = [](const uint8_t* q) {  // r r', g g', b b' of two neighbors
+                            cv::v_uint8x16 low, high;
+                            cv::v_zip(cv::v_load_low(q), cv::v_load_low(q + 3), low, high);
+                            return cv::v_reinterpret_as_s16(cv::v_expand_low(low));
+                        };
+                        int left, right;
+                        std::memcpy(&left, w + 4 * k, sizeof(left));
+                        std::memcpy(&right, w + 4 * k + 2, sizeof(right));
+                        sum = cv::v_dotprod(pairs(p), cv::v_reinterpret_as_s16(cv::v_setall_s32(left)), sum);
+                        sum = cv::v_dotprod(pairs(p + 6), cv::v_reinterpret_as_s16(cv::v_setall_s32(right)), sum);
+                    }
+                    const cv::v_int16x8 packed = cv::v_pack(cv::v_shr<15>(sum), cv::v_setzero_s32());
+                    uint8_t rgb[8];
+                    cv::v_pack_u_store(rgb, packed);
+                    to[0] = rgb[0];
+                    to[1] = rgb[1];
+                    to[2] = rgb[2];
+                    continue;
+                }
+#endif
+                int sum[3] = {1 << 14, 1 << 14, 1 << 14};
+                for (int k = 0; k < 16; ++k) {
+                    const uint8_t* p = img.ptr<uint8_t>(cv::borderInterpolate(iy + k / 4, img.rows, cv::BORDER_REFLECT)) +
+                                       3 * cv::borderInterpolate(ix + k % 4, img.cols, cv::BORDER_REFLECT);
+                    for (int i = 0; i < 3; ++i) sum[i] += w[k] * p[i];
+                }
+                for (int i = 0; i < 3; ++i) to[i] = cv::saturate_cast<uint8_t>(sum[i] >> 15);
+            }
+        }
+    });
+}
+
+namespace {
+
 cv::Mat moved(const cv::Mat& img, const Motion& motion, int interpolation) {
     const cv::Point2d center((img.cols - 1) / 2.0, (img.rows - 1) / 2.0);
     cv::Mat out;
+    if (img.type() == CV_8UC3 && interpolation == cv::INTER_CUBIC) {
+        moveCubic(img, motion.map(center), out);
+        return out;
+    }
     cv::warpAffine(img, out, motion.map(center), img.size(), interpolation | cv::WARP_INVERSE_MAP, cv::BORDER_REFLECT);
     return out;
 }
@@ -711,15 +841,20 @@ void NightStacker::mergeNightFrame(int index, const cv::Mat& rgb, const cv::Mat&
         ++leftOut;
         return;
     }
+    times.done("align");
     const cv::Mat alignedSmall = moved(small, motion, cv::INTER_LINEAR);
     const Match match = matchWeights(refSmall, alignedSmall);
+    times.done("compare");
     if (match.meanWeight < kMinMeanWeight) {
         ++leftOut;
         log.add("Night: frame %d left out, regions matching %.2f (noise %.2f)", index, match.meanWeight, match.noise);
         return;
     }
     const Motion full = motion.scaled(kAlignScale);
-    robust.add(moved(rgb, full, cv::INTER_CUBIC), match.weights);
+    const cv::Mat aligned = moved(rgb, full, cv::INTER_CUBIC);
+    times.done("move");
+    robust.add(aligned, match.weights);
+    times.done("add");
     log.add("Night: frame %d merged, shift %.2f,%.2f, turn %.3f deg, skew %.1f,%.1f px, sharpness %.2f, regions matching %.2f (noise %.2f..%.2f)", index,
          full.shift.x, full.shift.y, full.turn * 180.0 / CV_PI, full.skew.x * height, full.skew.y * height, ratio,
          match.meanWeight, match.noise, match.mostNoise);
@@ -732,12 +867,23 @@ void NightStacker::flushPending() {
     for (size_t i = 1; i < pending.size(); ++i) {
         if (pending[i].sharpness > pending[best].sharpness) best = i;
     }
+    // Noise counts as sharpness there. The test frame is noisier than the burst's: a frame with clearly
+    // less noise and as much detail is the better one. (A blurrier frame has less of both.)
+    const size_t sharpest = best;
+    const auto detail = [this](size_t i) { return pending[i].sharpness - pending[i].calm; };
+    for (size_t i = 0; i < pending.size(); ++i) {
+        if (pending[i].calm < kLessNoise * pending[sharpest].calm && detail(i) >= kAsSharp * detail(sharpest) &&
+            (best == sharpest || detail(i) > detail(best))) {
+            best = i;
+        }
+    }
     Pending& ref = pending[best];
     refSmall = ref.small.clone();
     aligner.setReference(refSmall);
     referenceSharpness = ref.sharpness;
     referenceSet = true;
     robust.add(ref.rgb, cv::Mat());
+    times.done("reference");
     log.add("Night: reference is frame %d of the first %d (sharpness %.1f)", static_cast<int>(best),
          static_cast<int>(pending.size()), ref.sharpness);
     ref.rgb.release();
@@ -751,8 +897,9 @@ void NightStacker::flushPending() {
 // Night: one frame from the burst.
 void NightStacker::addNightFrame(cv::Mat&& rgb, const cv::Mat& small) {
     const double frameSharpness = sharpness(small);
+    times.done("sharpness");
     if (!referenceSet) {
-        pending.push_back({std::move(rgb), small.clone(), frameSharpness});
+        pending.push_back({std::move(rgb), small.clone(), frameSharpness, calmDetail(small)});
         if (static_cast<int>(pending.size()) >= kReferenceCandidates) flushPending();
         return;
     }
@@ -760,12 +907,14 @@ void NightStacker::addNightFrame(cv::Mat&& rgb, const cv::Mat& small) {
 }
 
 bool NightStacker::add(const YuvFrame& f) {
+    times.start();
     cv::Mat rgb;
     if (!yuv::toRgb(f.y, f.u, f.v, width, height, f.yRowStride, f.uvRowStride, f.uvPixelStride, f.range, rgb)) return false;
     const cv::Mat y(height, width, CV_8UC1, const_cast<uint8_t*>(f.y), static_cast<size_t>(f.yRowStride));
     cv::Mat small;
     cv::resize(y, small, cv::Size(width / kAlignScale, height / kAlignScale), 0, 0, cv::INTER_AREA);
     if (!longExposure) {
+        times.done("decode");
         // Counted as received; the log says which frames the merge leaves out.
         addNightFrame(std::move(rgb), small);
         ++frames;
@@ -803,13 +952,18 @@ bool NightStacker::finish(double minGain, double maxGain, cv::Mat& rgbOut) {
         longExposureMerge(linearSum, peak, frames, minGain, rgbOut, log);
         return true;
     }
+    times.start();
     flushPending();  // a burst shorter than the reference candidates (finished early)
     if (robust.empty()) return false;
     const int merged = robust.frames();
     log.add("Night: %d of %d frames merged (%d left out)", merged, frames, leftOut);
     const NoiseCurve noise = robust.noise();
+    times.done("measure noise");
     cv::Mat sum = robust.frameSum();
+    times.done("average");
     nightToneMap(sum, merged, minGain, maxGain, noise, rgbOut, log);
+    times.done("finish");
+    log.add("Night: ms per step, whole burst: %s (%d threads)", times.text().c_str(), cv::getNumThreads());
     return true;
 }
 

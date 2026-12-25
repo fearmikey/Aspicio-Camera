@@ -30,4 +30,19 @@ class NightFocusTest {
             assertEquals(NightFocus.Choice(7f, false), NightFocus.choose(missed, other))
         }
     }
+
+    @Test
+    fun viewfinderFocus_isUsedRightAway() {
+        fun at(d: Float?, state: NightFocus.State, lens: String = "2", zoom: Float = 5f) = NightFocus.Reading(d, state, lens, zoom)
+        val focused = NightFocus.State.FOCUSED
+        val failed = NightFocus.State.FAILED
+        assertEquals(0.4f, NightFocus.fromViewfinder(at(0.4f, focused), null, tapped = false, zoom = 5f))
+        assertEquals(0.4f, NightFocus.fromViewfinder(at(0.4f, focused), null, tapped = true, zoom = 5f))
+        // It has lost focus since: the last one counts, but not another lens's, another zoom's, or after a tap.
+        assertEquals(0.5f, NightFocus.fromViewfinder(at(9f, failed), at(0.5f, focused), tapped = false, zoom = 5f))
+        assertEquals(null, NightFocus.fromViewfinder(at(9f, failed), at(0.5f, focused, lens = "3"), tapped = false, zoom = 5f))
+        assertEquals(null, NightFocus.fromViewfinder(at(9f, failed), at(0.5f, focused, zoom = 1f), tapped = false, zoom = 5f))
+        assertEquals(null, NightFocus.fromViewfinder(at(9f, failed), at(0.5f, focused), tapped = true, zoom = 5f))
+        assertEquals(null, NightFocus.fromViewfinder(null, at(0.5f, focused), tapped = false, zoom = 5f))
+    }
 }

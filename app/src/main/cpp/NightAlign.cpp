@@ -78,6 +78,9 @@ struct Tile {
 std::vector<Tile> tiles(const cv::Mat& ref, const cv::Mat& frame, const cv::Point2d& center, int margin, int reach) {
     std::vector<Tile> out(kTilesX * kTilesY);
     const cv::Size in(ref.cols - 2 * margin, ref.rows - 2 * margin);
+    // Sums of the frame's squares, for the energy of any tile of it.
+    cv::Mat plain, squares;
+    cv::integral(frame, plain, squares, CV_64F, CV_64F);
     cv::parallel_for_(cv::Range(0, static_cast<int>(out.size())), [&](const cv::Range& range) {
         for (int i = range.start; i < range.end; ++i) {
             const int tx = i % kTilesX, ty = i / kTilesX;
@@ -91,7 +94,9 @@ std::vector<Tile> tiles(const cv::Mat& ref, const cv::Mat& frame, const cv::Poin
             for (int dy = -reach; dy <= reach; ++dy) {
                 for (int dx = -reach; dx <= reach; ++dx) {
                     const cv::Mat b = frame(rect - cv::Point(dx, dy));
-                    const double bb = b.dot(b);
+                    const int bx = x0 - dx, by = y0 - dy;
+                    const double bb = squares.at<double>(by + rect.height, bx + rect.width) - squares.at<double>(by, bx + rect.width) -
+                                      squares.at<double>(by + rect.height, bx) + squares.at<double>(by, bx);
                     if (aa > least && bb > least) out[i].score.at<double>(dy + reach, dx + reach) = a.dot(b) / std::sqrt(aa * bb);
                 }
             }

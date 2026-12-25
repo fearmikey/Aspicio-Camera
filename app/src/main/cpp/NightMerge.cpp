@@ -41,6 +41,12 @@ constexpr int kLevelBins = static_cast<int>(std::size(kLevelSteps)) - 1;
 // and is alone at its brightness, from passing for noise.
 constexpr float kDifferencePerStructure = 2.6f;
 
+// A tile that differs by less than this many times the noise counts as its surroundings do (a
+// square of kAround pixels, by this much more), if they match better.
+constexpr float kSpeckNoise = 4.0f;
+constexpr int kAround = 3 * kTile;
+constexpr float kSpeckAround = 1.3f;
+
 float quantile(std::vector<float>& v, double q) {
     auto at = v.begin() + static_cast<long>(static_cast<double>(v.size() - 1) * q);
     std::nth_element(v.begin(), at, v.end());
@@ -61,6 +67,23 @@ double sharpness(const cv::Mat& small) {
     return stddev[0] * stddev[0];
 }
 
+double calmDetail(const cv::Mat& small) {
+    CV_Assert(small.type() == CV_8UC1 && !small.empty());
+    constexpr int kSide = 32;
+    cv::Mat blurred, lap;
+    cv::GaussianBlur(small, blurred, cv::Size(0, 0), kSharpnessBlurSigma);
+    cv::Laplacian(blurred, lap, CV_32F, 3);
+    std::vector<float> tiles;
+    for (int y = 0; y + kSide <= lap.rows; y += kSide) {
+        for (int x = 0; x + kSide <= lap.cols; x += kSide) {
+            cv::Scalar mean, stddev;
+            cv::meanStdDev(lap(cv::Rect(x, y, kSide, kSide)), mean, stddev);
+            tiles.push_back(static_cast<float>(stddev[0] * stddev[0]));
+        }
+    }
+    return tiles.empty() ? 0.0 : quantile(tiles, 0.25);
+}
+
 Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
     CV_Assert(refSmall.type() == CV_8UC1 && alignedSmall.type() == CV_8UC1 && refSmall.size() == alignedSmall.size());
     Match match;
@@ -71,6 +94,10 @@ Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
     // Mean difference over a tile around each pixel (kTile small pixels = 4x that at full size).
     cv::Mat local;
     cv::boxFilter(diff, local, CV_32F, cv::Size(kTile, kTile));
+    // Noise comes in blotches as large as a tile: here and there one stands out on a plain wall. Left
+    // out in every frame, it would stay in the picture as a dark or colored speck.
+    cv::Mat around;
+    cv::boxFilter(diff, around, CV_32F, cv::Size(kAround, kAround));
     // What a well-aligned region differs by (noise between the two frames): the typical tile,
     // since most of a handheld frame is static and aligned. Never below kNoiseFloor levels.
     match.noise = std::max(approxMedian(local), kNoiseFloor);
@@ -112,12 +139,14 @@ Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
     for (int r = 0; r < local.rows; ++r) {
         const auto* d = local.ptr<float>(r);
         const auto* l = level.ptr<float>(r);
+        const auto* o = around.ptr<float>(r);
         auto* w = match.weights.ptr<uint8_t>(r);
         for (int c = 0; c < local.cols; ++c) {
             // Full weight up to lo, none from hi, linear in between.
             const float n = tolerated[std::clamp(static_cast<int>(l[c]), 0, 255)];
             const float lo = static_cast<float>(kAcceptNoise) * n, hi = static_cast<float>(kRejectNoise) * n;
-            const float t = std::clamp((hi - d[c]) / (hi - lo), 0.f, 1.f);
+            const float differs = d[c] < kSpeckNoise * n ? std::min(d[c], kSpeckAround * o[c]) : d[c];
+            const float t = std::clamp((hi - differs) / (hi - lo), 0.f, 1.f);
             w[c] = static_cast<uint8_t>(std::lround(t * kWeightOne));
             sum += t;
         }

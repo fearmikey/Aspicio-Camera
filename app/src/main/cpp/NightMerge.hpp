@@ -38,10 +38,18 @@ constexpr double kMinMeanWeight = 0.35;
 constexpr int kMaxFrames = 16;
 /** The reference is the sharpest of this many first frames. */
 constexpr int kReferenceCandidates = 3;
+/** ...or one of them with at least this share of its detail (sharpness without calmDetail)... */
+constexpr double kAsSharp = 0.97;
+/** ...and less than this share of its noise (calmDetail). */
+constexpr double kLessNoise = 0.85;
 
 // Detail of a frame from its 1/4-scale luma (CV_8UC1): the variance of the Laplacian of a
 // lightly blurred copy. Only comparisons between frames of one burst mean anything.
 double sharpness(const cv::Mat& small);
+
+// The part of sharpness() that is noise, or fine texture all over: that of the calmest tiles. A noisier
+// frame is not a sharper one.
+double calmDetail(const cv::Mat& small);
 
 struct Match {
     cv::Mat weights;          // CV_8UC1 at the 1/4-scale size, 0..kWeightOne

@@ -21,7 +21,13 @@ internal class AeSettling {
 
     val pinned: Boolean get() = NightExposure.isPinned(unchanged, moved, results)
 
+    /** Auto-exposure itself says that the newest frame is as bright as it should be. */
+    var converged = false
+        private set
+
     fun update(result: CaptureResult) {
+        val ae = result[CaptureResult.CONTROL_AE_STATE]
+        converged = ae == CaptureResult.CONTROL_AE_STATE_CONVERGED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
         val exposure = result[CaptureResult.SENSOR_EXPOSURE_TIME]
         val iso = result[CaptureResult.SENSOR_SENSITIVITY]
         val now = if (exposure == null || iso == null) {
@@ -39,9 +45,7 @@ internal class AeSettling {
     /** The exposure once it has settled, null before. */
     fun settled(result: CaptureResult): NightExposure.Metered? {
         update(result)
-        val ae = result[CaptureResult.CONTROL_AE_STATE]
-        val done = ae == CaptureResult.CONTROL_AE_STATE_CONVERGED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED ||
-            ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || pinned
+        val done = converged || result[CaptureResult.CONTROL_AE_STATE] == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || pinned
         return if (done) last else null
     }
 }

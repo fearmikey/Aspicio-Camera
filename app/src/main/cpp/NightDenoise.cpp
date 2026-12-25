@@ -21,11 +21,11 @@
 namespace night {
 namespace {
 
-constexpr int kBands = 5;
+constexpr int kBands = NoiseCurve::kBands;
 // Threshold per band, in units of that band's noise (finest first).
-constexpr float kThreshold[kBands] = {1.65f, 1.5f, 1.3f, 1.0f, 0.7f};
+constexpr float kThreshold[kBands] = {1.65f, 1.5f, 1.3f, 1.0f, 0.7f, 0.0f};
 // Most noise a band can have, as a share of the finest band's.
-constexpr float kMostNoise[kBands] = {1.0f, 1.0f, 0.75f, 0.5f, 0.35f};
+constexpr float kMostNoise[kBands] = {1.0f, 1.0f, 0.75f, 0.5f, 0.35f, 0.25f};
 // The noise is measured in tiles, this many across; this share of them is calmer than the level.
 constexpr int kTilesAcross = 32;
 constexpr double kCalmShare = 0.10;
@@ -60,10 +60,10 @@ void shrink(cv::Mat& band, float t) {
 // Middle of each brightness bin of NoiseMeter, in 8-bit levels.
 constexpr float kLevelCenters[] = {0.5f, 1.5f, 3.0f, 5.5f, 9.0f, 14.0f, 22.0f, 34.0f, 52.0f, 78.0f, 114.0f, 160.0f, 220.0f};
 // Threshold per band where the noise is known, in units of it: where there may be texture...
-constexpr float kKnownThreshold[kBands] = {1.3f, 1.2f, 1.0f, 0.8f, 0.55f};
+constexpr float kKnownThreshold[kBands] = {1.3f, 1.2f, 1.0f, 0.8f, 0.55f, 0.4f};
 // ...and where there is none to protect: in the dark, or where the noise is coarser than a camera's
 // own frames have it (a digital crop: detail that fine isn't in them).
-constexpr float kFeaturelessThreshold[kBands] = {1.65f, 1.6f, 1.5f, 1.4f, 1.3f};
+constexpr float kFeaturelessThreshold[kBands] = {1.65f, 1.6f, 1.5f, 1.4f, 1.3f, 1.2f};
 
 // 1 where the picture is as good as black, 0 from a brightness where texture shows.
 double darkness(int level) { return std::clamp((24.0 - level) / 16.0, 0.0, 1.0); }
@@ -74,6 +74,29 @@ double strengthAt(double noise, int level) {
     constexpr double kDarkFrom = 0.5, kDarkFull = 1.8;
     const double dark = darkness(level);
     return std::max(denoiseStrength(noise), dark * std::clamp((noise - kDarkFrom) / (kDarkFull - kDarkFrom), 0.0, 1.0));
+}
+
+// Coarse noise shows long before fine grain does: on a plain wall blotches of a fifth of a level are
+// what tells a phone's Night photo from a clean one (measured on a burst from a Pixel 10 Pro XL).
+// So the bands from kFirstCoarse on are cleaned as soon as they show. Only where they are stronger
+// than the finest band explains, though: what is left of a texture that was moved by parts of a pixel
+// also passes for noise, but for fine noise.
+constexpr int kFirstCoarse = 2;
+
+// 0: no more coarse noise than merged fine noise has, 1: twice that or more.
+double blotchy(const NoiseCurve& noise, int level) {
+    double most = 0.0;
+    for (int b = kFirstCoarse; b < NoiseCurve::kSeenBands; ++b) {
+        most = std::max(most, noise.sigma[b][level] / (kMostNoise[b] * std::max(noise.sigma[0][level], 0.05f)) - 1.0);
+    }
+    return std::min(most, 1.0);
+}
+
+double bandStrength(const NoiseCurve& noise, int band, int level) {
+    constexpr double kBlotchFrom = 0.08, kBlotchFull = 0.20;
+    const double all = strengthAt(noise.visible(level), level);
+    if (band < kFirstCoarse) return all;
+    return std::max(all, blotchy(noise, level) * std::clamp((noise.sigma[band][level] - kBlotchFrom) / (kBlotchFull - kBlotchFrom), 0.0, 1.0));
 }
 
 float knownThreshold(const NoiseCurve& noise, int band, int level) {
@@ -236,17 +259,15 @@ void denoiseLuma(cv::Mat& luma, double strength) {
 void denoiseLuma(cv::Mat& luma, const NoiseCurve& noise) {
     CV_Assert(luma.type() == CV_16UC1 && noise.valid);
     if (std::min(luma.cols, luma.rows) < (1 << (kBands + 2))) return;
-    float strength[NoiseCurve::kLevels];
     bool any = false;
-    for (int l = 0; l < NoiseCurve::kLevels; ++l) {
-        strength[l] = static_cast<float>(strengthAt(noise.visible(l), l));
-        any = any || strength[l] > 0.0f;
+    for (int b = 0; b < kBands && !any; ++b) {
+        for (int l = 0; l < NoiseCurve::kLevels && !any; ++l) any = bandStrength(noise, b, l) > 0.0;
     }
     if (!any) return;
     denoiseBands(luma, [&](cv::Mat& band, const cv::Mat& low, int i) {
         std::vector<float> t2(NoiseCurve::kLevels);
         for (int l = 0; l < NoiseCurve::kLevels; ++l) {
-            const float t = 257.0f * strength[l] * knownThreshold(noise, i, l) * noise.sigma[i][l];
+            const float t = 257.0f * static_cast<float>(bandStrength(noise, i, l)) * knownThreshold(noise, i, l) * noise.sigma[i][l];
             t2[l] = t * t;
         }
         shrinkByLevel(band, low, t2);
@@ -255,13 +276,19 @@ void denoiseLuma(cv::Mat& luma, const NoiseCurve& noise) {
 
 double NoiseCurve::visible(int level) const {
     double most = 0.0;
-    for (int b = 0; b < kBands; ++b) most = std::max(most, static_cast<double>(sigma[b][level] / kMostNoise[b]));
+    for (int b = 0; b < kSeenBands; ++b) most = std::max(most, static_cast<double>(sigma[b][level] / kMostNoise[b]));
+    return most;
+}
+
+double NoiseCurve::blotches(int level) const {
+    double most = 0.0;
+    for (int b = kFirstCoarse; b < kBands; ++b) most = std::max(most, bandStrength(*this, b, level));
     return most;
 }
 
 double NoiseCurve::total(int level) const {
     double sum = 0.0;
-    for (const auto& band : sigma) sum += band[level] * band[level];
+    for (int b = 0; b < kSeenBands; ++b) sum += sigma[b][level] * sigma[b][level];
     return std::sqrt(sum);
 }
 
