@@ -649,7 +649,7 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativePortra
             portrait::unloadDepthModel();
             mallopt(M_PURGE, 0);
         }
-        // "Save depth for other apps": the same depth, stretched back to the photo's shape
+        // "Editable blur": the same depth, stretched back to the photo's shape
         // (depthWidth x depthHeight, row-major), before renderBokeh blurs the frame it came from.
         bool depthExported = false;
         if (depthOut != nullptr && !disparity.empty() && depthWidth > 0 && depthHeight > 0 &&

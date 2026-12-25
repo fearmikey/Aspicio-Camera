@@ -48,8 +48,8 @@ data class UserPreferences(
     val portraitAperture: Float = PortraitAperture.DEFAULT,
     /** Portrait mode also saves the unprocessed photo (on by default). */
     val portraitKeepOriginal: Boolean = true,
-    /** Portrait photos carry their depth map and unblurred photo as Dynamic Depth (see [DynamicDepth]); off by default. */
-    val portraitSaveDepth: Boolean = false,
+    /** Portrait photos carry their depth map and unblurred photo as Dynamic Depth (see [DynamicDepth]), so galleries can change the blur; on by default. */
+    val portraitSaveDepth: Boolean = true,
     /** Slow-motion capture rate (fps); the closest rate the camera offers is used (see [SlowMotion]). */
     val slowMotionFps: Int = SlowMotion.DEFAULT_FPS,
     /** Look of saved scans (Scan mode), the last one chosen in the review. */

@@ -54,7 +54,7 @@ class PortraitSegmenter(
     class Result(val bitmap: Bitmap, val segmentation: Segmentation, val graded: Boolean)
 
     /**
-     * Receives the depth the shot was blurred with ("Save depth for other apps"): the depth
+     * Receives the depth the shot was blurred with ("Editable blur"): the depth
      * network's relative disparity of the unblurred photo (larger = nearer), stretched to
      * [width] x [height] (the photo's shape, DynamicDepth.depthSize), row-major. [filled] tells
      * whether it was written (not without a depth model).

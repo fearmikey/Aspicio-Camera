@@ -9,8 +9,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
-import com.fearmikey.camera.domain.model.DynamicDepth
+import com.fearmikey.camera.domain.model.PhotoMetadata
+import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.exifOrientation
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,9 +29,10 @@ class MediaSaver(private val context: Context) {
      * [takenAt]: when the photo was taken (epoch ms), used for the file name, MediaStore's
      * DATE_TAKEN and the EXIF dates. Photos finished in the background should pass their shutter
      * time, or galleries order them by when they were saved.
-     * [depth]: Portrait's "Save depth for other apps" (depth map + unblurred photo), written as
-     * Dynamic Depth after the EXIF ([DynamicDepth.embed]); the photo is saved without it if
+     * [depth]: Portrait's "Editable blur" (depth map + unblurred photo), written as
+     * Dynamic Depth after the EXIF ([PhotoMetadata]); the photo is saved without it if
      * that fails.
+     * [type]: Night and Portrait photos are marked as such for gallery apps.
      * [exif]: further EXIF attributes (ExifInterface tag to value), e.g. the exposure.
      */
     fun saveJpeg(
@@ -41,6 +44,7 @@ class MediaSaver(private val context: Context) {
         takenAt: Long = System.currentTimeMillis(),
         depth: DepthAttachment? = null,
         exif: Map<String, String> = emptyMap(),
+        type: PhotoType? = null,
         /** Clockwise turn left to the EXIF orientation: [bitmap] isn't upright (no memory to turn it). */
         rotationDegrees: Int = 0,
     ): Uri? {
@@ -62,7 +66,7 @@ class MediaSaver(private val context: Context) {
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
             writeExif(uri, now, location, userComment, rotationDegrees = rotationDegrees, extra = exif)
-            if (depth != null) embedDepth(uri, depth)
+            if (type != null || depth != null) embedMetadata(uri, type, depth)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
         } catch (e: Exception) {
@@ -113,32 +117,32 @@ class MediaSaver(private val context: Context) {
     class DepthAttachment(val depthJpeg: ByteArray, val originalJpeg: ByteArray?)
 
     /**
-     * Rewrites the saved JPEG at [uri] as a Dynamic Depth photo (still pending, so no gallery
-     * reads it half-written). Leaves the plain photo in place when the file can't be extended.
+     * Adds to the saved JPEG at [uri] (still pending, so no gallery reads it half-written) what
+     * gallery apps look for: the [type] of photo and, for Portrait, the Dynamic Depth images. Never
+     * throws, also not when memory runs out: the plain photo then stays ([PhotoMetadata]).
      */
-    private fun embedDepth(uri: Uri, depth: DepthAttachment) {
+    private fun embedMetadata(uri: Uri, type: PhotoType?, depth: DepthAttachment?) {
+        var copy: File? = null
         try {
+            copy = File.createTempFile("photo", ".jpg", context.cacheDir)
             val resolver = context.contentResolver
-            val primary = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-            val out = DynamicDepth.embed(primary, depth.depthJpeg, depth.originalJpeg)
-            if (out == null) {
-                Log.w(TAG, "Depth not saved: the photo can't carry Dynamic Depth metadata")
+            val photo = PhotoMetadata({ resolver.openInputStream(uri) }, { resolver.openOutputStream(uri, "wt") })
+            if (!photo.add(copy, type, depth?.depthJpeg, depth?.originalJpeg)) {
+                Log.w(TAG, "Photo type and depth not saved: the photo can't carry more metadata")
                 return
             }
-            try {
-                resolver.openOutputStream(uri, "wt")?.use { it.write(out) }
-            } catch (e: Exception) {
-                // Put the plain photo back rather than leave a cut-off file.
-                resolver.openOutputStream(uri, "wt")?.use { it.write(primary) }
-                throw e
+            if (depth != null) {
+                Log.i(
+                    TAG,
+                    "Dynamic Depth saved: photo ${copy.length()} B + original ${depth.originalJpeg?.size ?: 0} B " +
+                        "+ depth ${depth.depthJpeg.size} B"
+                )
             }
-            Log.i(
-                TAG,
-                "Dynamic Depth saved: photo ${primary.size} B + original ${depth.originalJpeg?.size ?: 0} B " +
-                    "+ depth ${depth.depthJpeg.size} B = ${out.size} B"
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Depth not saved: ${e.message}")
+            Log.i(TAG, "Photo type: ${type ?: "none"}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "Photo type and depth not saved", e)
+        } finally {
+            copy?.delete()
         }
     }
 
@@ -182,7 +186,7 @@ class MediaSaver(private val context: Context) {
                 if (location != null) writeGps(exif, location)
                 exif.saveAttributes()
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // also OutOfMemoryError: a photo without EXIF beats none
             Log.w(TAG, "Unable to write EXIF: ${e.message}")
         }
     }

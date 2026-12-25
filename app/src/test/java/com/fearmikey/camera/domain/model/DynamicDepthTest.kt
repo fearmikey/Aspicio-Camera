@@ -128,7 +128,7 @@ class DynamicDepthTest {
         val primary = fakeJpeg()
         val original = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 9, 9, 9, 0xFF.toByte(), 0xD9.toByte())
         val depth = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 7, 0xFF.toByte(), 0xD9.toByte())
-        val out = DynamicDepth.embed(primary, depth, original)
+        val out = withMetadata(primary, null, depth, original)
         assertNotNull(out)
         out!!
         // The items follow the primary JPEG, tightly packed, in the directory's order.
@@ -168,10 +168,10 @@ class DynamicDepthTest {
     @Test
     fun embedRefusesWhatItCannotExtendSafely() {
         val depth = byteArrayOf(1, 2, 3)
-        assertNull(DynamicDepth.embed(byteArrayOf(1, 2, 3, 4, 5), depth, null))
-        assertNull(DynamicDepth.embed(fakeJpeg(withXmp = true), depth, null))
+        assertNull(withMetadata(byteArrayOf(1, 2, 3, 4, 5), null, depth))
+        assertNull(withMetadata(fakeJpeg(withXmp = true), null, depth))
         val truncated = fakeJpeg().copyOfRange(0, 12)
-        assertNull(DynamicDepth.embed(truncated, depth, null))
+        assertNull(withMetadata(truncated, null, depth))
     }
 
     @Test

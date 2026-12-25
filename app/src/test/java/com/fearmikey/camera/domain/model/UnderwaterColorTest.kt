@@ -2,6 +2,7 @@ package com.fearmikey.camera.domain.model
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,23 @@ class UnderwaterColorTest {
     private fun r(p: Int) = p shr 16 and 0xFF
     private fun g(p: Int) = p shr 8 and 0xFF
     private fun b(p: Int) = p and 0xFF
+
+    @Test
+    fun correctionAfterSavingWinsOverEditableBlur() {
+        // Only then: with Underwater off or done by the camera, the depth is saved as set.
+        assertFalse(UnderwaterColor.savesPortraitDepth(editableBlur = true, underwater = true, inCamera = false))
+        assertTrue(UnderwaterColor.savesPortraitDepth(editableBlur = true, underwater = true, inCamera = true))
+        assertTrue(UnderwaterColor.savesPortraitDepth(editableBlur = true, underwater = false, inCamera = false))
+        assertTrue(UnderwaterColor.savesPortraitDepth(editableBlur = true, underwater = false, inCamera = true))
+        for (underwater in listOf(true, false)) for (inCamera in listOf(true, false)) {
+            assertFalse(UnderwaterColor.savesPortraitDepth(editableBlur = false, underwater, inCamera))
+            // Never both: a photo with depth is one the correction would skip.
+            assertFalse(
+                UnderwaterColor.savesPortraitDepth(true, underwater, inCamera) &&
+                    UnderwaterColor.correctsSavedPhoto(underwater, inCamera)
+            )
+        }
+    }
 
     @Test
     fun waterWhiteIsBlueGreen() {

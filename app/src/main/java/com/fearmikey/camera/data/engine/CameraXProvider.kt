@@ -2723,7 +2723,9 @@ class CameraXProvider(
         val location = locationProvider()
         val strength = PortraitAperture.blurStrength(currentPrefs.portraitAperture)
         val keepOriginal = currentPrefs.portraitKeepOriginal
-        val saveDepth = currentPrefs.portraitSaveDepthActive
+        val saveDepth = com.fearmikey.camera.domain.model.UnderwaterColor.savesPortraitDepth(
+            currentPrefs.portraitSaveDepthActive, currentPrefs.underwater, underwaterInCamera(),
+        )
         val depthLevel = currentPrefs.limits.portraitDepth
         // How the viewfinder's live blur was keeping up when the shutter was pressed.
         val liveBlurTiming = portraitAnalyzer?.timingNote
@@ -2759,7 +2761,7 @@ class CameraXProvider(
                             takenAt = shutterAt,
                         )
                     }
-                    // "Save depth for other apps": the unblurred photo goes into the depth photo,
+                    // "Editable blur": the unblurred photo goes into the depth photo,
                     // so it is encoded before the blur (which works on the bitmap in place).
                     val originalJpeg = if (saveDepth) {
                         try {
@@ -2777,7 +2779,14 @@ class CameraXProvider(
                     val result = processor.processPortrait(bitmap, faces, strength, tapped, depthBuffer, depthLevel)
                     val portrait = result.bitmap
                     val elapsed = SystemClock.elapsedRealtime() - started
-                    val depth = depthBuffer?.let { depthAttachment(it, originalJpeg) }
+                    val depth = depthBuffer?.let {
+                        try {
+                            depthAttachment(it, originalJpeg)
+                        } catch (e: OutOfMemoryError) {
+                            Log.w(TAG, "Portrait depth: no memory for the depth map", e)
+                            null
+                        }
+                    }
                     Log.i(
                         TAG,
                         "Portrait: ${faces.size} face(s), ${result.segmentation.tag} mask, " +
@@ -2791,6 +2800,7 @@ class CameraXProvider(
                         ),
                         takenAt = shutterAt + 1,
                         depth = depth,
+                        type = com.fearmikey.camera.domain.model.PhotoType.PORTRAIT,
                     )
                     if (portrait !== bitmap) bitmap.recycle()
                     portrait.recycle()

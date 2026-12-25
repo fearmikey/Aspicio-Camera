@@ -18,6 +18,7 @@ import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.UnderwaterColor
 import com.fearmikey.camera.domain.model.UserPreferences
 
 /**
@@ -157,7 +158,7 @@ class HybridCaptureEngine(
      * unbind CameraX.
      */
     private fun withUnderwaterFallback(onSuccess: (String) -> Unit): (String) -> Unit {
-        if (!currentPrefs.underwater || cameraXProvider.underwaterInCamera()) return onSuccess
+        if (!UnderwaterColor.correctsSavedPhoto(currentPrefs.underwater, cameraXProvider.underwaterInCamera())) return onSuccess
         return { uri -> cameraXProvider.restoreUnderwaterPhoto(uri, onSuccess) }
     }
 

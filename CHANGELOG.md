@@ -4,8 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Night and Portrait photos now say in the file what kind of photo they are, in the way Google Photos reads. Google Photos then shows a moon on Night photos (checked on a Pixel). It takes the icon from the phone's own camera app, so other phones may show none.
+
 ### Improved
 
+- Editable blur (Settings > Photo, called Save depth for other apps before) is now on by default: Portrait photos also carry the photo without blur and a depth map, so you can change or remove the blur later, for example in Google Photos under Edit > Tools > Blur. Portrait files get about twice as big; if you had turned it off yourself, it stays off. With Underwater on, phones whose photos are color-corrected after saving keep the correction and leave out the editable blur.
 - Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. A small lit part in a black room (sunlight at a curtain's edge) is now merged from all frames instead of one or two, comes out bright and smooth, and the black around it stays black. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
 - Night photos need much less holding still: about 1 second in a dim room and never more than about 3.3 seconds in the dark, from the touch on (it was 5 and up to 9 seconds). The camera starts from what the viewfinder has already measured instead of measuring everything again, the frames no longer wait for each other to be combined, and "Processing" starts as soon as the last one is taken: you can put the phone down then. A slow phone takes fewer frames rather than longer. Combining the frames is faster, too. In very dark scenes the faintest detail can be a little weaker than with a longer hold.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.

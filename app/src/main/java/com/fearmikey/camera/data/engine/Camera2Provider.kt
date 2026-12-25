@@ -71,6 +71,7 @@ import com.fearmikey.camera.domain.model.NightQuickBurst
 import com.fearmikey.camera.domain.model.NightStart
 import com.fearmikey.camera.domain.model.NightTestSeries
 import com.fearmikey.camera.domain.model.PhotoColor
+import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
@@ -828,8 +829,8 @@ class Camera2Provider(
      * light with a highlight roll-off. Long exposure: back-to-back frames at base ISO, averaged
      * in linear light for motion blur, with light-trail recovery.
      */
-    private enum class StackKind(val label: String, val prefix: String, val fallbackFrames: Int) {
-        NIGHT("Night", "NIGHT", NightExposure.FRAMES_MIN),
+    private enum class StackKind(val label: String, val prefix: String, val fallbackFrames: Int, val type: PhotoType? = null) {
+        NIGHT("Night", "NIGHT", NightExposure.FRAMES_MIN, PhotoType.NIGHT),
         LONG_EXPOSURE("Long exposure", "LONG", LONG_EXPOSURE_FRAMES_MIN),
     }
 
@@ -1134,7 +1135,7 @@ class Camera2Provider(
                 Log.i(TAG, "${kind.label}: finished in ${android.os.SystemClock.elapsedRealtime() - mergedMs} ms, burst sent ${mergedMs - burstStartMs} ms before it")
                 reportProgress(PROGRESS_MERGED)
                 val exif = shotExif.ifEmpty { plannedExif }
-                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = exif)
+                val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = exif, type = kind.type)
                 result.recycle()
                 if (uri != null) {
                     reportProgress(1f)
