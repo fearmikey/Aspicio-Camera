@@ -120,6 +120,9 @@ cv::Matx23d Motion::map(const cv::Point2d& center) const {
     return {a, b, center.x - a * from.x - b * from.y, d, e, center.y - d * from.x - e * from.y};
 }
 
+Aligner::Aligner(double zoom)
+    : maxShiftShare_(std::min(kMaxZoomedShiftShare, kMaxShiftShare * std::max(1.0, zoom))) {}
+
 void Aligner::setReference(const cv::Mat& small) {
     CV_Assert(small.type() == CV_8UC1 && !small.empty());
     ref_ = pyramid(small);
@@ -134,7 +137,7 @@ Motion Aligner::align(const cv::Mat& small) const {
         const cv::Mat& ref = ref_[i];
         const cv::Mat& raw = levels[i];
         const cv::Point2d center((small.cols - 1) / 2.0 / (1 << i), (small.rows - 1) / 2.0 / (1 << i));
-        const int longest = static_cast<int>(std::ceil(kMaxShiftShare * std::max(ref.cols, ref.rows))) + 1;
+        const int longest = static_cast<int>(std::ceil(maxShiftShare_ * std::max(ref.cols, ref.rows))) + 1;
         const int margin = std::min(longest + 4, std::min(ref.cols, ref.rows) / 4);
         if (i != coarsest) motion = {motion.shift * 2.0, motion.turn, motion.skew};
         // The coarsest level finds shift and turn over the whole range, the next ones correct what

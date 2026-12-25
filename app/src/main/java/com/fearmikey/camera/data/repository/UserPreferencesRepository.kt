@@ -6,6 +6,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.fearmikey.camera.domain.model.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -75,6 +78,8 @@ class UserPreferencesRepository(private val context: Context) {
         val DEVICE_CHECK_DEVICE = stringPreferencesKey("device_check_device")
         /** Settings > Advanced > "What's new notifications" (see WhatsNewNotifier). */
         val WHATS_NEW_NOTIFICATIONS = booleanPreferencesKey("whats_new_notifications")
+        /** Debug builds: Settings > Advanced > "Save Night test data" (see NightTestData). */
+        val NIGHT_TEST_DATA = booleanPreferencesKey("night_test_data")
         /** Base versionCode of the last version that ran here (WhatsNew.decide); unset on a fresh install. */
         val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
     }
@@ -87,6 +92,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     private inline fun <reified T : Enum<T>> enumOr(value: String?, default: T): T =
         value?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
+    /** Read in the background while DataStore opens its file, so the first settings don't wait for it. */
+    private val limits = CoroutineScope(Dispatchers.IO).async {
+        runCatching { DeviceLimitsSource.read(context) }.getOrDefault(DeviceLimits())
+    }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.dataStore.data
         .catch { exception ->
@@ -173,6 +183,8 @@ class UserPreferencesRepository(private val context: Context) {
                     FeatureSupport.UNKNOWN
                 },
                 whatsNewNotifications = preferences[PreferencesKeys.WHATS_NEW_NOTIFICATIONS] ?: true,
+                nightTestData = preferences[PreferencesKeys.NIGHT_TEST_DATA] ?: false,
+                limits = limits.await(),
             )
         }
 
@@ -325,6 +337,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateVideoStabilization(mode: VideoStabilization) = put(PreferencesKeys.VIDEO_STABILIZATION_MODE, mode.name)
 
     suspend fun updateWhatsNewNotifications(enabled: Boolean) = put(PreferencesKeys.WHATS_NEW_NOTIFICATIONS, enabled)
+
+    suspend fun updateNightTestData(enabled: Boolean) = put(PreferencesKeys.NIGHT_TEST_DATA, enabled)
 
     /** The stored base versionCode of the last version that ran here; null on a fresh install. */
     suspend fun lastSeenVersionCode(): Int? = context.dataStore.data

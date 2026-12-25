@@ -3,6 +3,9 @@ package com.fearmikey.camera.data.engine
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.util.Log
+import com.fearmikey.camera.domain.model.LensStops
+import com.fearmikey.camera.domain.model.ListedLens
+import com.fearmikey.camera.domain.model.SensorCrop
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -65,31 +68,29 @@ object ZoomPresets {
         return presets.distinct().sorted()
     }
 
-    /** Telephoto sensors with at least this many pixels give a sharp 2x crop of a 12 MP photo. */
-    private const val SENSOR_CROP_MIN_PIXELS = 40_000_000L
-
     /**
      * Lens stops that Zoom Enhance measures digital zoom from (ZoomEnhance.digitalZoom): the
      * [presets] at or above 1x (1x, the 2x main-sensor crop, each telephoto) plus twice each
-     * telephoto stop whose sensor has at least [SENSOR_CROP_MIN_PIXELS] (a 2x crop of it still
-     * holds a full 12 MP, e.g. 10x on a Pixel Pro's 48 MP 5x telephoto).
+     * telephoto stop whose sensor has a sharp 2x crop ([SensorCrop]: it still holds a full
+     * 12 MP, e.g. 10x on a Pixel Pro's 48 MP 5x telephoto). A telephoto that gives no sign of
+     * one is marked unsure.
      */
-    fun enhanceStops(manager: CameraManager, cameraId: String?, presets: List<Float>, maxZoom: Float): List<Float> {
+    fun enhanceStops(manager: CameraManager, cameraId: String?, presets: List<Float>, maxZoom: Float): LensStops {
+        val unsure = mutableSetOf<Float>()
         val stops = presets.filter { it >= 1f }.toMutableList()
         if (cameraId != null) {
-            telephotoLenses(manager, cameraId).forEach { (ratio, pixels) ->
+            telephotoLenses(manager, cameraId).forEach { (ratio, crop) ->
                 val stop = TELE_STOPS.lastOrNull { ratio >= it * TELE_TOLERANCE }
-                if (stop != null && pixels >= SENSOR_CROP_MIN_PIXELS && stop * 2 <= maxZoom + 0.01f) stops += stop * 2
+                Log.i(TAG, "telephoto ${stop ?: ratio}x: sharp 2x sensor crop = ${crop != SensorCrop.Evidence.NONE} ($crop)")
+                if (stop == null) return@forEach
+                if (crop == SensorCrop.Evidence.NONE) unsure += stop else if (stop * 2 <= maxZoom + 0.01f) stops += stop * 2
             }
         }
-        return stops.distinct().sorted()
+        return LensStops(stops.distinct().sorted(), unsure).also { Log.i(TAG, "Zoom Enhance measures digital zoom from $it") }
     }
 
-    /** One physical lens: focal length (mm), active sensor diagonal (mm) and pixel count. */
-    private data class Lens(val id: String, val focal: Float, val diagonal: Float, val pixels: Long = 0L) {
-        /** Proportional to the 35mm-equivalent focal length. */
-        val equivalent: Float get() = focal / diagonal
-    }
+    /** Proportional to the 35mm-equivalent focal length. */
+    private val ListedLens.equivalent: Float get() = focal / diagonal
 
     /**
      * Magnification of each distinct lens behind [cameraId] (or each same-facing camera)
@@ -99,8 +100,8 @@ object ZoomPresets {
     private fun telephotoRatios(manager: CameraManager, cameraId: String, minZoom: Float): List<Float> =
         telephotoLenses(manager, cameraId).map { it.first }
 
-    /** Magnification and pixel count of each telephoto lens (see [telephotoRatios]). */
-    private fun telephotoLenses(manager: CameraManager, cameraId: String): List<Pair<Float, Long>> = try {
+    /** Magnification of each telephoto lens (see [telephotoRatios]) and whether its sensor has a sharp 2x crop. */
+    private fun telephotoLenses(manager: CameraManager, cameraId: String): List<Pair<Float, SensorCrop.Evidence>> = try {
         val chars = manager.getCameraCharacteristics(cameraId)
         val physical = chars.physicalCameraIds
         val candidates = if (physical.isNotEmpty()) {
@@ -120,15 +121,15 @@ object ZoomPresets {
         // Some devices (Pixels among them) list the same optics more than once, e.g. a
         // telephoto plus a cropped "sensor zoom" variant of it, which would look twice as
         // long and add a bogus 10x. Same focal length = same lens: keep the full sensor.
-        val lenses = mutableListOf<Lens>()
+        val lenses = mutableListOf<ListedLens>()
         for (lens in all.sortedByDescending { it.diagonal }) {
             if (lenses.none { abs(it.focal - lens.focal) / it.focal < 0.05f }) lenses += lens
         }
         // 1x is the main camera, which has the largest sensor on every multi-camera phone.
         val main = lenses.maxByOrNull { it.diagonal }
-        val ratios = if (main == null) emptyList() else lenses.map { (it.equivalent / main.equivalent) to it.pixels }
+        val ratios = if (main == null) emptyList() else lenses.map { (it.equivalent / main.equivalent) to SensorCrop.evidence(it, all) }
         Log.i(TAG, "camera $cameraId lenses=" + all.joinToString { l ->
-            "${l.id}(f=${l.focal}mm, diag=${"%.2f".format(l.diagonal)}mm, ${l.pixels / 1_000_000}MP)"
+            "${l.id}(f=${l.focal}mm, diag=${"%.2f".format(l.diagonal)}mm, ${l.pixels / 1_000_000}MP, max ${l.maxPixels / 1_000_000}MP)"
         } + " kept=" + lenses.map { it.id } + " ratios=" + ratios.map { "%.2f".format(it.first) })
         ratios.filter { it.first > 1.5f }
     } catch (e: Exception) {
@@ -136,7 +137,23 @@ object ZoomPresets {
         emptyList()
     }
 
-    private fun lensOf(id: String, chars: CameraCharacteristics): Lens? {
+    /**
+     * Magnification of the physical lens [physicalId] behind the logical camera [cameraId], relative
+     * to its main camera; null when that can't be told. For a lens's full sensor: a crop variant
+     * counts as the longer lens it stands for.
+     */
+    fun magnificationOf(manager: CameraManager, cameraId: String, physicalId: String?): Float? = try {
+        val lenses = manager.getCameraCharacteristics(cameraId).physicalCameraIds
+            .mapNotNull { id -> lensOf(id, manager.getCameraCharacteristics(id)) }
+        val main = lenses.maxByOrNull { it.diagonal }
+        val active = lenses.firstOrNull { it.id == physicalId }
+        if (main != null && active != null) active.equivalent / main.equivalent else null
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to compare lens $physicalId: ${e.message}")
+        null
+    }
+
+    private fun lensOf(id: String, chars: CameraCharacteristics): ListedLens? {
         val focal = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.minOrNull() ?: return null
         val physical = chars[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE] ?: return null
         val pixels = chars[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]
@@ -145,6 +162,7 @@ object ZoomPresets {
         val sy = if (pixels != null && active != null && pixels.height > 0) active.height().toFloat() / pixels.height else 1f
         val diagonal = hypot(physical.width * sx, physical.height * sy)
         val count = pixels?.let { it.width.toLong() * it.height } ?: 0L
-        return if (diagonal > 0f && focal > 0f) Lens(id, focal, diagonal, count) else null
+        val maxCount = chars[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION]?.let { it.width.toLong() * it.height } ?: 0L
+        return if (diagonal > 0f && focal > 0f) ListedLens(id, focal, diagonal, count, maxCount) else null
     }
 }

@@ -116,8 +116,18 @@ cv::Mat run(DepthNet& n, const cv::Mat& rgba) {
 }  // namespace
 
 bool loadDepthModel(const char* data, size_t size) {
-    // The viewfinder's session only with the photo's: both come from the same file.
-    return load(gCapture, kCaptureSide, data, size) && load(gPreview, kPreviewSide, data, size);
+    return loadCaptureDepthModel(data, size) && loadPreviewDepthModel(data, size);
+}
+
+bool loadCaptureDepthModel(const char* data, size_t size) { return load(gCapture, kCaptureSide, data, size); }
+
+bool loadPreviewDepthModel(const char* data, size_t size) { return load(gPreview, kPreviewSide, data, size); }
+
+void unloadDepthModel() {
+    for (DepthNet* n : {&gCapture, &gPreview}) {
+        std::lock_guard<std::mutex> lock(n->mutex);  // waits for a run in progress
+        n->session.reset();
+    }
 }
 
 bool depthModelLoaded() { return loaded(gCapture); }

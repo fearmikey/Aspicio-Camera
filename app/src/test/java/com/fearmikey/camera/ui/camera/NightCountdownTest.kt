@@ -7,51 +7,29 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The state the dial, the seconds and the stop button's ring share. How it runs: NightHoldTest. */
 class NightCountdownTest {
 
-    /** Runs the countdown at 60 fps against an estimate that is [estimateAt] ms from 0 at time t. */
-    private fun run(start: Float, estimateAt: (Float) -> Float, durationMs: Float): List<Float> {
-        val shown = mutableListOf(start)
-        var t = 0f
-        while (t < durationMs) {
-            t += 16f
-            shown += countdownStep(shown.last(), estimateAt(t).coerceAtLeast(0f), 16f)
-        }
-        return shown
-    }
-
     @Test
-    fun followsAnEstimateThatMatches() {
-        val shown = run(3000f, { 3000f - it }, 3000f)
-        assertEquals(0f, shown.last(), 1f)
-        assertEquals(1500f, shown[1500 / 16], 30f)
-    }
+    fun runsFromTheTouch_andStartsOverForTheNextCapture() {
+        val touch = System.nanoTime()
+        val countdown = NightCountdown()
+        countdown.start(1, CaptureStage(CapturePhase.METERING, 5000, touch, 4500))
+        assertEquals(5000f, countdown.totalMs, 0f)
+        assertTrue(countdown.remainingMs < 5000f) // the first frame already moved
+        val stage = CaptureStage(CapturePhase.EXPOSING, 4000, touch + 1_000_000_000L, 3000)
+        countdown.advance(touch + 1_000_000_000L, stage)
+        assertEquals(4000f, countdown.remainingMs, 1f)
+        assertEquals(0.2f, countdown.progress, 1e-3f)
+        // The frames are in: gone within the dial's fade.
+        countdown.advance(touch + 1_300_000_000L, CaptureStage(CapturePhase.PROCESSING))
+        assertEquals(0f, countdown.remainingMs, 0f)
+        assertEquals(1f, countdown.progress, 0f)
+        assertTrue(countdown.finished)
 
-    @Test
-    fun neverGoesUpWhenTheEstimateGrows() {
-        // Planned 2 s, but the measured pace says 3.5 s from 1 s in (the recording: 1s -> 2s).
-        val shown = run(2000f, { t -> if (t < 1000f) 2000f - t else 4500f - t }, 4500f)
-        assertTrue(shown.zipWithNext().all { (a, b) -> b <= a + 1e-3f })
-        // It slows down and still ends with the burst.
-        assertEquals(0f, shown.last(), 20f)
-        assertTrue(shown[2000 / 16] > 300f)
-    }
-
-    @Test
-    fun catchesUpWithAShorterEstimateAtLeastInRealTime() {
-        val shown = run(3000f, { 1500f - it }, 1800f)
-        // Within a tenth of a second of the estimate by its end, at zero soon after.
-        assertTrue(shown[1500 / 16] < 100f)
-        assertEquals(0f, shown.last(), 1f)
-        assertTrue(shown.zipWithNext().all { (a, b) -> a - b >= 16f - 1e-3f || b == 0f })
-    }
-
-    @Test
-    fun neverSkipsASecondWhenTheBurstIsShorterThanTheFirstEstimate() {
-        // The recording: 3 s while metering, then a burst planned for 1.5 s dropped the dial to 1 s at once.
-        val shown = run(3000f, { 1500f - it }, 1600f)
-        assertTrue(shown.dropLast(8).zipWithNext().all { (a, b) -> a - b < 50f })
-        assertEquals(1500f, shown[750 / 16], 60f)
+        countdown.start(2, CaptureStage(CapturePhase.METERING, 3000, System.nanoTime(), 0))
+        assertEquals(3000f, countdown.totalMs, 0f)
+        assertFalse(countdown.finished)
     }
 
     @Test
@@ -61,5 +39,13 @@ class NightCountdownTest {
         assertTrue(CaptureStage(CapturePhase.EXPOSING, 100).countsDown())
         assertFalse(CaptureStage(CapturePhase.PROCESSING).countsDown())
         assertFalse(null.countsDown())
+    }
+
+    @Test
+    fun aStepThatRunsLongLeavesTheRestAlone() {
+        val stage = CaptureStage(CapturePhase.METERING, 5000, atNs = 0L, floorMs = 4500)
+        assertEquals(4800f, stage.leftMs(200_000_000L), 0f)
+        // The step is 1 s late: half of that is added to what comes after it.
+        assertEquals(5000f, stage.leftMs(1_500_000_000L), 0f)
     }
 }

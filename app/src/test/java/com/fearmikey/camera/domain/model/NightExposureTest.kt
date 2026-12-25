@@ -62,7 +62,13 @@ class NightExposureTest {
     fun burst_fitsTheTimeBudget() {
         val dark = NightExposure.plan(NightExposure.Metered(142_000_000L, 5000, 100), limits, brighten = 16.0)
         assertEquals(NightExposure.longestFrameNs(limits), dark.exposureNs)
-        assertEquals(9, dark.frames) // 3 s of 1/3 s frames
+        // Even so they need a gain of 25600: worth holding still for longer.
+        assertEquals(16, dark.frames)
+        assertEquals(16 * dark.exposureNs, dark.burstNs)
+        assertTrue(dark.burstNs <= NightExposure.DARK_BURST_BUDGET_NS)
+        // Enough light in 3 s: 1/3 s frames at ISO 3200.
+        val lessDark = NightExposure.plan(NightExposure.Metered(142_000_000L, 5000, 100), limits, brighten = 1.3)
+        assertTrue(lessDark.burstNs <= NightExposure.BURST_BUDGET_NS)
         // Short frames are paced by the alignment, not by their exposure.
         val dim = NightExposure.plan(NightExposure.Metered(66_000_000L, 3000, 100), limits)
         assertTrue(dim.frames * NightExposure.FRAME_PACE_NS <= NightExposure.BURST_BUDGET_NS)
@@ -104,7 +110,8 @@ class NightExposureTest {
         val at5x = limits.copy(handheldMaxNs = 33_000_000L, zoom = 5f, handheldMax1xNs = 125_000_000L)
         val dark = NightExposure.plan(NightExposure.Metered(66_000_000L, 6400, 100), at5x, brighten = 16.0)
         assertEquals(149_000_000.0, dark.exposureNs.toDouble(), 1e6) // 1/3 s / sqrt(5), was 88 ms
-        assertTrue(dark.frames * dark.exposureNs <= NightExposure.BURST_BUDGET_NS)
+        assertEquals(NightExposure.FRAMES_MAX_DARK, dark.frames)
+        assertEquals(16 * NightExposure.FRAME_PACE_NS, dark.burstNs) // aligning takes longer than exposing
         // Enough light: still the short handheld frames.
         val lit = NightExposure.plan(NightExposure.Metered(16_666_666L, 400, 100), at5x)
         assertEquals(33_000_000L, lit.exposureNs)
@@ -163,13 +170,57 @@ class NightExposureTest {
     }
 
     @Test
-    fun framePace_ignoresTheFramesThatOnlyWaitForTheReference() {
-        // The first three arrive within 100 ms: that is not the pace of the burst.
-        assertEquals(250L, NightExposure.framePaceMs(250L, received = 2, sinceReferenceMs = 40L))
-        assertEquals(250L, NightExposure.framePaceMs(250L, received = 3, sinceReferenceMs = 0L))
-        // Queued frames can still come in quickly afterwards: never faster than planned.
-        assertEquals(250L, NightExposure.framePaceMs(250L, received = 5, sinceReferenceMs = 300L))
-        // A slower phone makes the countdown longer.
-        assertEquals(400L, NightExposure.framePaceMs(250L, received = 6, sinceReferenceMs = 1200L))
+    fun meterAgrees_withinASixthOfAStop() {
+        val viewfinder = NightExposure.Metered(33_000_000L, 1600, 100)
+        // Same light, split differently between time, ISO and boost.
+        assertTrue(NightExposure.meterAgrees(NightExposure.Metered(66_000_000L, 800, null), viewfinder))
+        assertTrue(NightExposure.meterAgrees(NightExposure.Metered(33_000_000L, 800, 200), viewfinder))
+        // Still creeping up, or nothing to compare with.
+        assertTrue(!NightExposure.meterAgrees(NightExposure.Metered(33_000_000L, 1300, 100), viewfinder))
+        assertTrue(!NightExposure.meterAgrees(null, viewfinder))
+        assertTrue(!NightExposure.meterAgrees(viewfinder, null))
+    }
+
+    @Test
+    fun zoomedInOnTheMainCamera_framesAreAsLongAsAt1x() {
+        // Pixels shoot 5x with the main camera in the dark; Pixel Camera then exposes for half a second.
+        val crop = limits.copy(handheldMaxNs = 33_000_000L, zoom = 5f, handheldMax1xNs = 125_000_000L, lensZoom = 1f)
+        val metered = NightExposure.Metered(66_000_000L, 6400, 100)
+        val plan = NightExposure.plan(metered, crop, brighten = 16.0)
+        assertEquals(333_333_333.0, plan.exposureNs.toDouble(), 1e6)
+        assertEquals(16, plan.frames)
+        // Total light: 5.3 s, where 12 frames of 149 ms gave 1.8 s.
+        assertEquals(5.33, plan.frames * plan.exposureNs / 1e9, 0.05)
+        // The telephoto itself, and an unknown lens: as before.
+        for (lens in listOf(5f, null)) {
+            assertEquals(149_000_000.0, NightExposure.longestFrameNs(crop.copy(lensZoom = lens)).toDouble(), 1e6)
+        }
+        // A lens reported longer than the zoom never shortens the frames below the zoom's own limit.
+        assertEquals(NightExposure.longestFrameNs(crop.copy(lensZoom = 5f)), NightExposure.longestFrameNs(crop.copy(lensZoom = 10f)))
+    }
+
+    @Test
+    fun cameraThatFallsShortOfThePlan_isNoticed() {
+        assertEquals(1.0, NightExposure.shortfall(1000.0, 980.0), 1e-9)
+        assertEquals(1.0, NightExposure.shortfall(1000.0, 1300.0), 1e-9)
+        assertEquals(1.0, NightExposure.shortfall(1000.0, null), 1e-9)
+        assertEquals(0.4, NightExposure.shortfall(1000.0, 400.0), 1e-9)
+        assertEquals(0.25, NightExposure.shortfall(1000.0, 10.0), 1e-9)
+    }
+
+    @Test
+    fun slowPhone_endsALongBurstInTime() {
+        assertEquals(false, NightExposure.isEnough(received = 11, elapsedMs = 9_000L))
+        assertEquals(false, NightExposure.isEnough(received = 13, elapsedMs = 5_000L))
+        assertEquals(true, NightExposure.isEnough(received = 12, elapsedMs = 6_000L))
+    }
+
+    @Test
+    fun autoExposure_thatHasNotStarted_isNotPinned() {
+        // The first results after opening the camera all carry its default exposure.
+        assertEquals(false, NightExposure.isPinned(unchanged = 6, moved = false, results = 7))
+        assertEquals(true, NightExposure.isPinned(unchanged = 11, moved = false, results = 12))
+        assertEquals(true, NightExposure.isPinned(unchanged = 6, moved = true, results = 9))
+        assertEquals(false, NightExposure.isPinned(unchanged = 5, moved = true, results = 30))
     }
 }

@@ -6,6 +6,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.util.Log
 import androidx.camera.core.ImageProxy
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.ZoomEnhancePlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +35,15 @@ internal fun readAssetDirect(context: Context, path: String): ByteBuffer =
     }
 
 /**
+ * An asset mapped into memory: Android reads its pages when they are touched and can drop them
+ * again, so parsing a 99 MB model doesn't need another 99 MB. Same condition as [readAssetDirect].
+ */
+internal fun mapAsset(context: Context, path: String): ByteBuffer =
+    context.assets.openFd(path).use { fd ->
+        fd.createInputStream().use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length) }
+    }
+
+/**
  * Facade over the image processing pipelines:
  *  - GPU pixel binning (GLSL, [GpuImageProcessor])
  *  - Night mode stacking ([NightStacker], OpenCV)
@@ -46,7 +56,7 @@ class ImageProcessor(
     private val context: Context,
     private val portraitSegmenter: PortraitSegmenter = PortraitSegmenter(
         loadModel = { readAssetDirect(context, PortraitSegmenter.MODEL_ASSET) },
-        loadDepthModel = { readAssetDirect(context, PortraitSegmenter.DEPTH_MODEL_ASSET) },
+        loadDepthModel = { mapAsset(context, PortraitSegmenter.DEPTH_MODEL_ASSET) },
     ),
     private val gpuProcessor: GpuImageProcessor = GpuImageProcessor(),
     private val zoomEnhancer: ZoomEnhancer = ZoomEnhancer(
@@ -72,13 +82,13 @@ class ImageProcessor(
         }
     }
 
-    /** GPU-based pixel binning for a high-SNR ~12MP output. */
-    suspend fun processPixelBinning(imageProxy: ImageProxy): Bitmap? = withContext(Dispatchers.Default) {
-        gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees)
+    /** GPU-based pixel binning for a high-SNR ~12MP output; see [GpuImageProcessor.performPixelBinning]. */
+    suspend fun processPixelBinning(imageProxy: ImageProxy, maxDecodePixels: Long): Bitmap? = withContext(Dispatchers.Default) {
+        gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees, maxDecodePixels)
     }
 
-    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false): NightStacker =
-        NightStacker(width, height, longExposure)
+    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false, zoom: Float = 1f): NightStacker =
+        NightStacker(width, height, longExposure, zoom)
 
     /**
      * Aligns and fuses an exposure bracket (any order) into a single image using
@@ -123,7 +133,8 @@ class ImageProcessor(
         strength: Float = 1f,
         focus: PointF? = null,
         depthOut: PortraitSegmenter.DepthBuffer? = null,
-    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut)
+        depth: FeatureLevel = FeatureLevel.FULL,
+    ): PortraitSegmenter.Result = portraitSegmenter.applyBokeh(baseBitmap, faces, strength, focus, depthOut, depth)
 
     /**
      * Zoom Enhance: an upscaled copy of [photo] ([outWidth] x [outHeight], by default the same

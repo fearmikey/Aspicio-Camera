@@ -13,13 +13,14 @@ import android.media.Image
  *
  * Night ([longExposure] = false): 12-bit sum, brightened to a night-mode look (bright, with
  * contrast and true blacks) in linear light.
+ * [zoom]: zoomed in, the same shake moves the picture further, and Night searches further for it.
  * Long exposure: linear-light average (what one continuous exposure records) with
  * light-trail recovery for clipped moving highlights. Both finish at 16 bits, sharpen once
  * and dither to 8 bits (see [finish]).
  */
-class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = false) {
+class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = false, zoom: Float = 1f) {
 
-    private var ptr: Long = NativeVisionBridge.nativeNightCreate(width, height, longExposure)
+    private var ptr: Long = NativeVisionBridge.nativeNightCreate(width, height, longExposure, zoom)
     private val range = FrameRange(if (longExposure) "Long exposure" else "Night")
 
     val frameCount: Int
@@ -77,6 +78,9 @@ class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = 
         out.recycle()
         return null
     }
+
+    /** What the merge did with each frame, its noise and tone map, one line each (debug test data). */
+    fun report(): String = if (ptr != 0L) NativeVisionBridge.nativeNightReport(ptr) else ""
 
     fun release() {
         if (ptr != 0L) {

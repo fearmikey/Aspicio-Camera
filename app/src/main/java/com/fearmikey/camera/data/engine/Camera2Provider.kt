@@ -42,11 +42,13 @@ import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
 import com.fearmikey.camera.data.repository.MediaSaver
+import com.fearmikey.camera.data.repository.NightTestData
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraMode
 import com.fearmikey.camera.domain.model.CapturePipeline
 import com.fearmikey.camera.domain.model.ExposureExif
 import com.fearmikey.camera.domain.model.ExtendedZoom
+import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.HdrBracket
@@ -58,15 +60,22 @@ import com.fearmikey.camera.domain.model.LensVideoStream
 import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.NightExposure
-import com.fearmikey.camera.domain.model.PhotoType
+import com.fearmikey.camera.domain.model.NightFocus
+import com.fearmikey.camera.domain.model.NightHoldEstimate
+import com.fearmikey.camera.domain.model.NightHoldHistory
 import com.fearmikey.camera.domain.model.NightPreviewPacer
+import com.fearmikey.camera.domain.model.NightQuickBurst
 import com.fearmikey.camera.domain.model.PhotoColor
+import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.ProConfig
+import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
+import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -102,7 +111,7 @@ class Camera2Provider(
     @Volatile private var isProMode = false
     private var currentPrefs: UserPreferences = UserPreferences()
     private var currentCameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-    private var currentZoomRatio: Float = 1.0f
+    @Volatile private var currentZoomRatio: Float = 1.0f
     private var targetRotation: Int = Surface.ROTATION_0
     private var exposureIndex: Int = 0
     /** Visible viewfinder width / height (setViewfinderAspectRatio); null until measured. */
@@ -111,6 +120,8 @@ class Camera2Provider(
     @Volatile private var focusPoint: Pair<Float, Float>? = null
     /** Lens position (diopters) of a long-press lock (setLockedFocusDistance); null without one. */
     @Volatile private var lockedFocusDistance: Float? = null
+    /** The viewfinder's last focus (setViewfinderFocus); null if it never had any. */
+    @Volatile private var viewfinderFocus: NightFocus.Reading? = null
 
     @Volatile private var progressListener: ((Float) -> Unit)? = null
     @Volatile private var nightPreviewListener: ((android.graphics.Bitmap) -> Unit)? = null
@@ -249,6 +260,15 @@ class Camera2Provider(
             lockedFocusDistance = null
         }
         currentCameraSelector = cameraSelector
+        // For the next Night capture's countdown, which is computed at the touch (expectHold).
+        if (holdLens?.first != cameraSelector) {
+            kotlin.concurrent.thread(name = "NightHoldLens") {
+                runCatching {
+                    newHold(0L, NightExposure.Metered(33_000_000L, 800, 100), null)
+                    lensFor(cameraSelector)?.let { (_, id, chars) -> chars.physicalCameraIds.forEach { lensZoom(id, it) } }
+                }
+            }
+        }
     }
 
     private val isFrontCamera: Boolean
@@ -349,7 +369,81 @@ class Camera2Provider(
         backgroundHandler?.postDelayed({
             finishErr(java.util.concurrent.TimeoutException("Capture timed out"))
         }, CAPTURE_TIMEOUT_MS)
-        openCamera(cameraId, { block(it, finishOk, finishErr) }, finishErr)
+        // Off the main thread: opening waits for the camera service, and for CameraX to have let go.
+        val open = { openCamera(cameraId, { block(it, finishOk, finishErr) }, finishErr) }
+        backgroundHandler?.post(open) ?: open()
+    }
+
+    // ---------------------------------------------------------------------
+    // Night's countdown (NightHold.kt)
+    // ---------------------------------------------------------------------
+
+    /** The running (or just touched) Night capture's estimate, and where its timing is kept. */
+    private class Hold(
+        val estimate: NightHoldEstimate,
+        /** Settled exposure of the viewfinder at the touch. */
+        val viewfinder: NightExposure.Metered?,
+        val camera: String,
+        val light: SceneLight,
+    )
+
+    @Volatile private var touchedHold: Hold? = null
+    private val holdPrefs = context.applicationContext.getSharedPreferences("night_hold", Context.MODE_PRIVATE)
+
+    /** Read and written under its own lock: the touch reads on the main thread. */
+    private val holdHistory by lazy {
+        NightHoldHistory(holdPrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    }
+
+    override fun expectHold(touchNs: Long): CaptureStage? = expectHold(touchNs, null, null)
+
+    /**
+     * [CaptureEngine.expectHold] with the viewfinder's exposure and physical [lens], which say how
+     * long the burst will be.
+     */
+    fun expectHold(touchNs: Long, viewfinder: NightExposure.Metered?, lens: String?): CaptureStage? {
+        touchedHold = null
+        val hold = runCatching { newHold(touchNs, viewfinder, lens) }
+            .onFailure { Log.w(TAG, "Night: no estimate at the touch", it) }.getOrNull() ?: return null
+        touchedHold = hold
+        return hold.estimate.started()
+    }
+
+    /** The lens in use and its fixed properties, looked up ahead: asking the camera service takes milliseconds. */
+    @Volatile private var holdLens: Triple<CameraSelector, String, CameraCharacteristics>? = null
+
+    private fun lensFor(selector: CameraSelector): Triple<CameraSelector, String, CameraCharacteristics>? {
+        holdLens?.takeIf { it.first == selector }?.let { return it }
+        val id = findCameraId(selector) ?: return null
+        return Triple(selector, id, cameraManager.getCameraCharacteristics(id)).also { holdLens = it }
+    }
+
+    private fun newHold(touchNs: Long, viewfinder: NightExposure.Metered?, lens: String?): Hold? {
+        val (_, id, chars) = lensFor(currentCameraSelector) ?: return null
+        val quick = viewfinder?.let {
+            NightQuickBurst.of(it, nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS), id, lens))
+        } ?: NightQuickBurst.UNKNOWN
+        val light = SceneLight.of(viewfinder, quick)
+        // A tapped spot gets a focus scan of its own, which takes longer: kept apart.
+        val camera = if (tapMetering(chars)?.focus == true) "$id+tap" else id
+        val expected = synchronized(holdHistory) { holdHistory.expected(camera, light) }
+        return Hold(NightHoldEstimate(expected, quick, touchNs), viewfinder, camera, light)
+    }
+
+    /**
+     * Remembers how long [hold]'s steps took, for the next countdown. [complete]: not stopped by hand, no
+     * frame lost. [notTaken]: frames left out because the burst had taken long enough (NightExposure.isEnough).
+     */
+    private fun holdFinished(hold: Hold, complete: Boolean, notTaken: Int) {
+        val now = System.nanoTime()
+        val took = hold.estimate.finished(now, notTaken)
+        Log.i(
+            TAG, "Night hold: expected ${hold.estimate.expectedMs} ms, took ${(now - hold.estimate.startNs) / 1_000_000} ms " +
+                "(camera ${hold.camera}, ${hold.light}, complete $complete, not taken $notTaken, $took)"
+        )
+        if (!complete || took == null) return
+        val stored = synchronized(holdHistory) { holdHistory.add(hold.camera, hold.light, took) } ?: return
+        holdPrefs.edit().putString(stored.first, stored.second).apply()
     }
 
     // ---------------------------------------------------------------------
@@ -361,7 +455,14 @@ class Camera2Provider(
      * dark scenes AE adds digital gain after RAW on many devices (e.g. Pixels). It must be
      * carried over into manual requests, otherwise the shot is darker than the preview.
      */
-    private class Meter(val exposureNs: Long?, val iso: Int?, val boost: Int?, val focusDistance: Float?)
+    private class Meter(
+        val exposureNs: Long?, val iso: Int?, val boost: Int?, val focusDistance: Float?,
+        /** Autofocus' verdict and the lens in use when metering ended; null without any result. */
+        val focus: NightFocus.Reading? = null,
+        val result: CaptureResult? = null,
+    ) {
+        fun focusedAt(distance: Float?) = Meter(exposureNs, iso, boost, distance, focus, result)
+    }
 
     private fun characteristics(camera: CameraDevice) = cameraManager.getCameraCharacteristics(camera.id)
 
@@ -550,7 +651,9 @@ class Camera2Provider(
      * After a tap ([focusPoint]) AE/AWB meter the tapped spot and AF runs one AUTO scan there
      * (trigger), waiting for the lens to lock; the burst then keeps that focus. Under a
      * long-press lock ([lockedFocus]) the lens is set to the locked position instead and
-     * nothing is scanned.
+     * nothing is scanned. [viewfinder]: the settled exposure of the viewfinder just before. Auto-exposure
+     * starts over in the new session and creeps up to its answer; once it meters the same as the
+     * viewfinder did, waiting for it to say so gains nothing.
      */
     private fun warmUp(
         camera: CameraDevice,
@@ -559,6 +662,7 @@ class Camera2Provider(
         timeoutMs: Long = 1500,
         longExposureMetering: Boolean = false,
         stopWhenPinned: Boolean = false,
+        viewfinder: NightExposure.Metered? = null,
         onReady: (Meter) -> Unit,
     ) {
         val start = System.currentTimeMillis()
@@ -583,11 +687,7 @@ class Camera2Provider(
             lockedFocus?.let { applyLockedFocus(this, it) }
         }
         var frames = 0
-        // Frames in a row with the same exposure, ISO and boost (stopWhenPinned).
-        var unchanged = 0
-        var lastExposure: Long? = null
-        var lastIso: Int? = null
-        var lastBoost: Int? = null
+        val settling = AeSettling()
         var failedFrames = 0
         var lastResult: CaptureResult? = null
         // Reports once: when AE/AF settle, or when the time is up however results arrive. Some
@@ -607,6 +707,8 @@ class Camera2Provider(
                     result?.get(CaptureResult.SENSOR_SENSITIVITY),
                     result?.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST),
                     result?.get(CaptureResult.LENS_FOCUS_DISTANCE),
+                    result?.let(NightFocusReader::read),
+                    result,
                 )
             )
         }
@@ -622,17 +724,16 @@ class Camera2Provider(
                 lastResult = result
                 val ae = result[CaptureResult.CONTROL_AE_STATE]
                 val af = result[CaptureResult.CONTROL_AF_STATE]
-                val exposureNow = result[CaptureResult.SENSOR_EXPOSURE_TIME]
-                val isoNow = result[CaptureResult.SENSOR_SENSITIVITY]
-                val boostNow = result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]
-                unchanged = if (exposureNow == lastExposure && isoNow == lastIso && boostNow == lastBoost) unchanged + 1 else 0
-                lastExposure = exposureNow
-                lastIso = isoNow
-                lastBoost = boostNow
+                settling.update(result)
                 // In the dark AE never reports converged: it sits at its longest exposure and
                 // highest gain until the timeout. Values that have stopped moving are its answer.
-                val pinned = stopWhenPinned && unchanged >= AE_PINNED_FRAMES
-                val aeDone = pinned || ae == null || ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
+                val pinned = stopWhenPinned && settling.pinned
+                // White balance starts over as well, and is locked for the burst: it has to be done too.
+                val awb = result[CaptureResult.CONTROL_AWB_STATE]
+                val awbDone = awb == null || awb == CaptureResult.CONTROL_AWB_STATE_CONVERGED ||
+                    awb == CaptureResult.CONTROL_AWB_STATE_LOCKED
+                val asViewfinder = awbDone && NightExposure.meterAgrees(settling.metered, viewfinder)
+                val aeDone = pinned || asViewfinder || ae == null || ae == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                     ae == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED || ae == CaptureResult.CONTROL_AE_STATE_LOCKED
                 val locked = af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
                     af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
@@ -687,6 +788,8 @@ class Camera2Provider(
         val frames: Int,
         /** Night: the most the merge may brighten (NightExposure.MAX_MERGED_SENSITIVITY). */
         val maxMergeGain: Float = Float.MAX_VALUE,
+        /** Night: planned length of the burst (NightExposure.Plan.burstNs). */
+        val burstNs: Long = 0L,
     ) {
         /** What the sensor and ISP deliver (ns x ISO, boost included), without the merge gain. */
         val sensorAmount: Double get() = exposureNs.toDouble() * iso * (boost ?: 100) / 100.0
@@ -725,10 +828,19 @@ class Camera2Provider(
      * in a dark room AE is pinned at its limit and what it metered is still a black frame.
      */
     private fun planNight(chars: CameraCharacteristics, meter: Meter, size: Size, brighten: Double = 1.0): StackPlan {
+        val plan = NightExposure.plan(
+            NightExposure.Metered(meter.exposureNs!!, meter.iso!!, meter.boost),
+            nightLimits(chars, size, cameraDevice?.id, meter.focus?.lens), brighten,
+        )
+        return StackPlan(plan.exposureNs, plan.exposureNs, plan.iso, plan.boost, plan.digitalGain, plan.frames, plan.maxMergeGain, plan.burstNs)
+    }
+
+    /** [lens]: the physical lens in use behind [camera], if known: it decides how long a frame may be. */
+    private fun nightLimits(chars: CameraCharacteristics, size: Size, camera: String?, lens: String?): NightExposure.Limits {
         val expRange = chars[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE] ?: Range(100_000L, 250_000_000L)
         val isoRange = chars[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE] ?: Range(100, 3200)
         val boostRange = chars[CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE]
-        val limits = NightExposure.Limits(
+        return NightExposure.Limits(
             exposureRangeNs = expRange.lower..expRange.upper,
             isoRange = isoRange.lower..isoRange.upper,
             boostRange = boostRange?.let { it.lower..it.upper },
@@ -737,10 +849,23 @@ class Camera2Provider(
             handheldMax1xNs = if (hasOis(chars)) HANDHELD_MAX_EXPOSURE_NS else HANDHELD_MAX_EXPOSURE_NO_OIS_NS,
             hasOis = hasOis(chars),
             minFrameNs = minFrameDurationNs(chars, size),
+            lensZoom = if (camera == null || lens == null) null else lensZoom(camera, lens),
         )
-        val plan = NightExposure.plan(NightExposure.Metered(meter.exposureNs!!, meter.iso!!, meter.boost), limits, brighten)
-        return StackPlan(plan.exposureNs, plan.exposureNs, plan.iso, plan.boost, plan.digitalGain, plan.frames, plan.maxMergeGain)
     }
+
+    /** [meter] with the viewfinder's focus when metering ended without any (NightFocus). */
+    private fun keepViewfinderFocus(meter: Meter): Meter {
+        val choice = NightFocus.choose(meter.focus ?: return meter, viewfinderFocus)
+        if (!choice.fromViewfinder) return meter
+        Log.i(TAG, "Night: autofocus ${meter.focus.state} at ${meter.focusDistance}, using the viewfinder's ${choice.distance}")
+        return meter.focusedAt(choice.distance)
+    }
+
+    /** Magnification per camera and physical lens (0 = unknown), read once, ahead of the touch (bindToLifecycle). */
+    private val lensZooms = ConcurrentHashMap<String, Float>()
+
+    private fun lensZoom(camera: String, lens: String): Float? =
+        lensZooms.getOrPut("$camera/$lens") { ZoomPresets.magnificationOf(cameraManager, camera, lens) ?: 0f }.takeIf { it > 0f }
 
     /** Shortest frame duration of the YUV stream at [size] (the stack's capture stream). */
     private fun minFrameDurationNs(chars: CameraCharacteristics, size: Size): Long =
@@ -820,7 +945,7 @@ class Camera2Provider(
         val size = pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS)
         val rotation = outputRotation(chars)
         val location = locationProvider()
-        val stacker = processor.createNightStacker(size.width, size.height, longExposure = kind == StackKind.LONG_EXPOSURE)
+        val stacker = processor.createNightStacker(size.width, size.height, longExposure = kind == StackKind.LONG_EXPOSURE, zoom = currentZoomRatio)
         // All of this state is touched only on the background handler thread (warm-up, burst
         // and reader callbacks share it). [expected] is set when the burst is planned; frames
         // only arrive afterwards.
@@ -835,20 +960,18 @@ class Camera2Provider(
         var done = false
         // Early finish (finishCaptureEarly) and the countdown estimate.
         var stopped = false
+        var notTaken = 0
         var burstSession: CameraCaptureSession? = null
-        var plannedFrameMs = 0L
-        var referenceAtMs = 0L
         var burstStartMs = 0L
         var previewPacer: NightPreviewPacer? = null
+        // Debug builds with "Save Night test data" on; otherwise null.
+        val testData = if (kind == StackKind.NIGHT) NightTestData.start(context, currentPrefs, size.width, size.height) else null
         val reportStage = { stage: CaptureStage -> stageListener?.invoke(stage) }
-        // Night: the countdown appears at the shutter press with the planned burst time and holds
-        // while the camera meters (the plan's own estimate follows once the burst starts).
-        reportStage(
-            CaptureStage(
-                CapturePhase.METERING,
-                if (kind == StackKind.NIGHT) NightExposure.BURST_BUDGET_NS / 1_000_000 else 0L,
-            )
-        )
+        // Night: the countdown runs since the touch (expectHold); every step from here on tells it
+        // how much is really left.
+        val hold = if (kind == StackKind.NIGHT) touchedHold ?: newHold(System.nanoTime(), null, null) else null
+        touchedHold = null
+        reportStage(hold?.estimate?.started() ?: CaptureStage(CapturePhase.METERING))
 
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
         val (texture, warmup) = createWarmupSurface(chars)
@@ -868,10 +991,12 @@ class Camera2Provider(
             texture.release()
             releaseRecordingPreviewSurface()
             stacker.release()
+            testData?.finish()
         }
         val fail = { e: Exception ->
             if (!done) {
                 done = true
+                testData?.event("capture failed: $e")
                 onError(e)
                 cleanup()
             }
@@ -885,6 +1010,7 @@ class Camera2Provider(
             // Finished early: the rest of the burst is not needed (its frames are closed unread).
             if (stopped) runCatching { burstSession?.abortCaptures() }
             reportStage(CaptureStage(CapturePhase.PROCESSING))
+            hold?.let { holdFinished(it, complete = (!stopped || notTaken > 0) && dropped == 0, notTaken) }
             try {
                 Log.i(
                     TAG, "${kind.label}: ${stacker.frameCount} merged, $dropped lost, " +
@@ -893,10 +1019,22 @@ class Camera2Provider(
                 previewPacer?.let {
                     Log.i(TAG, "Night: ${it.count} previews, slowest ${it.slowestMs} ms, added about ${it.delayMs} ms")
                 }
+                testData?.run {
+                    event("last frame merged, $received received, $dropped lost")
+                    value("rotation", rotation)
+                    value("min_gain", digitalGain)
+                    value("max_gain", maxMergeGain)
+                    drain()
+                }
                 val result = stacker.finish(rotation, digitalGain, maxMergeGain)
                     ?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
                     ?.let { finishBitmap(it, chars) }
                     ?: throw Exception("Merge produced no frames")
+                testData?.run {
+                    event("photo finished")
+                    note(stacker.report())
+                    photo(result)
+                }
                 reportProgress(PROGRESS_MERGED)
                 val uri = mediaSaver.saveJpeg(result, kind.prefix, location, exif = shotExif, type = kind.type)
                 result.recycle()
@@ -928,17 +1066,23 @@ class Camera2Provider(
                 probe(image) // closes the image
                 return@setOnImageAvailableListener
             }
+            testData?.frame(image)
             val mergeStartMs = android.os.SystemClock.elapsedRealtime()
             stacker.addFrame(image) // closes the image
             received++
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * received / expected)
-            // Countdown: the planned pace, then the measured one (sensor + alignment).
             val nowMs = android.os.SystemClock.elapsedRealtime()
-            if (received == NightExposure.UNALIGNED_FRAMES) referenceAtMs = nowMs
             val left = expected - received - dropped
-            if (left > 0) {
-                val frameMs = NightExposure.framePaceMs(plannedFrameMs, received, nowMs - referenceAtMs)
-                reportStage(CaptureStage(CapturePhase.EXPOSING, left * frameMs.coerceAtLeast(1L)))
+            if (left > 0 && hold != null) {
+                reportStage(hold.estimate.frame(System.nanoTime(), left, received - NightExposure.UNALIGNED_FRAMES))
+            }
+            if (left > 0 && kind == StackKind.NIGHT && NightExposure.isEnough(received, nowMs - burstStartMs)) {
+                Log.i(TAG, "Night: ending the burst after $received of $expected frames, ${nowMs - burstStartMs} ms")
+                stopped = true
+                notTaken = left
+                expected = received + dropped
+                maybeFinish()
+                return@setOnImageAvailableListener
             }
             // The merge so far, for the viewfinder (Night).
             val pacer = previewPacer
@@ -974,8 +1118,19 @@ class Camera2Provider(
             val isLive = preview === live
             val night = kind == StackKind.NIGHT
             // Night doesn't wait out a pinned AE: its test frame measures what AE left open.
-            warmUp(camera, session, preview, longExposureMetering = true, stopWhenPinned = night) { meter ->
+            hold?.let { reportStage(it.estimate.opened(System.nanoTime())) }
+            warmUp(
+                camera, session, preview, longExposureMetering = true, stopWhenPinned = night, viewfinder = hold?.viewfinder,
+            ) { metered ->
+                val meter = if (night) keepViewfinderFocus(metered) else metered
+                testData?.run {
+                    metered.result?.let { result("metering ended", it) }
+                    event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance}")
+                    note("zoom $currentZoomRatio, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
+                    value("zoom", currentZoomRatio)
+                }
                 reportProgress(PROGRESS_METERED)
+                hold?.let { reportStage(it.estimate.metered(System.nanoTime())) }
                 val manual = supportsManualSensor(chars) && meter.exposureNs != null && meter.iso != null
 
                 fun request(plan: StackPlan?): CaptureRequest =
@@ -1010,6 +1165,10 @@ class Camera2Provider(
                             expected = if (stopped) minOf(plan.frames, STACK_EARLY_STOP_MIN_FRAMES) else plan.frames
                             digitalGain = plan.digitalGain
                             maxMergeGain = plan.maxMergeGain
+                            testData?.run {
+                                expectedFrames = expected
+                                event("burst planned: $plan")
+                            }
                             Log.i(
                                 TAG, "${kind.label}: metered ${meter.exposureNs}ns ISO ${meter.iso} boost ${meter.boost} -> " +
                                     "${plan.frames} x ${plan.exposureNs}ns (frame ${plan.frameDurationNs}ns) ISO ${plan.iso} " +
@@ -1017,9 +1176,8 @@ class Camera2Provider(
                             )
                         }
                         // The stream can be slower than the exposure at this size, and each frame is
-                        // aligned as it arrives (NightExposure.FRAME_PACE_NS): the countdown's first
-                        // estimate uses the slowest, so the measured pace rarely makes it longer.
-                        plannedFrameMs = maxOf(
+                        // aligned as it arrives (NightExposure.FRAME_PACE_NS).
+                        val plannedFrameMs = maxOf(
                             plan?.frameDurationNs ?: meter.exposureNs ?: 0L, minFrameDurationNs(chars, size),
                             NightExposure.FRAME_PACE_NS,
                         ) / 1_000_000
@@ -1035,12 +1193,24 @@ class Camera2Provider(
                             maybeFinish()
                             return
                         }
-                        reportStage(CaptureStage(CapturePhase.EXPOSING, remaining * plannedFrameMs))
+                        reportStage(
+                            hold?.estimate?.burst(System.nanoTime(), remaining, plannedFrameMs, received - NightExposure.UNALIGNED_FRAMES)
+                                ?: CaptureStage(CapturePhase.EXPOSING, remaining * plannedFrameMs, System.nanoTime())
+                        )
                         session.captureBurst(List(remaining) { request(plan) }, object : CameraCaptureSession.CaptureCallback() {
                             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                                testData?.result("burst frame", result)
                                 val ts = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
                                 if (firstTimestamp == 0L) {
                                     firstTimestamp = ts
+                                    // A lens may not reach the gain the camera lists: the merge may then
+                                    // brighten that much further, or the photo comes out darker than planned.
+                                    val share = if (night && plan != null) NightExposure.shortfall(plan.sensorAmount, deliveredAmount(result, plan)) else 1.0
+                                    if (share < 1.0) {
+                                        maxMergeGain = (maxMergeGain / share).toFloat()
+                                        Log.w(TAG, "Night: the camera delivered ${"%.2f".format(share)} of the planned exposure")
+                                        testData?.event("the camera delivered $share of the planned exposure")
+                                    }
                                     shotExif = exposureExif(result)
                                     val lens = result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID]
                                     Log.i(TAG, "${kind.label}: lens $lens, zoom $currentZoomRatio, $shotExif")
@@ -1082,7 +1252,11 @@ class Camera2Provider(
                         var wanted = 1.0
                         var next = plan
                         try {
-                            if (!stopped) wanted = NightExposure.brightenFor(lumaHistogram(image), evBias)
+                            if (!stopped) {
+                                val histogram = lumaHistogram(image)
+                                wanted = NightExposure.brightenFor(histogram, evBias)
+                                testData?.histogram("test frame $round", histogram)
+                            }
                             if (wanted >= NightExposure.PROBE_TOLERANCE) next = planNight(chars, meter, size, brighten * wanted)
                         } catch (e: Exception) {
                             Log.w(TAG, "Night: test frame not measured", e)
@@ -1092,14 +1266,24 @@ class Camera2Provider(
                             TAG, "Night: test frame $round (${plan.exposureNs}ns ISO ${plan.iso} boost ${plan.boost}) " +
                                 "wants x${"%.2f".format(wanted)} -> ${if (reshoot) "brighter" else "kept"}"
                         )
+                        testData?.event("test frame $round with $plan wants x$wanted, ${if (reshoot) "shot again" else "kept as frame 0"}")
                         if (reshoot) {
                             image.close()
-                            if (round < NIGHT_PROBE_ROUNDS) probe(next, brighten * wanted, round + 1) else burst(next)
+                            if (round < NIGHT_PROBE_ROUNDS) {
+                                hold?.let { reportStage(it.estimate.testRepeated(System.nanoTime())) }
+                                probe(next, brighten * wanted, round + 1)
+                            } else {
+                                burst(next)
+                            }
                         } else {
+                            testData?.run {
+                                expectedFrames = next.frames
+                                frame(image)
+                            }
                             stacker.addFrame(image) // closes the image
                             received++
                             // Same sensor settings as the kept frame; what is still missing goes to the merge.
-                            burst(plan.copy(digitalGain = next.digitalGain, frames = next.frames, maxMergeGain = next.maxMergeGain))
+                            burst(plan.copy(digitalGain = next.digitalGain, frames = next.frames, maxMergeGain = next.maxMergeGain, burstNs = next.burstNs))
                         }
                     }
                     val lost = {
@@ -1110,6 +1294,10 @@ class Camera2Provider(
                     }
                     try {
                         session.capture(request(plan), object : CameraCaptureSession.CaptureCallback() {
+                            override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                                testData?.result("test frame $round", result)
+                            }
+
                             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                                 if (!f.wasImageCaptured()) lost()
                             }
@@ -1176,6 +1364,14 @@ class Camera2Provider(
             ?: Size(640, 480)
     }
 
+    /** What the camera says it exposed a frame with (ns x ISO, boost included), null if it doesn't. */
+    private fun deliveredAmount(result: CaptureResult, plan: StackPlan): Double? {
+        val exposure = result[CaptureResult.SENSOR_EXPOSURE_TIME] ?: return null
+        val iso = result[CaptureResult.SENSOR_SENSITIVITY] ?: return null
+        val boost = if (plan.boost == null) 100 else result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: return null
+        return exposure.toDouble() * iso * boost / 100.0
+    }
+
     /** What one frame of a stack was shot with, as EXIF attributes for the merged photo. */
     private fun exposureExif(result: CaptureResult): Map<String, String> = buildMap {
         result[CaptureResult.SENSOR_EXPOSURE_TIME]?.let(ExposureExif::seconds)?.let { put("ExposureTime", it) }
@@ -1207,42 +1403,52 @@ class Camera2Provider(
 
     /**
      * Zoom Enhance's burst (multi-frame super-resolution, see [ZoomBurst]): meters on an
-     * offscreen surface like the stacks, then shoots [ZoomBurst.FRAMES] short YUV frames of the
-     * zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
+     * offscreen surface like the stacks, then shoots one full-size JPEG with the camera's own
+     * processing (the photo that is saved) and right after it [ZoomBurst.FRAMES] short YUV frames
+     * of the zoomed crop (stream about the merge grid, [ZoomBurst.plan]) with AE, AF and AWB locked,
      * ISP noise reduction minimal and sharpening off (the merge sharpens once), and streams them
-     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger once every
-     * frame has arrived or been lost, after the camera is closed; the caller finishes the merge
-     * and saves (it owns the merger then). [digitalZoom] is the zoom past the lens stop.
+     * into a [ZoomBurstMerger] on the camera thread. [onCaptured] gets the merger and the JPEG
+     * once every frame has arrived or been lost, after the camera is closed; the caller finishes
+     * the merge and saves (it owns the merger then). Without the JPEG the burst fails.
+     * [digitalZoom] is the zoom past the lens stop.
      */
-    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger) -> Unit, onError: (Exception) -> Unit) {
+    fun captureZoomBurst(digitalZoom: Float, onCaptured: (ZoomBurstMerger, ByteArray) -> Unit, onError: (Exception) -> Unit) {
         // Set on the camera thread before the first frame; handed over only on success.
         var merger: ZoomBurstMerger? = null
+        var photo: ByteArray? = null
         runCapture(
             onSuccess = {
                 val m = merger
-                if (m != null) onCaptured(m) else onError(Exception("Zoom burst produced no merge"))
+                val p = photo
+                if (m != null && p != null) {
+                    onCaptured(m, p)
+                } else {
+                    m?.release()
+                    onError(Exception("Zoom burst produced no photo"))
+                }
             },
             onError = { e ->
                 merger?.release()
                 onError(e)
             },
-        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, ok, err) }
+        ) { camera, ok, err -> zoomBurst(camera, digitalZoom, { merger = it }, { photo = it }, ok, err) }
     }
 
     private fun zoomBurst(
         camera: CameraDevice,
         digitalZoom: Float,
         onMerger: (ZoomBurstMerger) -> Unit,
+        onPhoto: (ByteArray) -> Unit,
         onSuccess: (String) -> Unit,
         onError: (Exception) -> Unit,
     ) {
         val chars = characteristics(camera)
-        // The photo is what a 12 MP Camera2 still would be; the stream only needs the crop's detail.
-        val photo = pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS)
+        // The photo is an ordinary 12 MP still; the burst stream only needs the crop's detail.
+        val photo = pickSize(chars, ImageFormat.JPEG, MAX_NIGHT_PIXELS)
         val cameraMaxZoom = chars[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]?.upper ?: currentZoomRatio
         val plan = ZoomBurst.plan(photo.width, photo.height, digitalZoom, currentZoomRatio, cameraMaxZoom)
         val size = pickSize(chars, ImageFormat.YUV_420_888, plan.streamMaxPixels)
-        val merger = ZoomBurstMerger(plan, photo.width, photo.height, outputRotation(chars), photoAspect())
+        val merger = ZoomBurstMerger(plan, outputRotation(chars), photoAspect())
         if (!merger.isValid) {
             onError(Exception("Zoom burst: merge not available"))
             return
@@ -1252,11 +1458,15 @@ class Camera2Provider(
         var received = 0
         var dropped = 0
         var done = false
+        var photoDone = false
         val expected = plan.frames
+        val tap = tapMetering(chars)
         val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+        val photoReader = ImageReader.newInstance(photo.width, photo.height, ImageFormat.JPEG, 1)
         val (texture, warmup) = createWarmupSurface(chars)
         val cleanup = {
             reader.close()
+            photoReader.close()
             warmup.release()
             texture.release()
         }
@@ -1268,10 +1478,10 @@ class Camera2Provider(
             }
         }
         val maybeFinish = finish@{
-            if (done || received + dropped < expected) return@finish
+            if (done || !photoDone || received + dropped < expected) return@finish
             done = true
             cleanup()
-            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}")
+            Log.i(TAG, "Zoom burst: $received frames ($dropped lost) at ${size.width}x${size.height} -> grid ${plan.gridWidth}x${plan.gridHeight}, photo ${photo.width}x${photo.height}")
             if (received == 0) onError(Exception("Zoom burst: every frame was lost")) else onSuccess("")
         }
         reader.setOnImageAvailableListener({ r ->
@@ -1284,12 +1494,20 @@ class Camera2Provider(
             reportProgress(PROGRESS_METERED + (STACK_PROGRESS_FRAMES_END - PROGRESS_METERED) * (received + dropped) / expected)
             maybeFinish()
         }, backgroundHandler)
-        // runCapture's own timeout closes the camera; this frees the reader too (posted later, runs second).
+        photoReader.setOnImageAvailableListener({ r ->
+            val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
+            val bytes = image.use { ByteArray(it.planes[0].buffer.remaining()).also { b -> it.planes[0].buffer.get(b) } }
+            if (done) return@setOnImageAvailableListener
+            onPhoto(bytes)
+            photoDone = true
+            maybeFinish()
+        }, backgroundHandler)
+        // runCapture's own timeout closes the camera; this frees the readers too (posted later, runs second).
         backgroundHandler?.postDelayed({ fail(java.util.concurrent.TimeoutException("Zoom burst timed out")) }, CAPTURE_TIMEOUT_MS)
 
         try {
             createSession(
-                camera, listOf(warmup, reader.surface),
+                camera, listOf(warmup, reader.surface, photoReader.surface),
                 onConfigured = { session ->
                     warmUp(camera, session, warmup) { meter ->
                         reportProgress(PROGRESS_METERED)
@@ -1321,16 +1539,28 @@ class Camera2Provider(
                                 set(CaptureRequest.CONTROL_AWB_LOCK, true)
                                 if (stackPlan != null) applyStackExposure(this, stackPlan, meter) else set(CaptureRequest.CONTROL_AE_LOCK, true)
                             }.build()
-                            session.captureBurst(List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
+                            // First, closest to the shutter press: what a single photo would be.
+                            val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                                addTarget(photoReader.surface)
+                                applyCommon(this)
+                                set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                                tap?.let { applyTapMetering(this, chars, it) }
+                                lockedFocus(chars)?.let { applyLockedFocus(this, it) }
+                            }.build()
+                            session.captureBurst(listOf(still) + List(expected) { request }, object : CameraCaptureSession.CaptureCallback() {
                                 override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
                                     // A captured image still arrives at the reader; otherwise count it lost.
-                                    if (!f.wasImageCaptured()) {
-                                        dropped++
-                                        maybeFinish()
+                                    if (f.wasImageCaptured()) return
+                                    if (r === still) {
+                                        fail(Exception("Zoom burst: the photo failed (${f.reason})"))
+                                        return
                                     }
+                                    dropped++
+                                    maybeFinish()
                                 }
 
                                 override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest, target: Surface, frameNumber: Long) {
+                                    if (target == photoReader.surface) fail(Exception("Zoom burst: the photo was lost"))
                                     if (target != reader.surface) return
                                     dropped++
                                     maybeFinish()
@@ -1357,8 +1587,12 @@ class Camera2Provider(
         val size = pickSize(chars, ImageFormat.JPEG, MAX_HDR_PIXELS)
         val rotation = outputRotation(chars)
         val location = locationProvider()
+        // Short of memory: the frames are merged at the size of the fallback below, right away.
+        val light = currentPrefs.limits.hdr == FeatureLevel.LIGHT
         // Frames by bracket index, so a missing one can't shift the order fusion expects.
         val frames = arrayOfNulls<Bitmap>(HDR_EV_STOPS.size)
+        // The JPEG of a frame there was no memory to decode, and its bracket index.
+        var spare: Pair<Int, ByteArray>? = null
         // Brackets accounted for: images that arrived plus frames reported lost.
         var received = 0
         // Merging runs once: when every bracket is accounted for, or from the watchdog with
@@ -1382,15 +1616,25 @@ class Camera2Provider(
             val got = frames.filterNotNull()
             Log.i(TAG, "HDR: merging ${got.size}/${HDR_EV_STOPS.size} frames ($why)")
             try {
-                val fused = when (HdrBracket.mergeFor(got.size)) {
-                    HdrBracket.Merge.FUSE -> fuseWithFallback(got)
-                    HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
-                    HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                val uri = if (HdrBracket.preferSpare(got.size, spare?.first, HDR_EV_STOPS.size)) {
+                    Log.w(TAG, "HDR: no memory to merge; saving one frame as the camera made it")
+                    mediaSaver.saveCameraJpeg(java.nio.ByteBuffer.wrap(spare!!.second), "HDR", location, rotation)
+                } else try {
+                    val fused = when (HdrBracket.mergeFor(got.size)) {
+                        HdrBracket.Merge.FUSE -> fuseWithFallback(got)
+                        HdrBracket.Merge.SINGLE -> got[0].copy(Bitmap.Config.ARGB_8888, true)
+                        HdrBracket.Merge.NONE -> throw Exception("HDR: the camera returned no frames")
+                    }
+                    reportProgress(PROGRESS_MERGED)
+                    val upright = finishBitmap(rotate(fused, rotation), chars)
+                    mediaSaver.saveJpeg(upright, "HDR", location).also { upright.recycle() }
+                } catch (e: OutOfMemoryError) {
+                    // The normal exposure needs no more memory: it is turned by its EXIF tag.
+                    Log.e(TAG, "HDR: out of memory; saving the normal exposure only", e)
+                    val keep = got[HdrBracket.fallbackFrameIndex(got.size)]
+                    got.forEach { if (it !== keep) it.recycle() }
+                    mediaSaver.saveJpeg(keep, "HDR", location, rotationDegrees = rotation)
                 }
-                reportProgress(PROGRESS_MERGED)
-                val upright = finishBitmap(rotate(fused, rotation), chars)
-                val uri = mediaSaver.saveJpeg(upright, "HDR", location)
-                upright.recycle()
                 if (uri != null) {
                     reportProgress(1f)
                     onSuccess(uri.toString())
@@ -1412,7 +1656,17 @@ class Camera2Provider(
 
         reader.setOnImageAvailableListener({ r ->
             val image = r.acquireNextImage() ?: return@setOnImageAvailableListener
-            val bitmap = image.use { decodeJpeg(it) }?.also { if (p3) ImageTags.tag(it, ImageTags.displayP3) }
+            val bitmap = image.use {
+                try {
+                    decodeJpeg(it)?.let { b -> if (light) shrinkForMerge(b) else b }?.also { b -> if (p3) ImageTags.tag(b, ImageTags.displayP3) }
+                } catch (e: OutOfMemoryError) {
+                    Log.e(TAG, "HDR: no memory to decode frame $received", e)
+                    if (HdrBracket.keepAsSpare(received, spare?.first, HDR_EV_STOPS.size)) {
+                        spare = jpegBytes(it)?.let { jpeg -> received to jpeg }
+                    }
+                    null
+                }
+            }
             if (finished.get()) {
                 bitmap?.recycle()
                 return@setOnImageAvailableListener
@@ -1489,14 +1743,14 @@ class Camera2Provider(
      */
     private fun fuseWithFallback(frames: List<Bitmap>): Bitmap {
         val start = System.currentTimeMillis()
-        processor.fuseHdrFrames(frames)?.let {
+        fuseOrNull(frames)?.let {
             Log.i(TAG, "HDR: fused at full size in ${System.currentTimeMillis() - start} ms")
             return it
         }
         HdrBracket.fallbackSize(frames[0].width, frames[0].height)?.let { (w, h) ->
             val small = frames.map { Bitmap.createScaledBitmap(it, w, h, true) }
             try {
-                processor.fuseHdrFrames(small)?.let {
+                fuseOrNull(small)?.let {
                     Log.w(TAG, "HDR: full-size fusion failed; fused at ${w}x$h in ${System.currentTimeMillis() - start} ms")
                     return it
                 }
@@ -1506,6 +1760,19 @@ class Camera2Provider(
         }
         Log.w(TAG, "HDR: fusion failed; saving the normal exposure only")
         return frames[HdrBracket.fallbackFrameIndex(frames.size)].copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** A bracket frame at about [HdrBracket.FALLBACK_PIXELS] (or itself when it isn't larger). */
+    private fun shrinkForMerge(frame: Bitmap): Bitmap {
+        val (w, h) = HdrBracket.fallbackSize(frame.width, frame.height) ?: return frame
+        return Bitmap.createScaledBitmap(frame, w, h, true).also { if (it !== frame) frame.recycle() }
+    }
+
+    private fun fuseOrNull(frames: List<Bitmap>): Bitmap? = try {
+        processor.fuseHdrFrames(frames)
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "HDR: no memory to fuse ${frames[0].width}x${frames[0].height}", e)
+        null
     }
 
     /** Sets a manual exposure [ev] stops away from the metered exposure. */
@@ -1734,6 +2001,14 @@ class Camera2Provider(
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inMutable = false
         })?.let { ImageTags.normalizeDecoded(it) }
+    }
+
+    /** A camera JPEG's bytes, or null when there isn't even room for those. */
+    private fun jpegBytes(image: Image): ByteArray? = try {
+        val buffer = image.planes[0].buffer.duplicate().apply { rewind() }
+        ByteArray(buffer.remaining()).also { buffer.get(it) }
+    } catch (e: OutOfMemoryError) {
+        null
     }
 
     private fun rotate(bitmap: Bitmap, degrees: Int): Bitmap {
@@ -1983,12 +2258,19 @@ class Camera2Provider(
     }
 
     /** Stabilization for a Camera2 recording, as set and as the camera supports it (VideoStabilizationPolicy). */
-    private fun videoStabilizationMode(chars: CameraCharacteristics, what: String): Int {
-        val available = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
-        val setting = currentPrefs.videoStabilization
-        val mode = com.fearmikey.camera.domain.model.VideoStabilizationPolicy.camera2Mode(setting, available, android.os.Build.VERSION.SDK_INT)
-        Log.i(TAG, "$what: " + com.fearmikey.camera.domain.model.VideoStabilizationPolicy.describe(setting, available, mode))
-        return mode
+    private fun applyVideoStabilization(builder: CaptureRequest.Builder, chars: CameraCharacteristics, what: String, forZoom: Boolean = false) {
+        val electronic = chars[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES]
+        val optical = chars[CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION]
+        val zoom = currentZoomRatio * (LensSelectors.labelScaleOf(currentCameraSelector) ?: 1f)
+        val chosen = currentPrefs.videoStabilization
+        val setting = if (!forZoom) chosen else {
+            VideoStabilizationPolicy.forZoom(chosen, zoom, false, electronic, guaranteedSize = true)
+        }
+        val choice = VideoStabilizationPolicy.choose(setting, electronic, optical, android.os.Build.VERSION.SDK_INT)
+        val why = if (setting != chosen) " (set to Standard, Strong for a zoom of ${zoom}x)" else ""
+        Log.i(TAG, "$what: " + VideoStabilizationPolicy.describe(setting.name, electronic, optical, choice) + why)
+        builder[CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE] = choice.videoMode
+        choice.opticalMode?.let { builder[CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE] = it }
     }
 
     /**
@@ -2021,7 +2303,7 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Time-lapse"))
+                    applyVideoStabilization(this, chars, "Time-lapse")
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }
@@ -2078,7 +2360,11 @@ class Camera2Provider(
                     applyCommon(this)
                     applyTorch(this, chars)
                     set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                    set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabilizationMode(chars, "Lens video"))
+                    // The session is new and the zoom fixed: Strong for far zoom needs no switch here.
+                    applyVideoStabilization(
+                        this, chars, "Lens video",
+                        forZoom = size.width <= LensVideo.FHD_WIDTH && video.encoderFps <= 30,
+                    )
                 }.build()
                 session.setRepeatingRequest(request, null, backgroundHandler)
             }
@@ -2409,6 +2695,11 @@ class Camera2Provider(
         lockedFocusDistance = distance
     }
 
+    /** Where the viewfinder was in focus last: used by Night when its own autofocus finds nothing (NightFocus). */
+    fun setViewfinderFocus(focus: NightFocus.Reading?) {
+        viewfinderFocus = focus
+    }
+
     override fun cancelFocus() {
         focusPoint = null
         lockedFocusDistance = null
@@ -2497,9 +2788,8 @@ class Camera2Provider(
     private companion object {
         const val TAG = "Camera2Provider"
         // Night's exposure and frame count rules are in domain/model/NightExposure.kt.
-        const val NIGHT_PROBE_ROUNDS = 2 // test frames before the burst, at most
+        const val NIGHT_PROBE_ROUNDS = 3 // test frames before the burst, at most
         const val PROBE_SAMPLE_STEP = 8 // luma histogram: every 8th pixel each way
-        const val AE_PINNED_FRAMES = 6 // metering: AE values unchanged this long are final
         const val STACK_EARLY_STOP_MIN_FRAMES = 3 // finishCaptureEarly still merges at least this many
         const val LONG_EXPOSURE_FRAMES_MIN = 16
         const val LONG_EXPOSURE_FRAMES_MAX = 32

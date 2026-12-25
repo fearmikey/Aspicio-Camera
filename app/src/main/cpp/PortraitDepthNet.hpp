@@ -21,6 +21,14 @@ namespace portrait {
 // leaving any previously loaded sessions in place, when it cannot be loaded.
 bool loadDepthModel(const char* data, size_t size);
 
+// Only one of the two. Each keeps its own copy of the weights (roughly 150 to 200 MB with the
+// memory its runs need), so the app opens each when it is first used.
+bool loadCaptureDepthModel(const char* data, size_t size);
+bool loadPreviewDepthModel(const char* data, size_t size);
+
+// Frees both sessions, after any run in progress.
+void unloadDepthModel();
+
 bool depthModelLoaded();
 
 // Relative inverse depth of an RGBA (CV_8UC4) image at the network's own resolution (CV_32F):

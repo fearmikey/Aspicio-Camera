@@ -8,7 +8,8 @@
 // A photo zoomed past a lens holds less detail than its pixel count: the camera stretched a
 // crop of the sensor to full size. enhance() shrinks it back to (at most) that detail, lets
 // the network rebuild it 4x larger, cuts the rims the network draws past the input's local
-// range (the halo limiter), and resizes the result to the photo's size.
+// range (the halo limiter), resizes the result to the photo's size and puts the photo's own
+// detail back under what the network added (keepDetail).
 //
 // Speed: each session is built for one denoise value (OnnxPin.cpp turns that input into a
 // constant, so ONNX Runtime folds the blend into plain weights), which lets ONNX Runtime's
@@ -73,6 +74,10 @@ struct Finish {
     int window = 5;
     float floor = 0.01f;
     bool enabled = true;
+    // Keeps the photo's own detail: everything coarser than a Gaussian of this sigma (output
+    // pixels) comes from the photo, and only what is finer from the network (0 = off). The
+    // network redraws its whole input, also what was sharp and right before (keepDetail()).
+    float keepSigma = 0.f;
 };
 
 struct Stats {
@@ -112,6 +117,10 @@ TileGrid planTiles(int width, int height, int maxTile, bool fixed);
 // pixels [guide] (CV_32FC3, 0..1: the tile's input area plus kGuideBorder pixels of context
 // on every side).
 void limitHalos(const cv::Mat& guide, const Finish& finish, cv::Mat& out);
+
+// [out] (CV_8UC3) += the part of [photo] - [out] that is coarser than [sigma] pixels; [photo]
+// (CV_8UC4) is resized to [out]'s size if it differs.
+void keepDetail(const cv::Mat& photo, float sigma, cv::Mat& out);
 constexpr int kGuideBorder = 3;
 
 }  // namespace zoom

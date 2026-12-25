@@ -9,11 +9,12 @@ find_package(OpenCV REQUIRED CONFIG)
 add_library(panorama_engine SHARED
         HandLandmarks.cpp
         HdrFusion.cpp
-        NightMerge.cpp NightAlign.cpp NightDenoise.cpp
+        NightPipeline.cpp NightMerge.cpp NightAlign.cpp NightDenoise.cpp
         OnnxPin.cpp
         PalmDetector.cpp
         PalmHeuristic.cpp
         PanoramaEngine.cpp
+        PictureMotion.cpp
         PortraitDepthNet.cpp
         PortraitEngine.cpp
         PortraitSegNet.cpp

@@ -6,6 +6,11 @@ set(CPP ${CMAKE_CURRENT_SOURCE_DIR}/../../app/src/main/cpp)
 add_executable(night_harness main.cpp ${CPP}/NightMerge.cpp ${CPP}/NightAlign.cpp ${CPP}/NightDenoise.cpp)
 target_include_directories(night_harness PRIVATE ${CPP})
 target_link_libraries(night_harness ${OpenCV_LIBS})
-add_executable(night_checks checks.cpp ${CPP}/NightAlign.cpp ${CPP}/NightDenoise.cpp ${CPP}/YuvDecode.cpp)
+add_executable(night_checks checks.cpp ${CPP}/NightPipeline.cpp ${CPP}/NightMerge.cpp ${CPP}/NightAlign.cpp ${CPP}/NightDenoise.cpp ${CPP}/YuvDecode.cpp)
 target_include_directories(night_checks PRIVATE ${CPP})
 target_link_libraries(night_checks ${OpenCV_LIBS})
+# Replays a burst recorded on a phone (replay.py).
+add_executable(night_replay replay.cpp ${CPP}/NightPipeline.cpp ${CPP}/NightMerge.cpp ${CPP}/NightAlign.cpp
+               ${CPP}/NightDenoise.cpp ${CPP}/YuvDecode.cpp)
+target_include_directories(night_replay PRIVATE ${CPP})
+target_link_libraries(night_replay ${OpenCV_LIBS})

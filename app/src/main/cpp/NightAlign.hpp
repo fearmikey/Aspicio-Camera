@@ -9,8 +9,10 @@
 
 namespace night {
 
-/** Largest shift that is searched, as a share of the frame's longer side. */
+/** Largest shift that is searched at 1x, as a share of the frame's longer side... */
 constexpr double kMaxShiftShare = 0.05;
+/** ...and zoomed in, where the same movement of the hand moves the picture further. */
+constexpr double kMaxZoomedShiftShare = 0.12;
 /** Largest turn that is searched, in degrees. */
 constexpr double kMaxTurnDegrees = 2.0;
 
@@ -32,11 +34,15 @@ struct Motion {
 // The reference frame, prepared once per burst from its 1/4-scale luma (CV_8UC1).
 class Aligner {
 public:
+    explicit Aligner(double zoom = 1.0);
     void setReference(const cv::Mat& small);
     // Motion (in pixels of [small], sub-pixel) that moves [small] onto the reference.
     Motion align(const cv::Mat& small) const;
+    /** Largest shift that is searched, as a share of the frame's longer side. */
+    double maxShiftShare() const { return maxShiftShare_; }
 
 private:
+    double maxShiftShare_;
     std::vector<cv::Mat> ref_;  // finest first
 };
 

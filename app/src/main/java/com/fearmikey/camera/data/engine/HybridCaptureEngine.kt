@@ -2,6 +2,7 @@ package com.fearmikey.camera.data.engine
 
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
@@ -97,11 +98,6 @@ class HybridCaptureEngine(
             if (shot != null) captureZoomBurst(shot, saved, onError) else cameraXProvider.capturePhoto(saved, onError)
             return
         }
-        // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
-        camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
-        // Release the device for direct Camera2 access, then always restore CameraX. The restart
-        // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
-        cameraXProvider.unbind()
         val done: (String) -> Unit = { uri ->
             onMain {
                 cameraXProvider.restore()
@@ -114,8 +110,46 @@ class HybridCaptureEngine(
                 onError(error)
             }
         }
-        camera2Provider.capture(pipeline, done, failed)
+        val start = {
+            // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
+            camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
+            // Night's own autofocus may find nothing in the dark: then the viewfinder's focus counts.
+            camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
+            // Release the device for direct Camera2 access, then always restore CameraX. The restart
+            // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
+            cameraXProvider.unbind()
+            camera2Provider.capture(pipeline, done, failed)
+        }
+        // The countdown answers the touch, so its first frame goes ahead of the work on the camera.
+        if (pipeline.showsHoldStillUi) afterNextFrame(start) { onError(Exception("Camera closed")) } else start()
     }
+
+    /** Ends [afterNextFrame]'s wait without running it (the camera is being let go of). */
+    private var cancelWaiting: (() -> Unit)? = null
+
+    /** Runs [block] once what the UI has just changed is on its way to the display, 100 ms from now at the latest. */
+    private fun afterNextFrame(block: () -> Unit, onCanceled: () -> Unit) {
+        var waiting = true
+        val run = Runnable {
+            if (waiting) {
+                waiting = false
+                cancelWaiting = null
+                block()
+            }
+        }
+        cancelWaiting = {
+            waiting = false
+            cancelWaiting = null
+            onCanceled()
+        }
+        val choreographer = Choreographer.getInstance()
+        // The new state reaches the UI in this frame or the next one, and is drawn at its end.
+        choreographer.postFrameCallback { choreographer.postFrameCallback { mainHandler.post(run) } }
+        mainHandler.postDelayed(run, FIRST_FRAME_TIMEOUT_MS)
+    }
+
+    override fun expectHold(touchNs: Long): com.fearmikey.camera.domain.model.CaptureStage? =
+        camera2Provider.expectHold(touchNs, cameraXProvider.viewfinderMetered, cameraXProvider.viewfinderLens)
 
     /**
      * Underwater mode on a camera that can't do it itself (CaptureEngine.underwaterInCamera):
@@ -155,11 +189,11 @@ class HybridCaptureEngine(
         cameraXProvider.unbind()
         camera2Provider.captureZoomBurst(
             shot.digitalZoom,
-            onCaptured = { merger ->
+            onCaptured = { merger, photo ->
                 onMain {
                     zoomBurstFailures = 0
                     cameraXProvider.restore()
-                    cameraXProvider.finishZoomBurst(merger, shot, onSuccess, onError)
+                    cameraXProvider.finishZoomBurst(merger, photo, shot, onSuccess, onError)
                 }
             },
             onError = { error ->
@@ -182,6 +216,7 @@ class HybridCaptureEngine(
     }
 
     override fun unbind() {
+        cancelWaiting?.invoke()
         cameraXProvider.unbind()
         camera2Provider.unbind()
         slowMoActive = false
@@ -273,6 +308,7 @@ class HybridCaptureEngine(
     override fun getSlowMotionFrameRates(): List<Int> = camera2Provider.getSlowMotionFrameRates()
 
     override fun deliveredFrames(): Long = cameraXProvider.deliveredFrames()
+    override val recordingCrop get() = cameraXProvider.recordingCrop
 
     override fun pauseVideo() {
         if (slowMoActive) camera2Provider.pauseVideo() else cameraXProvider.pauseVideo()
@@ -308,6 +344,8 @@ class HybridCaptureEngine(
         cameraXProvider.setProMode(enabled)
         camera2Provider.setProMode(enabled)
     }
+
+    override fun setZoomMoving(moving: Boolean) = cameraXProvider.setZoomMoving(moving)
 
     override fun setZoom(ratio: Float) {
         cameraXProvider.setZoom(ratio)
@@ -437,4 +475,8 @@ class HybridCaptureEngine(
 
     override fun saveDocument(page: android.graphics.Bitmap, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) =
         cameraXProvider.saveDocument(page, onSuccess, onError)
+
+    private companion object {
+        const val FIRST_FRAME_TIMEOUT_MS = 100L
+    }
 }
