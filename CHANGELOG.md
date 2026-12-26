@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - Night: the area around a small lit part of a black, very noisy picture is no longer brightened into colored specks.
 - Night: edges such as picture frames and door frames are smooth instead of ragged and speckled, and photos with enough light keep more fine detail because the camera's own noise reduction is off for them.
 - Night zoomed in: the white balance is no longer kept from the first moments after the phone changes lenses.
+- Night: a black object in front of a pale wall, such as a picture frame zoomed in, no longer makes the whole photo too dark, and black stays black instead of gray in brighter rooms.
 - Night zoomed in past a telephoto (5x and up on most phones): the photo is taken with the same lens the viewfinder shows. In the dark the phone uses its main camera there, but the photo switched to the telephoto with the main camera's colors and focus, and came out orange and blurry.
 - Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
 

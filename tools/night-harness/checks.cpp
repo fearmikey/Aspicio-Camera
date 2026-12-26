@@ -257,6 +257,24 @@ void checkDarkBurst() {
     check(weight < 0.3, "a lit thing that moved is not merged (weight " + std::to_string(weight) + ")");
 }
 
+// A pale wall with a black picture frame, zoomed in: the frame must not decide how bright the wall gets, and
+// comes out black, also when the wall is bright already.
+void checkBlackFrame() {
+    constexpr int kFrames = 8;
+    for (const int wall : {116, 172}) {
+        const int black = wall == 116 ? 6 : 34;
+        cv::Mat scene(kDarkH, kDarkW, CV_8UC3, cv::Scalar::all(wall)), sum, out;
+        cv::rectangle(scene, {0, 0, kDarkW * 18 / 100, kDarkH}, cv::Scalar::all(black), cv::FILLED);
+        scene.convertTo(sum, CV_16UC3, kFrames);
+        night::Log log;
+        night::nightToneMap(sum, kFrames, 1.0, 32.0, night::NoiseCurve{}, out, log);
+        const double wallOut = cv::mean(out(cv::Rect(kDarkW / 2, 200, 400, 400)))[0], blackOut = cv::mean(out(cv::Rect(100, 200, 200, 400)))[0];
+        const std::string is = " (wall " + std::to_string(wallOut) + ", black " + std::to_string(blackOut) + ")";
+        if (wall == 116) check(wallOut > 130 && wallOut < 160, "black frame: a dim wall is brightened" + is);
+        else check(std::abs(wallOut - wall) < 6 && blackOut < 24, "black frame: a bright wall stays, black is black" + is);
+    }
+}
+
 // A dim room as auto-exposure hands it over: a gray wall, a lamp and a shadow that light in the lens
 // keeps from being black. Its noise comes in blotches. The first frame (the test frame) has more of it.
 void checkDimRoom() {
@@ -357,6 +375,7 @@ int main() {
     checkMove();
     checkDarkBurst();
     checkDimRoom();
+    checkBlackFrame();
     std::printf("%d failed\n", failures);
     return failures ? 1 : 0;
 }

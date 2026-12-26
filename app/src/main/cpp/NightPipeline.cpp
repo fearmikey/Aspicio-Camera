@@ -43,7 +43,12 @@ constexpr double kNightLookFull = 0.085;
 constexpr double kNightLookNone = 0.13;
 constexpr double kNightFlatFull = 1.7;
 constexpr double kNightFlatNone = 2.2;
-constexpr double kNightExposedMaxBlack = 0.0125;  // most of the black point such frames get
+constexpr double kNightExposedMaxBlack = 0.0125;  // most of the black point such frames get, brighter flat ones too
+// A black object before a pale wall (a picture frame, zoomed in) pulls the log-average down although most of the
+// frame is the wall: with its median this many stops above the log-average, the median says how bright it gets.
+constexpr double kNightWallFromStops = 0.5;
+constexpr double kNightWallFullStops = 1.1;
+constexpr double kNightWallTarget = 0.30;
 constexpr double kNightMaxGain = 32.0;     // brightening cap (5 EV), incl. the capture plan's shortfall
 constexpr double kNightBlackPercentile = 0.005;
 constexpr double kNightMaxBlack = 0.02;    // black point never above this...
@@ -159,7 +164,7 @@ void finishRgb16(cv::Mat& rgb16, const FinishParams& params, cv::Mat& rgbOut, Lo
         }
         // The color blotches come from the same frames: they go where the luma's do.
         if (params.noise.valid) strength = std::max(strength, params.noise.blotches(params.noise.typical));
-        if (strength >= 1.0) chromaScale = std::max(chromaScale, 4);
+        if (strength >= 0.5) chromaScale = std::max(chromaScale, 4);
     }
     const bool saturate = std::abs(params.saturation - 1.0) > 1e-3;
     for (int c = 1; c <= 2; ++c) {
@@ -362,6 +367,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     std::vector<float> rawLum(count);
     for (size_t i = 0; i < count; ++i) rawLum[i] = static_cast<float>(kLumWeight[0] * lin[0][i] + kLumWeight[1] * lin[1][i] + kLumWeight[2] * lin[2][i]);
     const double highStops = std::log2(std::max(percentile(rawLum, kNightHighPercentile), 1e-4) / rawLogAvg);
+    const double middle = percentile(rawLum, 0.5);
     const double litShare = percentile(std::move(rawLum), kNightPeakPercentile) / std::max(rawLogAvg, 1e-4);
     const double sparse = (1.0 - smoothstepf(static_cast<float>(kSparseBlackLevel), static_cast<float>(kSparseMostLevel), static_cast<float>(rawLogAvg)))
         * smoothstepf(static_cast<float>(kSparseFromStops), static_cast<float>(kSparseFullStops), static_cast<float>(std::log2(std::max(litShare, 1.0))));
@@ -374,12 +380,16 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double key = kNightKey * std::pow(kNightExposedKey / kNightKey, exposed);
     const double flat = 1.0 - smoothstepf(static_cast<float>(kNightFlatFull), static_cast<float>(kNightFlatNone), static_cast<float>(highStops));
     const double leastLook = exposed * flat * (1.0 - rampOf(kNightLookFull, kNightLookNone));
+    // Black is as gray in a brighter frame, only contrast isn't needed there.
+    const double leastBlack = exposed * flat;
+    const double wall = leastBlack * smoothstepf(static_cast<float>(kNightWallFromStops), static_cast<float>(kNightWallFullStops),
+                                                 static_cast<float>(std::log2(std::max(middle, 1e-4) / rawLogAvg)));
     const double need = std::clamp(std::log2(kNightKey / rawLogAvg) / kNightFullLookStops, 0.0, 1.0);
     double black[3];
     for (int k = 0; k < 3; ++k) {
         const double channelLogAvg = std::exp(channelLogSum[k] / static_cast<double>(count));
         const double cap = std::max(std::min(kNightMaxBlack, blackShare * channelLogAvg) * need,
-                                    std::min(kNightExposedMaxBlack, blackShare * channelLogAvg) * leastLook);
+                                    std::min(kNightExposedMaxBlack, blackShare * channelLogAvg) * leastBlack);
         black[k] = std::clamp(percentile(lin[k], blackPercentile), 0.0, cap);
         if (sparse > 0.0 && noise.valid) {
             // Noise around the pedestal is cut off below it only, which would leave a haze again.
@@ -409,7 +419,8 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double peak = unclipped.size() * 100 >= count ? percentile(std::move(unclipped), kNightPeakPercentile) : 0.0;
     const double high = percentile(std::move(lum), kNightHighPercentile);
 
-    const double autoGain = std::min({key / std::max(logAvg, 1e-4), kNightHighTarget / std::max(high, 1e-4),
+    const double wallGain = std::pow(std::max(1.0, kNightWallTarget / std::max(middle, 1e-4) * logAvg / key), wall);
+    const double autoGain = std::min({key * wallGain / std::max(logAvg, 1e-4), kNightHighTarget / std::max(high, 1e-4),
                                       kNightPeakTarget / std::max(peak, 1e-4)});
     // `maxGain` (what the collected light supports) limits the automatic brightening, but never
     // the exposure the capture plan asked the merge to make up.
@@ -433,8 +444,8 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double look = lookFor(gain, leastLook);
     const double contrast = contrastFor(look);
     log.add("Night tone map: logAvg %.4f p90 %.4f p99 %.4f black %.4f/%.4f/%.4f gain limits %.2f..%.2f -> gain %.2f "
-         "contrast %.2f key %.3f",
-         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast, key);
+         "contrast %.2f key %.3f median %.3f wall %.2f",
+         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast, key, middle, wall);
 
     // --- 2. tone curve ---
     // Frame sum (exact; no intermediate rounding) -> linear light above black, x gain.
