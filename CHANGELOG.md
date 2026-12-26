@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
 - Night in near darkness, most of all at 10x: when the scene turns out darker than the viewfinder said, the photo gets the longer hold that such a dark scene is meant to have (still at most about 3.3 seconds). A 10x photo had collected only a tenth of a second of light.
 - Night: the area around a small lit part of a black, very noisy picture is no longer brightened into colored specks.
+- Night: edges such as picture frames and door frames are smooth instead of ragged and speckled, and photos with enough light keep more fine detail because the camera's own noise reduction is off for them.
+- Night zoomed in: the white balance is no longer kept from the first moments after the phone changes lenses.
 - Night zoomed in past a telephoto (5x and up on most phones): the photo is taken with the same lens the viewfinder shows. In the dark the phone uses its main camera there, but the photo switched to the telephoto with the main camera's colors and focus, and came out orange and blurry.
 - Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
 

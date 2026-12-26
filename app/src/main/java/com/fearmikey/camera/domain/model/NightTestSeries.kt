@@ -137,11 +137,13 @@ object NightTestSeries {
 
 /**
  * The last value from the lens in use: white balance gains and matrix fit only the sensor they were
- * computed for. Until it has settled on a new lens there is none, up to [PATIENCE] frames.
+ * computed for. Until it has settled on a new lens there is none, up to [PATIENCE] frames. The first [STALE]
+ * frames don't count: they can still carry the values and the verdict of the lens before.
  */
 class LensValue<T : Any> {
     private var lens: String? = null
     private var frames = 0
+    private var everSettled = false
     var value: T? = null
         private set
 
@@ -149,15 +151,19 @@ class LensValue<T : Any> {
         if (lens != this.lens) {
             this.lens = lens
             frames = 0
+            everSettled = false
             value = null
         }
         frames++
-        // One that never settles is as good after a second as it gets.
-        if (settled || (value == null && frames >= PATIENCE)) read()?.let { value = it }
+        if (frames <= STALE) return null
+        if (settled) everSettled = true
+        // One that never settles: the newest, which is nearer to the truth than the one after a second.
+        if (settled || (!everSettled && frames >= PATIENCE)) read()?.let { value = it }
         return value
     }
 
     companion object {
         const val PATIENCE = 30
+        const val STALE = 5
     }
 }

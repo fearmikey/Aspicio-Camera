@@ -233,6 +233,16 @@ void checkDarkBurst() {
         check(litSd[0] < 0.05 * litMean[0], name + "and smooth (" + std::to_string(litSd[0]) + ")");
         check(darkMean[0] < 6 && darkSd[0] < 2.5, name + "black stays black (" + std::to_string(darkMean[0]) + " +- " + std::to_string(darkSd[0]) + ")");
     }
+    // A dark picture frame on a wall, a quarter of a small pixel off after alignment: still the same.
+    cv::Mat wall(384, 512, CV_32F, cv::Scalar(100)), nudged, wallA, wallB;
+    cv::rectangle(wall, {150, 100, 200, 160}, cv::Scalar(5), 12);
+    cv::GaussianBlur(wall, wall, cv::Size(0, 0), 0.8);
+    cv::warpAffine(wall, nudged, cv::Matx23d(1, 0, 0.25, 0, 1, 0.25), wall.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    wall.convertTo(wallA, CV_8U);
+    nudged.convertTo(wallB, CV_8U);
+    double leastWeight = 0;
+    cv::minMaxLoc(night::matchWeights(wallA, wallB).weights, &leastWeight);
+    check(leastWeight > 0, "edges a quarter pixel off are merged (least weight " + std::to_string(leastWeight) + ")");
     // Something lit that moved must not pass for noise, even though nothing else is that bright.
     Burst still = darkBurst(1, 1, 0.0);
     cv::Mat a, b, moved;

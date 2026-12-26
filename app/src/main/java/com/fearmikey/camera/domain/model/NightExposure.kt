@@ -218,6 +218,9 @@ object NightExposure {
         return if (share < DELIVERED_AS_ASKED) share.coerceAtLeast(1.0 / MAX_MERGE_GAIN) else 1.0
     }
 
+    /** Whether [frames] at this [sensitivity] (ISO x boost) are clean once averaged, without the camera's noise reduction. */
+    fun averagesClean(sensitivity: Double, frames: Int): Boolean = frames >= 8 && sensitivity <= LONG_FRAME_ISO * 1.1
+
     /** Rounding and quantized gains stay well above this. */
     private const val DELIVERED_AS_ASKED = 0.85
 

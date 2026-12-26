@@ -173,6 +173,13 @@ class NightExposureTest {
     }
 
     @Test
+    fun cameraNoiseReduction_onlyWhereTheAverageIsNotCleanByItself() {
+        assertTrue(NightExposure.averagesClean(3200.0, 10))
+        assertTrue(!NightExposure.averagesClean(3200.0, 3))
+        assertTrue(!NightExposure.averagesClean(25_600.0, 12))
+    }
+
+    @Test
     fun withoutOis_longFramesStayShorter() {
         val noOis = limits.copy(hasOis = false, handheldMaxNs = 66_000_000L)
         val plan = plan(NightExposure.Metered(66_000_000L, 6400, 100), noOis, brighten = 16.0)

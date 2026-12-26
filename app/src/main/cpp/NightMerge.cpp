@@ -46,6 +46,9 @@ constexpr float kDifferencePerStructure = 2.6f;
 constexpr float kSpeckNoise = 4.0f;
 constexpr int kAround = 3 * kTile;
 constexpr float kSpeckAround = 1.3f;
+// Along an edge two frames also differ by its slope times what alignment leaves (in small pixels). Taken for
+// movement, edges came from the reference alone and stood out ragged from the smooth rest.
+constexpr float kEdgeShift = 0.35f;
 
 float quantile(std::vector<float>& v, double q) {
     auto at = v.begin() + static_cast<long>(static_cast<double>(v.size() - 1) * q);
@@ -108,6 +111,12 @@ Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
     cv::GaussianBlur(a, structure, cv::Size(0, 0), 1.5);
     cv::absdiff(a, structure, structure);
     cv::boxFilter(structure, structure, CV_32F, cv::Size(kTile, kTile));
+    cv::Mat slopeX, slopeY, slope, smooth;
+    cv::GaussianBlur(a, smooth, cv::Size(0, 0), 0.8);
+    cv::Sobel(smooth, slopeX, CV_32F, 1, 0, 3, 1.0 / 8);
+    cv::Sobel(smooth, slopeY, CV_32F, 0, 1, 3, 1.0 / 8);
+    cv::magnitude(slopeX, slopeY, slope);
+    cv::boxFilter(slope, slope, CV_32F, cv::Size(kTile, kTile));
     std::vector<float> differences[kLevelBins], structures[kLevelBins];
     const auto binOf = [](float v) {
         int i = 0;
@@ -140,13 +149,15 @@ Match matchWeights(const cv::Mat& refSmall, const cv::Mat& alignedSmall) {
         const auto* d = local.ptr<float>(r);
         const auto* l = level.ptr<float>(r);
         const auto* o = around.ptr<float>(r);
+        const auto* e = slope.ptr<float>(r);
         auto* w = match.weights.ptr<uint8_t>(r);
         for (int c = 0; c < local.cols; ++c) {
             // Full weight up to lo, none from hi, linear in between.
             const float n = tolerated[std::clamp(static_cast<int>(l[c]), 0, 255)];
             const float lo = static_cast<float>(kAcceptNoise) * n, hi = static_cast<float>(kRejectNoise) * n;
             const float differs = d[c] < kSpeckNoise * n ? std::min(d[c], kSpeckAround * o[c]) : d[c];
-            const float t = std::clamp((hi - differs) / (hi - lo), 0.f, 1.f);
+            const float moved = std::max(0.f, differs - kEdgeShift * e[c]);
+            const float t = std::clamp((hi - moved) / (hi - lo), 0.f, 1.f);
             w[c] = static_cast<uint8_t>(std::lround(t * kWeightOne));
             sum += t;
         }

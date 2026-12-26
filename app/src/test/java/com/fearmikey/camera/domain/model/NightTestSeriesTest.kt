@@ -85,14 +85,25 @@ class NightTestSeriesTest {
     @Test
     fun color_isForgottenWithTheLens() {
         val color = LensValue<String>()
+        // The first frames can still carry what belongs to the lens before, "settled" included.
+        fun changeTo(lens: String) = repeat(LensValue.STALE) { assertNull(color.update(lens, true) { "old" }) }
+        changeTo("2")
         assertEquals("a", color.update("2", true) { "a" })
         assertEquals("a", color.update("2", false) { "b" })
         // Zoomed in: the main lens's color doesn't fit the telephoto.
+        changeTo("4")
         assertNull(color.update("4", false) { "c" })
         assertEquals("d", color.update("4", true) { "d" })
-        assertNull(color.update("2", false) { "e" })
-        repeat(LensValue.PATIENCE - 2) { assertNull(color.update("2", false) { "f" }) }
-        assertEquals("g", color.update("2", false) { "g" })
-        assertEquals("g", color.update("2", false) { "h" })
+        repeat(LensValue.PATIENCE) { assertEquals("d", color.update("4", false) { "x" }) }
+    }
+
+    @Test
+    fun color_thatNeverSettlesIsTheNewest() {
+        val color = LensValue<String>()
+        repeat(LensValue.PATIENCE - 1) { assertNull(color.update("4", false) { "f" }) }
+        assertEquals("g", color.update("4", false) { "g" })
+        assertEquals("h", color.update("4", false) { "h" })
+        assertEquals("i", color.update("4", true) { "i" })
+        assertEquals("i", color.update("4", false) { "j" })
     }
 }

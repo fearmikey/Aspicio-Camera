@@ -1033,12 +1033,24 @@ class Camera2Provider(
      * smears fine texture, and may lower the frame rate (gaps in a long exposure).
      */
     private fun stackNoiseReduction(chars: CameraCharacteristics): Int {
+        // (Night with enough light has none at all: nightNoiseReduction.)
         val modes = chars[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES]
             ?: return CaptureRequest.NOISE_REDUCTION_MODE_FAST
         return listOf(
             CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL,
             CaptureRequest.NOISE_REDUCTION_MODE_FAST,
         ).firstOrNull { it in modes } ?: CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+    }
+
+    /**
+     * Noise reduction for a Night burst: off where the average of its frames is clean by itself. On the owner's
+     * phone even the lightest mode widened edges at 5x from 6.3 to 8.9 px and smeared stone walls.
+     */
+    private fun nightNoiseReduction(chars: CameraCharacteristics, plan: StackPlan?): Int {
+        val off = CaptureRequest.NOISE_REDUCTION_MODE_OFF
+        val offered = chars[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES]?.contains(off) == true
+        val iso = plan?.iso
+        return if (offered && iso != null && NightExposure.averagesClean(iso * (plan.boost ?: 100) / 100.0, plan.frames)) off else stackNoiseReduction(chars)
     }
 
     private fun captureStack(camera: CameraDevice, kind: StackKind, onSuccess: (String) -> Unit, onError: (Exception) -> Unit) {
@@ -1288,7 +1300,7 @@ class Camera2Provider(
                         addTarget(reader.surface)
                         if (isLive) addTarget(preview)
                         applyCommon(this)
-                        set(CaptureRequest.NOISE_REDUCTION_MODE, stackNoiseReduction(chars))
+                        set(CaptureRequest.NOISE_REDUCTION_MODE, if (night) nightNoiseReduction(chars, plan) else stackNoiseReduction(chars))
                         // Sharpening is done once, after the merge.
                         set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
                         if (hasOis(chars)) {
