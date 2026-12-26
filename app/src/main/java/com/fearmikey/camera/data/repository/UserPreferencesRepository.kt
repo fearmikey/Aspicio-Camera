@@ -78,6 +78,8 @@ class UserPreferencesRepository(private val context: Context) {
         val DEVICE_CHECK_DEVICE = stringPreferencesKey("device_check_device")
         /** Settings > Advanced > "What's new notifications" (see WhatsNewNotifier). */
         val WHATS_NEW_NOTIFICATIONS = booleanPreferencesKey("whats_new_notifications")
+        /** Debug builds: Settings > Advanced > "Save Night test data" (see NightTestData). */
+        val NIGHT_TEST_DATA = booleanPreferencesKey("night_test_data")
         /** Base versionCode of the last version that ran here (WhatsNew.decide); unset on a fresh install. */
         val LAST_SEEN_VERSION_CODE = intPreferencesKey("last_seen_version_code")
     }
@@ -181,6 +183,7 @@ class UserPreferencesRepository(private val context: Context) {
                     FeatureSupport.UNKNOWN
                 },
                 whatsNewNotifications = preferences[PreferencesKeys.WHATS_NEW_NOTIFICATIONS] ?: true,
+                nightTestData = preferences[PreferencesKeys.NIGHT_TEST_DATA] ?: false,
                 limits = limits.await(),
             )
         }
@@ -334,6 +337,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateVideoStabilization(mode: VideoStabilization) = put(PreferencesKeys.VIDEO_STABILIZATION_MODE, mode.name)
 
     suspend fun updateWhatsNewNotifications(enabled: Boolean) = put(PreferencesKeys.WHATS_NEW_NOTIFICATIONS, enabled)
+
+    suspend fun updateNightTestData(enabled: Boolean) = put(PreferencesKeys.NIGHT_TEST_DATA, enabled)
 
     /** The stored base versionCode of the last version that ran here; null on a fresh install. */
     suspend fun lastSeenVersionCode(): Int? = context.dataStore.data

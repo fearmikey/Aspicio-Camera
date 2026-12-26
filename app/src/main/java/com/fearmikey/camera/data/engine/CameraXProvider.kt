@@ -63,8 +63,10 @@ import com.fearmikey.camera.domain.model.VideoStreamPolicy
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.CameraModes
 import com.fearmikey.camera.domain.model.LatestOnlyQueue
+import com.fearmikey.camera.domain.model.AutoNight
 import com.fearmikey.camera.domain.model.LowLightFps
 import com.fearmikey.camera.domain.model.NightExposure
+import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.NightViewfinder
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
@@ -141,6 +143,7 @@ class CameraXProvider(
     @Volatile private var focusPinned = false
     /** Long-press lock: lens position (diopters) from the latest preview frame; null until one arrives. */
     @Volatile private var pinnedFocusDistance: Float? = null
+    @Volatile private var viewfinderFocus: NightFocus.Reading? = null
     // Camera thread only (logPortraitLens).
     private var lensLogDistance = -1f
     private var lensLogState = -2
@@ -167,12 +170,11 @@ class CameraXProvider(
      */
     @Volatile private var previewIso: Int? = null
 
-    /** Settled auto-exposure of the running viewfinder; null while it still adjusts or nothing runs. */
-    @Volatile var viewfinderMetered: NightExposure.Metered? = null
+    /** What the running viewfinder's newest frame was shot with; null when nothing runs. */
+    @Volatile var viewfinderReading: ViewfinderReading? = null
         private set
-    @Volatile private var isLowLight = false
+    private val autoNight = AutoNight()
     private var lowLightFrameCounter = 0
-    private var lowLightPending = 0
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     /** Set on the main thread; RecordingZoom's thread reads it to zoom. */
     @Volatile private var camera: Camera? = null
@@ -278,6 +280,7 @@ class CameraXProvider(
         val cameraChanged = cameraSelector != lastCameraSelector || lifecycleOwner !== lastLifecycleOwner
         lastLifecycleOwner = lifecycleOwner
         lastSurfaceProvider = surfaceProvider
+        if (lastCameraSelector != cameraSelector) viewfinderFocus = null
         lastCameraSelector = cameraSelector
         this.meteringPointProvider = meteringPointProvider
 
@@ -1474,8 +1477,7 @@ class CameraXProvider(
         currentMode = mode
         synchronized(lowLightFps) { lowLightFps.reset() } // Optimize FPS starts over in Video
         // The low-light chip only exists in Photo; re-arm it for the next visit.
-        if (mode != CameraMode.PHOTO && isLowLight) {
-            isLowLight = false
+        if (mode != CameraMode.PHOTO && autoNight.reset()) {
             mainExecutor.execute { lowLightListener?.invoke(false) }
         }
         // Rebinds only if the use cases/analyzers differ (never between video modes) and
@@ -2147,18 +2149,16 @@ class CameraXProvider(
      * Preview capture results drive the long-press focus lock ([trackPinnedFocus], every
      * camera) and the low-light state (Night chip and Auto Night). Low light is evaluated for
      * the rear camera ([monitor], independent of the mode, so the Preview can be kept across
-     * mode switches) and only while in PHOTO. A change needs two agreeing evaluations in a row,
-     * so AE settling after a rebind doesn't flip it.
+     * mode switches) and only while in PHOTO. The rule is [AutoNight].
      */
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun attachSceneMonitor(builder: Preview.Builder, monitor: Boolean) {
         val extender = Camera2Interop.Extender(builder)
-        if (!monitor && isLowLight) {
-            isLowLight = false
+        if (!monitor && autoNight.reset()) {
             mainExecutor.execute { lowLightListener?.invoke(false) }
         }
-        viewfinderMetered = null
-        val settling = AeSettling()
+        viewfinderReading = null
+        val readings = ViewfinderReading.Tracker()
         extender.setSessionCaptureCallback(object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(
                 session: android.hardware.camera2.CameraCaptureSession,
@@ -2166,9 +2166,11 @@ class CameraXProvider(
                 result: android.hardware.camera2.TotalCaptureResult
             ) {
                 deliveredFrames++
-                viewfinderMetered = settling.settled(result)
+                val reading = readings.update(result)
+                viewfinderReading = reading
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
+                if (reading.focus.state == NightFocus.State.FOCUSED) viewfinderFocus = reading.focus
                 trackStabilization(result)
                 traceZoom(request, result)
                 sensorFaces.onResult(result, boundPreview, isFrontCamera)?.let { f -> mainExecutor.execute { sensorFacesListener?.invoke(f) } }
@@ -2186,14 +2188,9 @@ class CameraXProvider(
                 val iso = result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY] ?: return
                 // Post-RAW digital gain that AE adds in the dark (100 = none).
                 val boost = result[android.hardware.camera2.CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST] ?: 100
-                // Exposure "cost" in ISO-seconds; hysteresis avoids flicker at the threshold.
-                val cost = exposure / 1e9 * iso * boost.coerceAtLeast(100) / 100.0
-                val dark = if (isLowLight) cost > LOW_LIGHT_EXIT else cost > LOW_LIGHT_ENTER
-                if (dark == isLowLight) {
-                    lowLightPending = 0
-                } else if (++lowLightPending >= 2) {
-                    lowLightPending = 0
-                    isLowLight = dark
+                if (autoNight.update(exposure, iso, boost, android.os.SystemClock.elapsedRealtime(), lastZoomChangeMs)) {
+                    val dark = autoNight.dark
+                    Log.i(TAG, "Scene is ${if (dark) "dark" else "light again"}: $exposure ns, ISO $iso, boost $boost")
                     mainExecutor.execute { lowLightListener?.invoke(dark) }
                 }
             }
@@ -2455,6 +2452,9 @@ class CameraXProvider(
      * (HybridCaptureEngine hands it to Camera2Provider); null without a lock.
      */
     fun lockedFocusDistance(): Float? = if (focusPinned) pinnedFocusDistance else null
+
+    /** The last time the viewfinder was in focus, for a Night burst whose own autofocus finds nothing (NightFocus). */
+    fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus
 
     /**
      * Forgets what a tap or long-press held, drops its pending result and unfreezes exposure.
@@ -3162,8 +3162,6 @@ class CameraXProvider(
         const val DEFAULT_TAN_HALF_FOV = 0.7f // ~70 degrees across the long side
         /** How long the recording stays muted after the start chime (chime length plus margin). */
         const val START_CHIME_MS = 800L
-        const val LOW_LIGHT_ENTER = 40.0 // e.g. ISO 1600 at 1/40 s
-        const val LOW_LIGHT_EXIT = 20.0
         // Portrait works on <= ~12.6MP: full-sensor (e.g. 50MP) bitmaps would cost ~200MB each
         // and the segmentation/blur run at fixed working sizes anyway.
         const val PORTRAIT_MAX_PIXELS = 12_600_000L

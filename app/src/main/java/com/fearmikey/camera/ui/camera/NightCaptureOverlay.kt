@@ -3,10 +3,10 @@ package com.fearmikey.camera.ui.camera
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,8 +45,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.BuildConfig
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
 import com.fearmikey.camera.domain.model.NightCountdownClock
@@ -61,16 +63,19 @@ import kotlin.math.ceil
 /**
  * "Hold still" while frames are exposed, "Move back" while the camera has drifted off its aim
  * (the reticle's target dot is outside the ring, see [NightCaptureReticle]), "Processing…" once the
- * frames are being merged.
+ * frames are being merged. [testSeries]: test pictures are taken after the photo's (debug builds only).
  */
 @Composable
-fun NightCaptureStatusPill(processing: Boolean, motionFlow: StateFlow<Offset>, modifier: Modifier = Modifier) {
+fun NightCaptureStatusPill(
+    processing: Boolean, motionFlow: StateFlow<Offset>, modifier: Modifier = Modifier, testSeries: Boolean = false,
+) {
     val motion = motionFlow.collectAsState()
     // Derived, so sensor updates only recompose the pill when the answer changes.
     val offAim by remember { derivedStateOf { isOffAim(motion.value) } }
     Surface(color = ControlBackground, shape = RoundedCornerShape(10.dp), modifier = modifier) {
         AnimatedContent(
             targetState = when {
+                BuildConfig.DEBUG && testSeries -> "Keep still a few seconds longer:\ntaking the test pictures"
                 processing -> "Processing…"
                 offAim -> "Move back"
                 else -> "Hold still"
@@ -83,6 +88,7 @@ fun NightCaptureStatusPill(processing: Boolean, motionFlow: StateFlow<Offset>, m
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
             )
         }
@@ -176,7 +182,7 @@ class NightCountdown {
 
     internal fun advance(nowNs: Long, stage: CaptureStage) {
         val clock = clock ?: return
-        val leftMs = if (stage.phase == CapturePhase.PROCESSING) null else stage.leftMs(nowNs)
+        val leftMs = if (stage.phase.exposed) null else stage.leftMs(nowNs)
         clock.advance(nowNs, leftMs)
         remainingMs = clock.remainingMs
     }
@@ -184,7 +190,7 @@ class NightCountdown {
     /** `adb shell setprop log.tag.NightCountdown DEBUG`: logs what every display frame showed. */
     internal fun trace(nowNs: Long, stage: CaptureStage) {
         if (!Log.isLoggable(TRACE_TAG, Log.DEBUG)) return
-        val left = if (stage.phase == CapturePhase.PROCESSING) null else stage.leftMs(nowNs).toInt()
+        val left = if (stage.phase.exposed) null else stage.leftMs(nowNs).toInt()
         Log.d(TRACE_TAG, "#$capture t=${(nowNs - startNs) / 1_000_000} shown=${remainingMs.toInt()} left=$left rate=${clock?.rate}")
     }
 
@@ -195,7 +201,7 @@ class NightCountdown {
 
 /** The stages that a [NightCountdown] counts down: up to the last frame, with an estimate. */
 internal fun CaptureStage?.countsDown(): Boolean =
-    this != null && phase != CapturePhase.PROCESSING && remainingMs > 0L
+    this != null && !phase.exposed && remainingMs > 0L
 
 /**
  * Runs a [NightCountdown] for the hold-still capture number [capture] (null: none) from the engine's
@@ -241,7 +247,9 @@ fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: 
 
     AnimatedVisibility(
         visible = stage.countsDown() && countdown.totalMs > 0f,
-        enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.92f),
+        // At once: letting go of the camera holds up the main thread right after the first frame, and
+        // an animation would stand still at its invisible start meanwhile.
+        enter = EnterTransition.None,
         exit = fadeOut(tween(NightCountdownClock.FINISH_MS.toInt())),
         modifier = modifier,
     ) {

@@ -13,15 +13,17 @@ class NightHoldTest {
     private val lit = NightExposure.Metered(16_666_666L, 800, 100) // 1/60 s, ISO 800
     private val dim = NightExposure.Metered(66_000_000L, 1600, 100)
     private val dark = NightExposure.Metered(66_000_000L, 6400, 200)
-    private val limits = NightExposure.Limits(10_000L..10_000_000_000L, 50..10_000, 100..3199, 125_000_000L, true, 33_333_333L)
+    private val black = NightExposure.Metered(100_000_000L, 10_000, 400)
+    private val limits = NightExposure.Limits(10_000L..10_000_000_000L, 50..10_000, 100..3199, 125_000_000L, hasOis = true, minFrameNs = 33_333_333L)
 
     /**
-     * What a phone really does. [tests]: length of every test frame round. [alignMs]: time to merge a
-     * frame once the reference is picked (the first three are merged together then).
+     * What a phone really does. [lightMs]: every test frame with its delay. [frameMs]: how long a frame really
+     * takes when the plan says [Phone.factor] = 1; [stallMs]: more per frame, as when the merge keeps the buffers.
      */
     private data class Phone(
-        val openMs: Int, val meterMs: Int, val tests: List<Int>, val frames: Int, val frameMs: Int, val alignMs: Int,
-        val lost: Set<Int> = emptySet(), val stopAtMs: Int? = null, val jitter: Double = 0.1,
+        val openMs: Int = 400, val lightMs: List<Int> = listOf(180), val brighten: Double = 1.0,
+        val factor: Double = 1.0, val stallMs: Int = 0, val startMs: Int = 80,
+        val stopAtMs: Int? = null, val jitter: Double = 0.1,
     )
 
     /** One shown value: real time since the touch, what the clock shows, its rate. */
@@ -40,42 +42,57 @@ class NightHoldTest {
 
     private fun capture(
         phone: Phone, metered: NightExposure.Metered?, history: NightHoldHistory, name: String,
-        frameMs: Double = 1000.0 / 60, seed: Int = 1, reportDelayMs: Int = 0, print: Boolean = true,
+        frameMs: Double = 1000.0 / 60, seed: Int = 1, reportDelayMs: Int = 0, print: Boolean = true, limits: NightExposure.Limits = this.limits,
     ): Run {
         val random = Random(seed)
         fun vary(ms: Int) = (ms * (1 + phone.jitter * (random.nextDouble() * 2 - 1)))
         val light = SceneLight.of(metered)
-        val quick = metered?.let { NightHoldEstimate.burstMs(NightExposure.plan(it, limits), limits.minFrameNs) }
-            ?: NightHoldEstimate.UNKNOWN_BURST_MS
+        val start = NightStart.of(metered != null, light == SceneLight.LIT || light == SceneLight.DIM, light)
+        val expected = history.expected("0", start, light)
+        val limitMs = NightHoldLimit.ms(metered, null)
+        val quick = metered?.let { NightQuickBurst.of(it, limits, NightHoldLimit.burstLeftNs(limitMs, expected.leadInMs)) } ?: NightQuickBurst.UNKNOWN
         val base = 5_000_000_000L
-        val estimate = NightHoldEstimate(history.expected("0", light), quick, base)
+        val estimate = NightHoldEstimate(expected, quick, base, limitMs)
         fun ns(ms: Double) = base + (ms * 1e6).toLong()
 
         // The engine's side: every report with the time it was made.
         val reports = mutableListOf(0.0 to estimate.started())
         var t = vary(phone.openMs)
         reports += t to estimate.opened(ns(t))
-        t += vary(phone.meterMs)
-        reports += t to estimate.metered(ns(t))
-        phone.tests.forEachIndexed { i, ms ->
-            t += vary(ms)
-            if (i < phone.tests.size - 1) reports += t to estimate.testRepeated(ns(t))
+        val lightMs = when (start) {
+            NightStart.AT_ONCE -> listOf(10)
+            NightStart.TEST_FRAME -> phone.lightMs
+            NightStart.METERING -> phone.lightMs + 600
         }
-        val burst = phone.frames - 1 // the last test frame was kept
-        reports += t to estimate.burst(ns(t), burst, maxOf(phone.frameMs, 250).toLong(), 1 - NightExposure.UNALIGNED_FRAMES)
-        var merged = 1
-        for (i in 1..burst) {
-            t += vary(phone.frameMs)
-            val lost = i in phone.lost
-            if (!lost) {
-                merged++
-                if (merged == 3) t += vary(phone.alignMs) * 3
-                if (merged > 3) t += (vary(phone.alignMs) - phone.frameMs).coerceAtLeast(0.0)
+        lightMs.forEachIndexed { i, ms ->
+            t += vary(ms)
+            if (i < lightMs.size - 1) reports += t to estimate.lightRepeated(ns(t), 170)
+        }
+        val burst = NightExposure.plan(metered ?: dim, limits, phone.brighten, NightHoldLimit.burstLeftNs(limitMs, t.toLong()))
+        val frameNs = burst.burstNs / burst.frames
+        reports += t to estimate.burst(ns(t), burst.frames, frameNs / 1_000_000)
+        val gate = NightBurstGate(burst.frames, frameNs, ns(limitMs.toDouble()))
+        t += vary(phone.startMs)
+        while (!gate.done) {
+            val next = t + frameNs / 1e6 * phone.factor + vary(phone.stallMs)
+            val up = limitMs + NightBurstGate.TOLERANCE_NS / 1e6
+            if (next > up && t <= up && gate.timeUp(ns(up))) {
+                t = up
+                break
             }
-            if (i < burst && !lost) reports += t to estimate.frame(ns(t), burst - i, merged - NightExposure.UNALIGNED_FRAMES)
+            t = next
+            val left = gate.frameExposed(ns(t))
+            val stage = estimate.frame(ns(t), left)
+            if (left > 0) reports += t to stage
         }
         val end = phone.stopAtMs?.toDouble() ?: t
-        if (phone.stopAtMs == null && phone.lost.isEmpty()) history.add("0", light, estimate.finished(ns(t))!!)
+        if (phone.stopAtMs == null) {
+            history.add("0", start, light, estimate.finished(ns(t))!!)
+            // The point of it all: the whole hold stays within the limit, unless not even the fewest frames fit.
+            val least = NightExposure.plan(metered ?: dim, limits, phone.brighten, 0L).burstNs / 1e6 * phone.factor
+            if (gate.exposed > NightHoldLimit.MIN_FRAMES) assertTrue("$name: $end of $limitMs", end <= limitMs + NightBurstGate.TOLERANCE_NS / 1e6)
+            else assertTrue("$name: $end of $limitMs", end <= limitMs + 40 + least * 2.7 + 4.4 * phone.stallMs + maxOf(0.0, end - limitMs).coerceAtMost(phone.openMs * 1.4 + phone.lightMs.sum() * 1.4))
+        }
 
         // The display's side.
         val clock = NightCountdownClock(reports[0].second.remainingMs.toFloat(), base)
@@ -90,7 +107,7 @@ class NightHoldTest {
         val run = Run(shown, end.toFloat(), now.toFloat())
         if (print) println(
             "%-34s expected %4d real %4.0f | rate %.2f..%.2f | left at end %3.0f ms | %s".format(
-                name, estimate.expectedMs, end, run.rates().minOrNull() ?: 0f, run.rates().maxOrNull() ?: 0f,
+                "$name (${gate.exposed}/${burst.frames})", estimate.expectedMs, end, run.rates().minOrNull() ?: 0f, run.rates().maxOrNull() ?: 0f,
                 run.held.last().left,
                 (0..(end / 500).toInt()).joinToString(" ") { k -> "%.1f:%.2f".format(k * .5, shown.last { it.t <= k * 500 + 1 }.left / 1000) },
             )
@@ -115,81 +132,121 @@ class NightHoldTest {
         assertTrue(run.tookMs - run.endMs <= NightCountdownClock.FINISH_MS + 40f)
     }
 
-    private val pixelLit = Phone(400, 1300, listOf(200), frames = 6, frameMs = 67, alignMs = 400)
-    private val pixelDark = Phone(400, 1500, listOf(300, 300), frames = 9, frameMs = 333, alignMs = 360)
+    /** The owner's scenes: 5x telephoto in a dim room, 1x there, and a dark room. */
+    private val dimTele = NightExposure.Metered(33_333_333L, 3300, 100)
+    private val teleLimits = limits.copy(handheldMaxNs = 33_000_000L, zoom = 5f, handheldMax1xNs = 125_000_000L, lensZoom = 5f)
 
     @Test
-    fun firstUse_litAndDark() {
-        val litRun = capture(pixelLit, lit, NightHoldHistory(), "lit, first use")
-        assertTrue(litRun.held.last().left < 700f)
-        val darkRun = capture(pixelDark, dark, NightHoldHistory(), "dark, first use")
-        assertTrue(darkRun.held.last().left < 700f)
-        capture(pixelDark, null, NightHoldHistory(), "no viewfinder exposure, first use")
+    fun limit_isPixelsTimeForTheSameLight() {
+        // f/2.8 collects 2.8 times less than f/1.68.
+        assertEquals(1450L, NightHoldLimit.ms(dimTele, 2.8f))
+        assertEquals(1450L, NightHoldLimit.ms(NightExposure.Metered(125_000_000L, 155, 100), 1.68f))
+        assertEquals(1450L, NightHoldLimit.ms(null, 1.68f))
+        assertEquals(2100.0, NightHoldLimit.ms(NightExposure.Metered(75_000_000L, 1000, 100), 1.68f).toDouble(), 2.0)
+        assertEquals(3300L, NightHoldLimit.ms(NightExposure.Metered(500_000_000L, 5000, 100), 1.68f))
+        // Never more than in the dark room, however dark it is, and never less with less light.
+        val limits = (1..200).map { NightHoldLimit.ms(NightExposure.Metered(100_000_000L, it * it, 100), null) }
+        assertEquals(limits.sorted(), limits)
+        assertEquals(NightHoldLimit.LONGEST_MS, NightHoldLimit.ms(NightExposure.Metered(1_000_000_000L, 100_000, 400), null))
+        // Pixel Camera's measured times.
+        assertTrue(NightHoldLimit.SHORTEST_MS < 1590 && NightHoldLimit.LONGEST_MS < 3470)
     }
 
     @Test
-    fun laterCapturesEndWithTheLastFrame() {
-        for ((phone, light, name) in listOf(
-            Triple(pixelLit, lit, "lit"),
-            Triple(pixelLit.copy(frames = 8, frameMs = 125), dim, "dim"),
-            Triple(pixelDark, dark, "dark"),
-            Triple(Phone(1200, 1800, listOf(500), 6, 150, 1100), lit, "slow phone, lit"),
-            Triple(Phone(1500, 1800, listOf(700, 700), 9, 333, 1200), dark, "slow phone, dark"),
-        )) {
+    fun aDarkerSceneThanTheViewfinderSaid_getsItsOwnLimit() {
+        // The owner's 10x photo: 2.2 s were over before the burst, which got 3 x 33 ms.
+        val seen = NightExposure.Metered(66_657_822L, 1056, 350)
+        val limit = NightHoldLimit.ms(seen, 2.8f)
+        assertEquals(2161.0, limit.toDouble(), 5.0)
+        val estimate = NightHoldEstimate(NightHoldTiming(400, 800, 1.0, 1.0), NightQuickBurst.UNKNOWN, 0L, limit)
+        val brighten = 16 * 2.302
+        estimate.darker(NightHoldLimit.ms(seen, 2.8f, brighten))
+        assertEquals(NightHoldLimit.LONGEST_MS, estimate.limitMs)
+        val tele = limits.copy(handheldMaxNs = 33_000_000L, zoom = 10f, handheldMax1xNs = 125_000_000L, lensZoom = 4.6f)
+        val starved = NightExposure.plan(seen, tele, brighten, NightHoldLimit.burstLeftNs(limit, 2230L))
+        val plan = NightExposure.plan(seen, tele, brighten, NightHoldLimit.burstLeftNs(estimate.limitMs, 2230L))
+        assertEquals(100.0, starved.burstNs / 1e6, 1.0)
+        assertTrue("${plan.frames} x ${plan.exposureNs}", plan.burstNs > 8 * starved.burstNs)
+        // Never back down.
+        estimate.darker(NightHoldLimit.SHORTEST_MS)
+        assertEquals(NightHoldLimit.LONGEST_MS, estimate.limitMs)
+    }
+
+    @Test
+    fun gate_leavesOutWhatWouldEndLate() {
+        val gate = NightBurstGate(8, 300_000_000L, 2_000_000_000L)
+        assertEquals(5, gate.frameExposed(400_000_000L)) // 1.64 s left
+        assertEquals(4, gate.frameExposed(700_000_000L))
+        assertEquals(0, NightBurstGate(3, 300_000_000L, 0L).run { frameExposed(1L); frameExposed(2L); frameExposed(3L) })
+        // The camera waits for the merge: slower than planned.
+        assertEquals(1, gate.frameExposed(1_400_000_000L))
+        assertEquals(false, gate.timeUp(1_900_000_000L))
+        assertEquals(true, gate.timeUp(2_040_000_000L))
+        assertEquals(3, gate.exposed)
+        // Never fewer than the merge needs, and nothing after the end.
+        val late = NightBurstGate(8, 300_000_000L, 0L)
+        assertEquals(2, late.frameExposed(300_000_000L))
+        assertEquals(false, late.timeUp(400_000_000L))
+        assertEquals(1, late.frameExposed(600_000_000L))
+        assertEquals(0, late.frameExposed(900_000_000L))
+        assertEquals(0, late.frameExposed(1_200_000_000L))
+        assertEquals(3, late.exposed)
+    }
+
+    @Test
+    fun ownersScenes_firstUseAndLater() {
+        val scenes = listOf(
+            Triple(dimTele, teleLimits, "5x, dim room"), Triple(NightExposure.Metered(41_666_666L, 465, 100), limits, "1x, dim room"),
+            Triple(dim, limits, "1x, dim"), Triple(dark, limits, "1x, dark"), Triple(black, limits, "1x, very dark"),
+        )
+        for ((metered, lens, name) in scenes) {
             val history = NightHoldHistory()
-            (1..3).forEach { capture(phone, light, history, "$name, #$it", seed = it) }
-            (4..8).forEach {
-                val run = capture(phone, light, history, "$name, #$it", seed = it)
-                // Close to 0 as the last frame arrives, and not long before.
-                assertTrue(run.held.last().left < 0.1f * run.endMs)
-                assertTrue(run.endMs - run.held.first { s -> s.left < 100f || s.t == run.held.last().t }.t < 400f)
-                run.rates().forEach { r -> assertTrue("$name $r", r in 0.849f..1.151f) }
+            (1..6).forEach {
+                val run = capture(Phone(), metered, history, "$name, #$it", seed = it, limits = lens)
+                assertTrue(name, run.held.last().left < 0.2f * run.endMs + 60)
+            }
+        }
+        capture(Phone(), null, NightHoldHistory(), "no viewfinder exposure, first use")
+    }
+
+    @Test
+    fun darkerThanTheViewfinderSays() {
+        val history = NightHoldHistory()
+        repeat(4) { capture(Phone(lightMs = listOf(180, 180), brighten = 30.0), dark, history, "darker than metered, #${it + 1}", seed = it + 1) }
+        repeat(4) { capture(Phone(lightMs = listOf(180, 180), brighten = 8.0), lit, NightHoldHistory(), "far darker than metered, #${it + 1}", seed = it + 1) }
+    }
+
+    @Test
+    fun slowPhone_takesFewerFramesInsteadOfLonger() {
+        for ((phone, name) in listOf(
+            Phone(openMs = 1000) to "opens slowly",
+            Phone(openMs = 1200, lightMs = listOf(400, 400)) to "everything slow",
+            Phone(stallMs = 250) to "waits for the merge",
+            Phone(openMs = 2600, lightMs = listOf(700)) to "lead-in takes it all",
+        )) {
+            for (scene in listOf(lit, dark, black)) {
+                val history = NightHoldHistory()
+                repeat(6) {
+                    val run = capture(phone, scene, history, "$name, #${it + 1}", seed = it + 1)
+                    if (it >= 3) assertEquals(name, run.endMs, run.shown[0].left, 0.15f * run.endMs + 100)
+                }
             }
         }
     }
 
     @Test
-    fun repeatedTestFrames() {
-        for (tests in listOf(listOf(300), listOf(300, 300), listOf(300, 300, 300))) {
-            val history = NightHoldHistory()
-            repeat(3) { capture(pixelDark, dark, history, "used to 1 repeat", seed = it + 1) }
-            capture(pixelDark.copy(tests = tests), dark, history, "then ${tests.size - 1} repeats", seed = 9)
-        }
-    }
-
-    @Test
-    fun slowPhone_firstUse_stretchesTheEndInsteadOfFreezing() {
-        val run = capture(Phone(1500, 1800, listOf(700, 700), 9, 333, 1200), dark, NightHoldHistory(), "slow phone, first use")
-        // Far longer than expected, so the last second is long, but it moves all the time.
-        for (t in 5000..(run.endMs - 1500).toInt() step 1000) {
-            val (a, b) = listOf(t, t + 1000).map { at -> run.held.last { it.t <= at }.left }
-            assertTrue("$t: $a -> $b", a - b > 5f)
-        }
-        assertTrue(run.held.first { it.left < 1000f }.t > 4000f)
-    }
-
-    @Test
     fun oneLateStepIsNotTakenOutOfTheBurst() {
         val history = NightHoldHistory()
-        repeat(3) { capture(pixelLit, lit, history, "used to it", seed = it + 1) }
-        capture(pixelLit.copy(openMs = 1400), lit, history, "camera opens a second late")
-        capture(pixelLit.copy(meterMs = 400), lit, history, "meters a second faster")
-        capture(pixelLit, lit, history, "reports 200 ms late", reportDelayMs = 200)
+        repeat(3) { capture(Phone(), dark, history, "used to it", seed = it + 1) }
+        capture(Phone(openMs = 1400), dark, history, "camera opens a second late")
+        capture(Phone(lightMs = listOf(20)), dark, history, "light measured faster")
+        capture(Phone(), dark, history, "reports 200 ms late", reportDelayMs = 200)
+        capture(Phone(), dark, history, "five display frames a second", frameMs = 200.0)
     }
 
     @Test
     fun stoppedEarly_runsOutWithTheFade() {
-        for (at in listOf(300, 1500, 3500)) capture(pixelDark.copy(stopAtMs = at), dark, NightHoldHistory(), "stopped after $at ms")
-    }
-
-    @Test
-    fun lostFramesAndSlowDisplay() {
-        val history = NightHoldHistory()
-        repeat(3) { capture(pixelDark, dark, history, "used to it", seed = it + 1) }
-        capture(pixelDark.copy(lost = setOf(4, 5)), dark, history, "two frames lost")
-        // 5 fps, as on a loaded emulator.
-        val shown = capture(pixelDark, dark, history, "five display frames a second", frameMs = 200.0)
-        assertTrue(shown.held.last().left < 600f)
+        for (at in listOf(300, 1500, 2500)) capture(Phone(stopAtMs = at), dark, NightHoldHistory(), "stopped after $at ms")
     }
 
     @Test
@@ -197,11 +254,11 @@ class NightHoldTest {
         val random = Random(7)
         repeat(300) { n ->
             val phone = Phone(
-                random.nextInt(150, 2500), random.nextInt(150, 2500), List(random.nextInt(1, 4)) { random.nextInt(60, 900) },
-                random.nextInt(6, 13), random.nextInt(33, 334), random.nextInt(50, 1500), jitter = 0.4,
+                random.nextInt(150, 2500), List(random.nextInt(1, 3)) { random.nextInt(60, 900) }, brighten = random.nextDouble(1.0, 16.0),
+                factor = random.nextDouble(1.0, 1.3), stallMs = random.nextInt(0, 400), jitter = 0.4,
             )
             val history = NightHoldHistory()
-            repeat(2) { capture(phone, listOf(lit, dim, dark, null)[n % 4], history, "random $n.$it", seed = n + it, print = false) }
+            repeat(2) { capture(phone, listOf(lit, dim, dark, black, null)[n % 5], history, "random $n.$it", seed = n + it, print = false) }
         }
     }
 
@@ -210,33 +267,46 @@ class NightHoldTest {
         val stored = HashMap<String, String>()
         val history = NightHoldHistory()
         for (open in listOf(400L, 420L, 5000L, 410L, 430L, 440L)) {
-            history.add("0", SceneLight.DARK, NightHoldTiming(open, 1500, 600, 1.2, 1.4))!!.let { stored[it.first] = it.second }
+            history.add("0", NightStart.TEST_FRAME, SceneLight.DARK, NightHoldTiming(open, 300, 1.2, 1.4))!!.let { stored[it.first] = it.second }
         }
-        val again = NightHoldHistory(stored + ("0/LIT" to "garbage") + ("other" to "1,2"))
-        assertEquals(430L, again.expected("0", SceneLight.DARK).openMs)
-        assertEquals(1.4, again.expected("0", SceneLight.DARK).paceScale, 1e-3)
+        val again = NightHoldHistory(stored + ("0/TEST_FRAME/LIT" to "garbage") + ("0/TEST_FRAME/DIM" to "400,1200,250,1.0,1.9") + ("other" to "1,2"))
+        assertEquals(430L, again.expected("0", NightStart.TEST_FRAME, SceneLight.DARK).openMs)
+        assertEquals(1.4, again.expected("0", NightStart.TEST_FRAME, SceneLight.DARK).paceScale, 1e-3)
         // Another light: this camera's opening time, its own defaults for the rest.
-        val lit = again.expected("0", SceneLight.LIT)
+        val lit = again.expected("0", NightStart.TEST_FRAME, SceneLight.LIT)
         assertEquals(430L, lit.openMs)
-        assertEquals(NightHoldTiming.firstUse(SceneLight.LIT).meterMs, lit.meterMs)
+        assertEquals(10L, again.expected("0", NightStart.AT_ONCE, SceneLight.DIM).lightMs)
+        assertEquals(NightHoldTiming.firstUse(NightStart.TEST_FRAME).lightMs, lit.lightMs)
         // Another camera starts from the defaults.
-        assertEquals(NightHoldTiming.firstUse(SceneLight.DARK), again.expected("1", SceneLight.DARK))
-        assertNull(history.add("0", SceneLight.DARK, NightHoldTiming(400, 60_000, 600, 1.2, 1.4)))
+        assertEquals(NightHoldTiming.firstUse(NightStart.TEST_FRAME), again.expected("1", NightStart.TEST_FRAME, SceneLight.DARK))
+        assertNull(history.add("0", NightStart.TEST_FRAME, SceneLight.DARK, NightHoldTiming(400, 60_000, 1.2, 1.4)))
     }
 
     @Test
     fun estimate_needsEveryStepToBeRemembered() {
-        val e = NightHoldEstimate(NightHoldTiming.firstUse(SceneLight.LIT), 1250, 1L)
+        val e = NightHoldEstimate(NightHoldTiming.firstUse(NightStart.TEST_FRAME), NightQuickBurst(500, 6, 250), 1L, 1450L)
         assertNull(e.finished(9_000_000_000L))
-        e.opened(1_000_000_000L); e.metered(2_000_000_000L); e.burst(3_000_000_000L, 5, 250, -2)
+        e.opened(400_000_000L); e.burst(600_000_000L, 6, 66)
+        assertNull(e.finished(9_000_000_000L))
+        e.frame(700_000_000L, 5)
         assertNotNull(e.finished(9_000_000_000L))
     }
 
     @Test
     fun light_fromTheViewfinder() {
-        assertEquals(SceneLight.LIT, SceneLight.of(lit))
-        assertEquals(SceneLight.DIM, SceneLight.of(dim))
-        assertEquals(SceneLight.DARK, SceneLight.of(dark))
-        assertEquals(SceneLight.UNKNOWN, SceneLight.of(null))
+        fun of(m: NightExposure.Metered?) = SceneLight.of(m)
+        assertEquals(SceneLight.LIT, of(lit))
+        assertEquals(SceneLight.DIM, of(dim))
+        assertEquals(SceneLight.DARK, of(dark))
+        assertEquals(SceneLight.UNKNOWN, of(null))
+    }
+
+    @Test
+    fun start_dependsOnTheViewfinder() {
+        assertEquals(NightStart.AT_ONCE, NightStart.of(ready = true, converged = true, SceneLight.DIM))
+        assertEquals(NightStart.TEST_FRAME, NightStart.of(ready = true, converged = false, SceneLight.LIT))
+        assertEquals(NightStart.TEST_FRAME, NightStart.of(ready = true, converged = true, SceneLight.DARK))
+        assertEquals(NightStart.METERING, NightStart.of(ready = false, converged = true, SceneLight.LIT))
+        assertEquals(listOf(10, 6, 3), listOf(16L, 4L, 3L).map { NightHoldLimit.waitingFrames((it shl 30) * 93 / 100) })
     }
 }

@@ -87,8 +87,8 @@ class ImageProcessor(
         gpuProcessor.performPixelBinning(imageProxy, imageProxy.imageInfo.rotationDegrees, maxDecodePixels)
     }
 
-    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false): NightStacker =
-        NightStacker(width, height, longExposure)
+    fun createNightStacker(width: Int, height: Int, longExposure: Boolean = false, zoom: Float = 1f): NightStacker =
+        NightStacker(width, height, longExposure, zoom)
 
     /**
      * Aligns and fuses an exposure bracket (any order) into a single image using

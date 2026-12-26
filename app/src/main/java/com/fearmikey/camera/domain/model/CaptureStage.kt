@@ -8,6 +8,11 @@ enum class CapturePhase {
     EXPOSING,
     /** All frames are in; they are being merged and saved. */
     PROCESSING,
+    /** Debug builds with "Save Night test data" on: the photo's frames are in, the test pictures follow (NightTestSeries). */
+    TEST_SERIES;
+
+    /** The photo's frames are all exposed. */
+    val exposed: Boolean get() = this == PROCESSING || this == TEST_SERIES
 }
 
 /**

@@ -96,6 +96,7 @@ enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER,
     SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL,
     PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
+    NIGHT_TEST_DATA,
 }
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
@@ -215,6 +216,7 @@ class SettingsActivity : ComponentActivity() {
                                     repository.updateWhatsNewNotifications(value)
                                     if (value) allowWhatsNewNotifications()
                                 }
+                                SettingToggle.NIGHT_TEST_DATA -> repository.updateNightTestData(value)
                             }
                         }
                     },
@@ -420,6 +422,9 @@ fun SettingsList(
                     onCheckedChange = { toggle(SettingToggle.WHATS_NEW, it) },
                 )
                 SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
+                if (BuildConfig.DEBUG) {
+                    SettingsItem(Icons.Outlined.BugReport, "Save Night test data", "Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 80 MB) in Download/Aspicio. After the photo it takes about 12 test pictures with other focus and noise settings: keep the phone still until \"Processing\" shows. No location.", prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
+                }
             }
         }
 

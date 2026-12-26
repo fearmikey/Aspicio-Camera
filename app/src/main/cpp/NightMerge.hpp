@@ -12,6 +12,8 @@
 // No JNI/Android headers (like PortraitEngine.cpp), so a desktop harness can build it.
 #pragma once
 
+#include "NightDenoise.hpp"
+
 #include <opencv2/core.hpp>
 
 namespace night {
@@ -36,15 +38,24 @@ constexpr double kMinMeanWeight = 0.35;
 constexpr int kMaxFrames = 16;
 /** The reference is the sharpest of this many first frames. */
 constexpr int kReferenceCandidates = 3;
+/** ...or one of them with at least this share of its detail (sharpness without calmDetail)... */
+constexpr double kAsSharp = 0.97;
+/** ...and less than this share of its noise (calmDetail). */
+constexpr double kLessNoise = 0.85;
 
 // Detail of a frame from its 1/4-scale luma (CV_8UC1): the variance of the Laplacian of a
 // lightly blurred copy. Only comparisons between frames of one burst mean anything.
 double sharpness(const cv::Mat& small);
 
+// The part of sharpness() that is noise, or fine texture all over: that of the calmest tiles. A noisier
+// frame is not a sharper one.
+double calmDetail(const cv::Mat& small);
+
 struct Match {
     cv::Mat weights;          // CV_8UC1 at the 1/4-scale size, 0..kWeightOne
     double meanWeight = 0.0;  // 0..1
     double noise = 0.0;       // typical tile difference, 8-bit levels
+    double mostNoise = 0.0;   // the same at the brightness where it is largest
 };
 
 // How well each region of [alignedSmall] (a frame's 1/4-scale luma after alignment) matches
@@ -62,6 +73,9 @@ public:
     bool empty() const { return frames_ == 0; }
     // The weighted mean x frames() at a smaller [size] (area-averaged). Keeps the sums.
     cv::Mat smallFrameSum(const cv::Size& size) const;
+    // The noise of the weighted mean, from what the frames disagree on. Not valid with fewer than
+    // three frames. [every]: only that many-th tile of the picture, for a quick look.
+    NoiseCurve noise(int every = 1) const;
     // The weighted mean x frames(), as the CV_16UC3 frame sum the Night tone map expects.
     // Releases the sums.
     cv::Mat frameSum();
@@ -69,6 +83,10 @@ public:
 private:
     cv::Mat sum_;
     cv::Mat weight_;
+    // Frames added and subtracted in turn (luma x weight), and the weights the same way: the
+    // picture cancels out, the noise stays.
+    cv::Mat turns_;        // CV_16SC1
+    cv::Mat turnWeight_;   // CV_8SC1
     int frames_ = 0;
 };
 

@@ -112,6 +112,8 @@ class HybridCaptureEngine(
         val start = {
             // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
             camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
+            // Night shoots with the viewfinder's focus (its exposure and colors came with expectHold).
+            camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
             // Release the device for direct Camera2 access, then always restore CameraX. The restart
             // ends any tap hold or lock (CameraXProvider reports it: setOnFocusReleasedListener).
             cameraXProvider.unbind()
@@ -146,7 +148,7 @@ class HybridCaptureEngine(
     }
 
     override fun expectHold(touchNs: Long): com.fearmikey.camera.domain.model.CaptureStage? =
-        camera2Provider.expectHold(touchNs, cameraXProvider.viewfinderMetered)
+        camera2Provider.expectHold(touchNs, cameraXProvider.viewfinderReading)
 
     /**
      * Underwater mode on a camera that can't do it itself (CaptureEngine.underwaterInCamera):

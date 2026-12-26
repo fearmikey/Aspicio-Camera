@@ -30,6 +30,7 @@ class MediaSaver(private val context: Context) {
      * [depth]: Portrait's "Save depth for other apps" (depth map + unblurred photo), written as
      * Dynamic Depth after the EXIF ([DynamicDepth.embed]); the photo is saved without it if
      * that fails.
+     * [exif]: further EXIF attributes (ExifInterface tag to value), e.g. the exposure.
      */
     fun saveJpeg(
         bitmap: Bitmap,
@@ -39,6 +40,7 @@ class MediaSaver(private val context: Context) {
         userComment: String? = null,
         takenAt: Long = System.currentTimeMillis(),
         depth: DepthAttachment? = null,
+        exif: Map<String, String> = emptyMap(),
         /** Clockwise turn left to the EXIF orientation: [bitmap] isn't upright (no memory to turn it). */
         rotationDegrees: Int = 0,
     ): Uri? {
@@ -59,7 +61,7 @@ class MediaSaver(private val context: Context) {
                     throw IllegalStateException("JPEG compression failed")
                 }
             } ?: throw IllegalStateException("Unable to open output stream")
-            writeExif(uri, now, location, userComment, rotationDegrees)
+            writeExif(uri, now, location, userComment, rotationDegrees = rotationDegrees, extra = exif)
             if (depth != null) embedDepth(uri, depth)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
@@ -97,7 +99,7 @@ class MediaSaver(private val context: Context) {
                 val channel = java.nio.channels.Channels.newChannel(out)
                 while (source.hasRemaining()) channel.write(source)
             } ?: throw IllegalStateException("Unable to open output stream")
-            writeExif(uri, takenAt, location, userComment = null, rotationDegrees, mirrored)
+            writeExif(uri, takenAt, location, userComment = null, rotationDegrees = rotationDegrees, mirrored = mirrored)
             resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             uri
         } catch (e: Exception) {
@@ -157,6 +159,7 @@ class MediaSaver(private val context: Context) {
     private fun writeExif(
         uri: Uri, timestamp: Long, location: Location?, userComment: String?,
         rotationDegrees: Int = 0, mirrored: Boolean = false,
+        extra: Map<String, String> = emptyMap(),
     ) {
         try {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
@@ -175,6 +178,7 @@ class MediaSaver(private val context: Context) {
                 exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
                 exif.setAttribute(ExifInterface.TAG_ORIENTATION, exifOrientation(rotationDegrees, mirrored).toString())
                 if (userComment != null) exif.setAttribute(ExifInterface.TAG_USER_COMMENT, userComment)
+                extra.forEach { (tag, value) -> exif.setAttribute(tag, value) }
                 if (location != null) writeGps(exif, location)
                 exif.saveAttributes()
             }

@@ -673,7 +673,7 @@ fun CameraScreen(
                 viewfinderOverlay = {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.canFinishCaptureEarly,
-                        enter = fadeIn(tween(180)),
+                        enter = androidx.compose.animation.EnterTransition.None, // see NightCaptureDial
                         exit = fadeOut(tween(160)),
                         modifier = Modifier.align(Alignment.Center),
                     ) {
@@ -1080,12 +1080,14 @@ fun CameraScreen(
             // Night capture: "Hold still" at the top of the viewfinder (reticle and countdown dial:
             // CameraPreview's viewfinderOverlay and the zoom row's overrideContent).
             var nightProcessing by remember { mutableStateOf(false) }
+            var nightTestSeries by remember { mutableStateOf(false) }
             if (uiState.isHoldStillCapture) {
                 nightProcessing = uiState.captureStage?.phase == com.fearmikey.camera.domain.model.CapturePhase.PROCESSING
+                nightTestSeries = uiState.captureStage?.phase == com.fearmikey.camera.domain.model.CapturePhase.TEST_SERIES
             }
             androidx.compose.animation.AnimatedVisibility(
                 visible = uiState.isHoldStillCapture,
-                enter = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(260)) { -it / 2 },
+                enter = androidx.compose.animation.EnterTransition.None, // see NightCaptureDial
                 exit = fadeOut(tween(160)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1094,6 +1096,7 @@ fun CameraScreen(
                 com.fearmikey.camera.ui.camera.NightCaptureStatusPill(
                     processing = nightProcessing,
                     motionFlow = viewModel.captureMotion,
+                    testSeries = nightTestSeries,
                 )
             }
 

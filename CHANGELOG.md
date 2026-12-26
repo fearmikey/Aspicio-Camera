@@ -6,10 +6,26 @@ All notable changes to this project will be documented in this file.
 
 ### Improved
 
+- Night photos are clearer in the dark, most of all zoomed in: shadows are no longer cut off to black, the frames line up much better in low light and when your hand turns a little between them (fine detail used to smear away, most of all toward the corners), each frame collects more light, noise is reduced while clean photos stay as they are, and very dark scenes come out brighter. A small lit part in a black room (sunlight at a curtain's edge) is now merged from all frames instead of one or two, comes out bright and smooth, and the black around it stays black. Lit rooms look closer to what you see instead of washed out. Night and Long exposure photos now also record their exposure time and ISO.
+- Night photos need much less holding still: about 1 second in a dim room and never more than about 3.3 seconds in the dark, from the touch on (it was 5 and up to 9 seconds). The camera starts from what the viewfinder has already measured instead of measuring everything again, the frames no longer wait for each other to be combined, and "Processing" starts as soon as the last one is taken: you can put the phone down then. A slow phone takes fewer frames rather than longer. Combining the frames is faster, too. In very dark scenes the faintest detail can be a little weaker than with a longer hold.
 - Night and Astro: the viewfinder is brighter in the dark, so you can see what you are aiming at. Phones that offer Android 15's low-light boost get the most out of it; on others the viewfinder runs a little slower to collect more light.
+- Night in near darkness, most of all at 10x: when the scene turns out darker than the viewfinder said, the photo gets the longer hold that such a dark scene is meant to have (still at most about 3.3 seconds). A 10x photo had collected only a tenth of a second of light.
+- Night: the area around a small lit part of a black, very noisy picture is no longer brightened into colored specks.
+- Night: edges such as picture frames and door frames are smooth instead of ragged and speckled, and photos with enough light keep more fine detail because the camera's own noise reduction is off for them.
+- Night zoomed in: the white balance is no longer kept from the first moments after the phone changes lenses.
+- Night photos are as bright as Pixel Camera's of the same scene, at every zoom: less washed out at 1x in lit rooms, and brighter zoomed in. The exposure slider now works on top of that.
+- Night: black stays black instead of gray in brighter rooms.
+- Night zoomed in past a telephoto (5x and up on most phones): the photo is taken with the same lens the viewfinder shows. In the dark the phone uses its main camera there, but the photo switched to the telephoto with the main camera's colors and focus, and came out orange and blurry.
+- Night photos of dim rooms are no longer hazy: they keep deep shadows and firm contrast instead of being lifted to a pale gray, and plain walls come out smooth instead of blotchy.
 
 ### Fixed
 
+- Night: pressing stop early now uses every frame that was already taken, instead of only those that had been combined.
+- Night: when the camera has to focus again for the photo, the lens now stays exactly where autofocus put it. Before, it was sent to the distance that was read, which could still be changing.
+- Night after zooming to another lens: the photo no longer takes over the white balance of the lens before.
+- Auto Night no longer stays on in a room that is light enough for an ordinary, instant photo. After zooming in on something dark and back out it could keep the moon on the shutter, and the next photo took seconds. It now judges the light again after every zoom and switches off sooner when it gets lighter. Night mode itself always takes a Night photo, as before.
+- Night and Long exposure: opening another camera app before the photo is finished no longer loses it. It is made from the pictures taken so far; before, the screen could stay on "Hold still" for up to 30 seconds and the photo was gone.
+- Night, Long exposure and Zoom Enhance burst photos had too much contrast: the darkest tones turned black and the brightest white. They now keep the brightness the camera recorded.
 - Night: the viewfinder no longer goes black or shows grainy frames while a photo is taken. The picture stays up from the moment you press the shutter and gets cleaner as the frames are combined. The countdown starts the moment you touch the shutter, covers the whole time you have to hold still (also while the camera opens and measures the light) and runs evenly to the end; it learns how long your phone takes from your last Night photos. The dot in the middle only starts to follow your movement once the camera is really taking the photo, so it no longer drifts off before that.
 
 ## [1.5.0] - 2026-12-24

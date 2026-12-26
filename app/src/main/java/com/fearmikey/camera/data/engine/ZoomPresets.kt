@@ -92,6 +92,9 @@ object ZoomPresets {
     /** Proportional to the 35mm-equivalent focal length. */
     private val ListedLens.equivalent: Float get() = focal / diagonal
 
+    /** Magnification of each telephoto behind [cameraId] relative to its main camera. */
+    fun telephotoMagnifications(manager: CameraManager, cameraId: String): List<Float> = telephotoLenses(manager, cameraId).map { it.first }
+
     /**
      * Magnification of each distinct lens behind [cameraId] (or each same-facing camera)
      * relative to the main camera.
@@ -135,6 +138,22 @@ object ZoomPresets {
     } catch (e: Exception) {
         Log.w(TAG, "Unable to read lens focal lengths: ${e.message}")
         emptyList()
+    }
+
+    /**
+     * Magnification of the physical lens [physicalId] behind the logical camera [cameraId], relative
+     * to its main camera; null when that can't be told. For a lens's full sensor: a crop variant
+     * counts as the longer lens it stands for.
+     */
+    fun magnificationOf(manager: CameraManager, cameraId: String, physicalId: String?): Float? = try {
+        val lenses = manager.getCameraCharacteristics(cameraId).physicalCameraIds
+            .mapNotNull { id -> lensOf(id, manager.getCameraCharacteristics(id)) }
+        val main = lenses.maxByOrNull { it.diagonal }
+        val active = lenses.firstOrNull { it.id == physicalId }
+        if (main != null && active != null) active.equivalent / main.equivalent else null
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to compare lens $physicalId: ${e.message}")
+        null
     }
 
     private fun lensOf(id: String, chars: CameraCharacteristics): ListedLens? {
