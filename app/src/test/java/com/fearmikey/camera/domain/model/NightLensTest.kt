@@ -2,37 +2,37 @@ package com.fearmikey.camera.domain.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NightLensTest {
-    private fun light(exposureNs: Long, iso: Int, boost: Int) =
-        NightHoldLimit.light(NightExposure.Metered(exposureNs, iso, boost), 2.8f)
+    private val pixel = listOf(4.6f)
 
     @Test
-    fun theDarkBedroomAt5x_isTakenWithTheMainCamera() {
-        // 0.0864 s at ISO 3197, a quarter brighter than metered.
-        val zoom = NightLens.mainCameraZoom(5f, 4.7f, light(86_400_000L, 3197 * 4 / 5, 100))!!
-        assertTrue(zoom < 4.7f && zoom > 4.4f)
+    fun aDarkViewfinderOnTheMainCamera_keepsItForThePhoto() {
+        assertEquals(3.91f, NightLens.sameLensZoom(5f, 1f, pixel)!!, 0.001f)
+        assertEquals(3.91f, NightLens.sameLensZoom(10f, 1f, pixel)!!, 0.001f)
+        // The lens may work out as longer than the zoom button says.
+        assertEquals(4.42f, NightLens.sameLensZoom(5f, 1f, listOf(5.2f))!!, 0.001f)
     }
 
     @Test
-    fun theDimRoomAt5x_keepsTheTelephoto() {
-        assertNull(NightLens.mainCameraZoom(5f, 4.7f, light(66_778_019L, 1056, 191)))
+    fun aViewfinderOnTheTelephoto_isLeftAlone() {
+        assertNull(NightLens.sameLensZoom(5f, 4.6f, pixel))
+        assertNull(NightLens.sameLensZoom(10f, 4.6f, pixel))
     }
 
     @Test
-    fun otherLensesAndUnknownLight_areLeftAlone() {
-        assertNull(NightLens.mainCameraZoom(1f, 1f, 1000.0))
-        assertNull(NightLens.mainCameraZoom(4f, 1f, 1000.0)) // the main camera already
-        assertNull(NightLens.mainCameraZoom(0.5f, 0.5f, 1000.0))
-        assertNull(NightLens.mainCameraZoom(5f, null, 1000.0))
-        assertNull(NightLens.mainCameraZoom(5f, 4.7f, null))
-        assertNull(NightLens.mainCameraZoom(10f, 4.7f, 1000.0))
+    fun belowTheTelephoto_nothingChanges() {
+        assertNull(NightLens.sameLensZoom(1f, 1f, pixel))
+        assertNull(NightLens.sameLensZoom(2f, 1f, pixel))
+        assertNull(NightLens.sameLensZoom(0.5f, 0.5f, pixel))
+        assertNull(NightLens.sameLensZoom(5f, 1f, emptyList()))
+        assertNull(NightLens.sameLensZoom(5f, null, pixel))
     }
 
     @Test
-    fun aLensThatClaimsMoreThanTheZoom_stillGetsARatioBelowIt() {
-        assertEquals(4.85f, NightLens.mainCameraZoom(5f, 5.2f, 1000.0)!!, 0.001f)
+    fun withTwoTelephotos_theNextLongerOneCounts() {
+        assertEquals(2.55f, NightLens.sameLensZoom(6f, 1f, listOf(3f, 5f))!!, 0.001f)
+        assertEquals(4.25f, NightLens.sameLensZoom(6f, 3f, listOf(3f, 5f))!!, 0.001f)
     }
 }

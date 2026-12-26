@@ -1,36 +1,32 @@
 package com.fearmikey.camera.domain.model
 
 /**
- * Which lens a zoomed Night photo is taken with. A telephoto collects a fraction of the main camera's light
- * (on a Pixel 10 Pro XL f/2.8 with a small sensor against f/1.68), so in a dark room a crop of the main camera
- * shows more than the telephoto's own picture. Pixel Camera does the same.
+ * Keeps a zoomed Night photo on the lens the viewfinder shows. In the dark a phone shows 5x as a crop of its
+ * main camera, which collects far more light than the telephoto, but a new capture session starts on the
+ * telephoto again. The photo then used the main camera's exposure, focus and white balance on another lens
+ * (seen on a Pixel 10 Pro XL: orange and out of focus).
  *
- * The camera picks the lens by the zoom ratio, and the telephoto only from its own magnification on: the photo is
- * taken a little below that, and the rest is cropped. Pure Kotlin (NightLensTest).
+ * The camera picks the lens by the zoom ratio, a longer one only from about its own magnification on: the photo is
+ * taken below that, and the rest is cropped. Pure Kotlin (NightLensTest).
  */
 object NightLens {
     /**
-     * From this light on (NightHoldLimit.light). Two scenes at 5x on the owner's phone: at 48 the telephoto was fine,
-     * at about 80 it lost the detail, and Pixel Camera used its main camera there.
+     * How far below the longer lens's magnification. That is worked out from focal length and sensor size, and the
+     * camera may change a good deal earlier. It costs no detail: these frames are enlarged from the sensor anyway.
      */
-    const val DARK = 55.0
+    private const val BELOW = 0.85f
 
-    /** Below the telephoto's magnification, with room for a camera that rounds it. */
-    private const val BELOW = 0.97f
-
-    /** Zoomed in further than this past the telephoto, a crop of the main camera has too few pixels left. */
-    private const val MOST_PAST = 1.5f
-
-    /** Shorter lenses gather about as much light as the main camera or crop too little to matter. */
-    private const val TELEPHOTO = 2f
+    /** Lenses whose magnifications are closer than this are the same one. */
+    private const val SAME = 1.15f
 
     /**
-     * The zoom ratio to shoot with instead of [zoom] so that the main camera takes the photo, or null to leave it.
-     * [lensZoom]: magnification of the lens the viewfinder uses. [light]: null when it isn't known.
+     * The zoom ratio to shoot with instead of [zoom] so that the viewfinder's lens takes the photo, or null when
+     * [zoom] does that already. [lensZoom]: that lens's magnification, null if unknown. [telephotos]: magnifications of the phone's telephotos.
      */
-    fun mainCameraZoom(zoom: Float, lensZoom: Float?, light: Double?): Float? {
-        if (lensZoom == null || light == null || lensZoom < TELEPHOTO || light < DARK) return null
-        if (zoom > lensZoom * MOST_PAST) return null
-        return minOf(zoom, lensZoom) * BELOW
+    fun sameLensZoom(zoom: Float, lensZoom: Float?, telephotos: List<Float>): Float? {
+        if (lensZoom == null || zoom <= lensZoom) return null
+        // A little beyond the zoom too: "5x" can be a lens of 5.2.
+        val longer = telephotos.filter { it > lensZoom * SAME && it <= zoom * SAME }.minOrNull() ?: return null
+        return (longer * BELOW).coerceIn(lensZoom, zoom)
     }
 }

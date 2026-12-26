@@ -92,6 +92,9 @@ object ZoomPresets {
     /** Proportional to the 35mm-equivalent focal length. */
     private val ListedLens.equivalent: Float get() = focal / diagonal
 
+    /** Magnification of each telephoto behind [cameraId] relative to its main camera. */
+    fun telephotoMagnifications(manager: CameraManager, cameraId: String): List<Float> = telephotoLenses(manager, cameraId).map { it.first }
+
     /**
      * Magnification of each distinct lens behind [cameraId] (or each same-facing camera)
      * relative to the main camera.

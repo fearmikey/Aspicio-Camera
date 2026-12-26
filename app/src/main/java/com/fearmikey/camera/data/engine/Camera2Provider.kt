@@ -404,11 +404,17 @@ class Camera2Provider(
         val camera: String,
         val light: SceneLight,
         val start: NightStart,
-        /** Set when the main camera takes the photo instead of the viewfinder's telephoto (NightLens): the zoom to shoot with. */
-        val mainCameraZoom: Float?,
+        /** Set when the camera would change to a longer lens than the viewfinder's (NightLens): the zoom to shoot with. */
+        val sameLensZoom: Float?,
     )
 
-    /** [Hold.mainCameraZoom] of the capture that is running. */
+    /**
+     * Another lens than the viewfinder's took a Night photo all the same (camera and zoom): from then on
+     * photos there measure for themselves.
+     */
+    private val lensChanges: MutableSet<Pair<String, Float>> = ConcurrentHashMap.newKeySet()
+
+    /** [Hold.sameLensZoom] of the capture that is running. */
     @Volatile private var shotZoom: Float? = null
 
     /** The zoom the camera is asked for. */
@@ -456,21 +462,20 @@ class Camera2Provider(
         val (_, id, chars) = lensFor(currentCameraSelector) ?: return null
         val light = SceneLight.of(viewfinder?.metered)
         val metered = viewfinder?.metered ?: viewfinder?.latest
-        val mainCameraZoom = NightLens.mainCameraZoom(
-            currentZoomRatio, viewfinder?.focus?.lens?.let { lensZoom(id, it) }, metered?.let { NightHoldLimit.light(it, viewfinder?.fNumber) },
+        val sameLensZoom = NightLens.sameLensZoom(currentZoomRatio, viewfinder?.focus?.lens?.let { lensZoom(id, it) }, telephotos(id))
+        // Exposure, focus and colors only mean something for the lens they were read from.
+        val start = NightStart.of(
+            (id to currentZoomRatio) !in lensChanges && fromViewfinder(chars, viewfinder) != null, viewfinder?.converged == true, light,
         )
-        // Exposure, focus and colors of the telephoto mean nothing for the main camera: it meters itself.
-        val start = NightStart.of(mainCameraZoom == null && fromViewfinder(chars, viewfinder) != null, viewfinder?.converged == true, light)
         val expected = synchronized(holdHistory) { holdHistory.expected(id, start, light) }
         val limitMs = NightHoldLimit.ms(metered, viewfinder?.fNumber)
         val quick = viewfinder?.metered?.let {
             NightQuickBurst.of(
-                it, nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS), id, viewfinder.focus.lens)
-                    .let { l -> if (mainCameraZoom != null) l.copy(lensZoom = 1f) else l },
+                it, nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS), id, viewfinder.focus.lens),
                 NightHoldLimit.burstLeftNs(limitMs, expected.leadInMs),
             )
         } ?: NightQuickBurst.UNKNOWN
-        return Hold(NightHoldEstimate(expected, quick, touchNs, limitMs), viewfinder, id, light, start, mainCameraZoom)
+        return Hold(NightHoldEstimate(expected, quick, touchNs, limitMs), viewfinder, id, light, start, sameLensZoom)
     }
 
     /**
@@ -589,6 +594,13 @@ class Camera2Provider(
         return Bitmap.createBitmap(bitmap, box.left, box.top, box.width, box.height, matrix, true).also {
             if (it !== bitmap) bitmap.recycle()
         }
+    }
+
+    /** The middle of [preview], [crop] times enlarged in the viewfinder. */
+    private fun cropped(preview: Bitmap, crop: Float): Bitmap {
+        val box = ExtendedZoom.cropBox(FrameGeometry.Box(0, 0, preview.width, preview.height), crop)
+        if (box.width == preview.width && box.height == preview.height) return preview
+        return Bitmap.createBitmap(preview, box.left, box.top, box.width, box.height).also { if (it !== preview) preview.recycle() }
     }
 
     private fun isFront(chars: CameraCharacteristics): Boolean =
@@ -930,7 +942,9 @@ class Camera2Provider(
 
     /** [meter] of a Night session of its own: with the focus it found, or the viewfinder's when it found none (NightFocus). */
     private fun nightFocus(meter: Meter, chars: CameraCharacteristics): Meter {
-        val choice = NightFocus.choose(meter.focus ?: return meter, viewfinderFocus)
+        // Shooting at another zoom to keep the lens (shotZoom) doesn't change where it focuses.
+        val seen = viewfinderFocus?.let { f -> if (shotZoom != null && f.zoom == currentZoomRatio) f.copy(zoom = meter.focus?.zoom ?: f.zoom) else f }
+        val choice = NightFocus.choose(meter.focus ?: return meter, seen)
         // Without a tap metering ran continuous autofocus, which a still request then locks.
         val lockable = chars[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]?.contains(CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
         val hold = if (lockable) NightFocus.hold(meter.focus, choice, tapMetering(chars)?.focus == true, lockedFocus(chars) != null) else NightFocus.Hold.DISTANCE
@@ -943,6 +957,12 @@ class Camera2Provider(
 
     private fun lensZoom(camera: String, lens: String): Float? =
         lensZooms.getOrPut("$camera/$lens") { ZoomPresets.magnificationOf(cameraManager, camera, lens) ?: 0f }.takeIf { it > 0f }
+
+    /** Magnification of the telephotos behind each camera, read once. */
+    private val telephotoZooms = ConcurrentHashMap<String, List<Float>>()
+
+    private fun telephotos(camera: String): List<Float> =
+        telephotoZooms.getOrPut(camera) { ZoomPresets.telephotoMagnifications(cameraManager, camera) }
 
     /** Shortest frame duration of the YUV stream at [size] (the stack's capture stream). */
     private fun minFrameDurationNs(chars: CameraCharacteristics, size: Size): Long =
@@ -1060,14 +1080,15 @@ class Camera2Provider(
         // how much is really left.
         val hold = if (kind == StackKind.NIGHT) touchedHold ?: newHold(System.nanoTime(), null) else null
         touchedHold = null
-        shotZoom = hold?.mainCameraZoom
-        // Nothing the telephoto's viewfinder read fits the main camera.
-        val viewfinder = hold?.viewfinder?.takeIf { hold.mainCameraZoom == null }
-        if (shotZoom != null) Log.i(TAG, "Night: dark, main camera at ${shotZoom}x for ${currentZoomRatio}x")
+        shotZoom = hold?.sameLensZoom
+        val viewfinder = hold?.viewfinder
+        if (shotZoom != null) Log.i(TAG, "Night: ${shotZoom}x for ${currentZoomRatio}x, to stay on the viewfinder's lens ${viewfinder?.focus?.lens}")
         reportStage(hold?.estimate?.started() ?: CaptureStage(CapturePhase.METERING))
 
         // Leaving the app while the frames are merged resets the zoom.
         val extraCrop = extraCrop()
+        // The viewfinder crops for zoom past the camera's maximum itself, but not for shotZoom.
+        val previewCrop = extraCrop / ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
 
         val reader = ImageReader.newInstance(
             size.width, size.height, ImageFormat.YUV_420_888, // Merging a frame takes longer than exposing a short one. With 3 the camera could have to wait for
@@ -1205,7 +1226,7 @@ class Camera2Provider(
                 nightPreviewShown() && pacer.wants(mergeMs, nowMs - burstStartMs)
             ) {
                 val upright = chars[CameraCharacteristics.SENSOR_ORIENTATION] ?: 90
-                stacker.preview(upright, digitalGain, maxMergeGain)?.let(show)
+                stacker.preview(upright, digitalGain, maxMergeGain)?.let { show(cropped(it, previewCrop)) }
                 pacer.rendered(android.os.SystemClock.elapsedRealtime() - nowMs, mergeMs)
             }
             maybeFinish()
@@ -1256,7 +1277,7 @@ class Camera2Provider(
                 testData?.run {
                     metered.result?.let { result("metering ended", it) }
                     event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance} ${meter.hold}")
-                    note("zoom $currentZoomRatio${shotZoom?.let { " taken at $it with the main camera" } ?: ""}, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
+                    note("zoom $currentZoomRatio${shotZoom?.let { " taken at $it to stay on the viewfinder's lens" } ?: ""}, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
                     value("zoom", currentZoomRatio)
                 }
                 reportProgress(PROGRESS_METERED)
@@ -1404,6 +1425,7 @@ class Camera2Provider(
                                         if (meter.focus?.lens != null && lens != null && lens != meter.focus.lens) {
                                             Log.w(TAG, "Night: lens $lens took over from ${meter.focus.lens}")
                                             testData?.event("lens $lens took over from ${meter.focus.lens}")
+                                            hold?.let { lensChanges += it.camera to currentZoomRatio }
                                         }
                                     }
                                 }

@@ -45,16 +45,11 @@ object NightHoldLimit {
      */
     fun ms(viewfinder: NightExposure.Metered?, fNumber: Float?): Long {
         if (viewfinder == null) return SHORTEST_MS
-        val light = light(viewfinder, fNumber)
+        val aperture = fNumber?.takeIf { it > 0f }?.let { F_NUMBER / it } ?: 1.0
+        val light = NightExposure.meteredAmount(viewfinder) / 1e9 * aperture * aperture
         if (light <= PIXEL.first().first) return SHORTEST_MS
         val (a, b) = PIXEL.zipWithNext().firstOrNull { (_, b) -> light <= b.first } ?: return LONGEST_MS
         return a.second + ((b.second - a.second) * ln(light / a.first) / ln(b.first / a.first)).toLong()
-    }
-
-    /** How dark it is: ISO-seconds as a lens of f/[F_NUMBER] would need them. */
-    fun light(viewfinder: NightExposure.Metered, fNumber: Float?): Double {
-        val aperture = fNumber?.takeIf { it > 0f }?.let { F_NUMBER / it } ?: 1.0
-        return NightExposure.meteredAmount(viewfinder) / 1e9 * aperture * aperture
     }
 
     /** Frames that may wait for the merge, 19 MB each at 12 MP, allocated as they are needed ([totalRamBytes]: of the phone). */
