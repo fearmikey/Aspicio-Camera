@@ -22,6 +22,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import com.fearmikey.camera.data.engine.analysis.SensorFaces
 import com.fearmikey.camera.domain.model.FaceBoxShape
+import com.fearmikey.camera.domain.model.FaceConfirmation
 import com.fearmikey.camera.domain.model.FaceSourcePicker
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.NormRect
@@ -125,19 +126,22 @@ private fun PalmTimerBoxes(
         return floatArrayOf(m.left, m.top, m.right, m.bottom)
     }
     val picker = remember { FaceSourcePicker() }
+    // The analyzer's face is one FaceLocator has seen; the camera alone also reports lamps and doorways.
+    val confirmation = remember { FaceConfirmation() }
 
     LaunchedEffect(gestureFlow, viewSize) {
         if (viewSize == IntSize.Zero) return@LaunchedEffect
         var lastTime = -1L
         gestureFlow.collect { st ->
             if (!st.analyzing) {
-                hands.clear(); faces.clear(); picker.reset(); lastTime = -1L
+                hands.clear(); faces.clear(); picker.reset(); confirmation.clear(); lastTime = -1L
                 return@collect
             }
             if (st.timeNs == lastTime) return@collect // only isTimerPending changed
             lastTime = st.timeNs
             hands.submit(listOfNotNull(st.handBox?.let { toView(it, st) }), st.timeNs)
             val face = st.faceBox?.takeIf { faceOn.value }
+            confirmation.confirm(listOfNotNull(face?.let { toView(it, st) }?.let { NormRect(it[0], it[1], it[2], it[3]) }), st.timeNs)
             if (picker.onAnalyzer(face != null, st.timeNs)) {
                 faces.submit(listOfNotNull(face?.let { toView(it, st) }), st.timeNs)
             }
@@ -152,16 +156,13 @@ private fun PalmTimerBoxes(
             val g = sf.geometry ?: return@collect
             if (!sf.supported || !gestureFlow.value.analyzing || g.front != front.value) return@collect
             // The palm timer ties the hand to one person: the largest face.
-            val main = sf.faces.firstOrNull()?.takeIf { faceOn.value }
+            val w = viewSize.width.toFloat()
+            val h = viewSize.height.toFloat()
+            // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
+            val drawn = sf.faces.map { FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(it, g, w, h, zoom.value()), w, h, up.value()) }
+            val main = confirmation.filter(drawn, sf.timeNs).firstOrNull()?.takeIf { faceOn.value }
             if (!picker.onSensor(main != null, sf.timeNs)) return@collect
-            val box = main?.let {
-                val w = viewSize.width.toFloat()
-                val h = viewSize.height.toFloat()
-                // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
-                val m = FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(it, g, w, h, zoom.value()), w, h, up.value())
-                floatArrayOf(m.left, m.top, m.right, m.bottom)
-            }
-            faces.submit(listOfNotNull(box), sf.timeNs)
+            faces.submit(listOfNotNull(main?.let { floatArrayOf(it.left, it.top, it.right, it.bottom) }), sf.timeNs)
         }
     }
 
