@@ -41,12 +41,13 @@ object NightHoldLimit {
     /**
      * The limit for what the viewfinder meters at the touch; between the measured scenes it grows with
      * the stops between them. [fNumber] of the lens in use: a telephoto collects less light from the same
-     * scene. Without a reading the shortest limit, so it is never too long.
+     * scene. Without a reading the shortest limit, so it is never too long. [brighten]: how much darker than that
+     * a test frame found the scene.
      */
-    fun ms(viewfinder: NightExposure.Metered?, fNumber: Float?): Long {
+    fun ms(viewfinder: NightExposure.Metered?, fNumber: Float?, brighten: Double = 1.0): Long {
         if (viewfinder == null) return SHORTEST_MS
         val aperture = fNumber?.takeIf { it > 0f }?.let { F_NUMBER / it } ?: 1.0
-        val light = NightExposure.meteredAmount(viewfinder) / 1e9 * aperture * aperture
+        val light = NightExposure.meteredAmount(viewfinder) / 1e9 * aperture * aperture * brighten.coerceAtLeast(1.0)
         if (light <= PIXEL.first().first) return SHORTEST_MS
         val (a, b) = PIXEL.zipWithNext().firstOrNull { (_, b) -> light <= b.first } ?: return LONGEST_MS
         return a.second + ((b.second - a.second) * ln(light / a.first) / ln(b.first / a.first)).toLong()

@@ -171,8 +171,13 @@ class NightHoldEstimate(
     private val expected: NightHoldTiming,
     private val quick: NightQuickBurst,
     val startNs: Long,
-    val limitMs: Long,
+    limitMs: Long,
 ) {
+    /** NightHoldLimit.ms, for the darkest light measured so far. */
+    @Volatile
+    var limitMs: Long = limitMs
+        private set
+
     private var openNs = 0L
     private var burstNs = 0L
     private var firstNs = 0L
@@ -203,6 +208,12 @@ class NightHoldEstimate(
         openNs = nowNs
         val light = expected.lightMs.toDouble()
         return stage(CapturePhase.METERING, nowNs, light, burstAfterMs(ms(startNs, nowNs) + light))
+    }
+
+    /** A test frame found the scene darker than the viewfinder said: the limit is that of the darker scene. */
+    @Synchronized
+    fun darker(limitMs: Long) {
+        this.limitMs = maxOf(this.limitMs, limitMs)
     }
 
     /** Another frame is needed to measure the light: about [frameMs] more. */

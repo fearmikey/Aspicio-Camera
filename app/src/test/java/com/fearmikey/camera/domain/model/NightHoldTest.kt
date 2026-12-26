@@ -153,6 +153,26 @@ class NightHoldTest {
     }
 
     @Test
+    fun aDarkerSceneThanTheViewfinderSaid_getsItsOwnLimit() {
+        // The owner's 10x photo: 2.2 s were over before the burst, which got 3 x 33 ms.
+        val seen = NightExposure.Metered(66_657_822L, 1056, 350)
+        val limit = NightHoldLimit.ms(seen, 2.8f)
+        assertEquals(2161.0, limit.toDouble(), 5.0)
+        val estimate = NightHoldEstimate(NightHoldTiming(400, 800, 1.0, 1.0), NightQuickBurst.UNKNOWN, 0L, limit)
+        val brighten = 16 * 2.302
+        estimate.darker(NightHoldLimit.ms(seen, 2.8f, brighten))
+        assertEquals(NightHoldLimit.LONGEST_MS, estimate.limitMs)
+        val tele = limits.copy(handheldMaxNs = 33_000_000L, zoom = 10f, handheldMax1xNs = 125_000_000L, lensZoom = 4.6f)
+        val starved = NightExposure.plan(seen, tele, brighten, NightHoldLimit.burstLeftNs(limit, 2230L))
+        val plan = NightExposure.plan(seen, tele, brighten, NightHoldLimit.burstLeftNs(estimate.limitMs, 2230L))
+        assertEquals(100.0, starved.burstNs / 1e6, 1.0)
+        assertTrue("${plan.frames} x ${plan.exposureNs}", plan.burstNs > 8 * starved.burstNs)
+        // Never back down.
+        estimate.darker(NightHoldLimit.SHORTEST_MS)
+        assertEquals(NightHoldLimit.LONGEST_MS, estimate.limitMs)
+    }
+
+    @Test
     fun gate_leavesOutWhatWouldEndLate() {
         val gate = NightBurstGate(8, 300_000_000L, 2_000_000_000L)
         assertEquals(5, gate.frameExposed(400_000_000L)) // 1.64 s left

@@ -60,6 +60,10 @@ constexpr double kSparseBlackPercentile = 0.5;
 // Such a frame may be brightened past the capture plan's ceiling, by this much at most and only
 // while its noise (before noise reduction, 8-bit levels of the photo) stays below these.
 constexpr double kSparseMoreGain = 8.0;
+// Less of it the noisier black itself is in the merged frames (8-bit levels), none from the second value on:
+// there it only turned the curtain around the lit part into colored specks.
+constexpr double kSparseCleanBlack = 1.5;
+constexpr double kSparseNoisyBlack = 2.5;
 constexpr double kSparseDarkNoise = 9.0;
 constexpr double kSparseLitNoise = 22.0;
 constexpr double kNightContrast = 1.35;    // S-curve slope at the pivot (sRGB-encoded) at full strength
@@ -415,13 +419,15 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     if (sparse > 0.0 && noise.valid) {
         const int dark = static_cast<int>(std::lround(255.0 * linearToSrgb(rawLogAvg)));
         const int lit = static_cast<int>(std::lround(255.0 * linearToSrgb(std::min(1.0, peak + grayBlack))));
-        const double most = std::min({autoGain, gain * std::pow(kSparseMoreGain, sparse), kNightMaxGain});
+        const double blackNoise = noise.total(dark);
+        const double room = std::clamp((kSparseNoisyBlack - blackNoise) / (kSparseNoisyBlack - kSparseCleanBlack), 0.0, 1.0);
+        const double most = std::min({autoGain, gain * std::pow(kSparseMoreGain, sparse * room), kNightMaxGain});
         for (double g = most; g > gain; g /= 1.1) {
             const double c = contrastFor(lookFor(g, leastLook));
             const NoiseCurve shown = toneMapped(noise, grayBlack, g, c);
             if (shown.visible(levelOf(dark, grayBlack, g, c)) <= kSparseDarkNoise && shown.visible(levelOf(lit, grayBlack, g, c)) <= kSparseLitNoise) gain = g;
         }
-        log.add("Night: %.1f stops between the lit part and the rest, gain up to %.2f, taken %.2f", std::log2(std::max(litShare, 1.0)), most, gain);
+        log.add("Night: %.1f stops between the lit part and the rest, noise of black %.1f, gain up to %.2f, taken %.2f", std::log2(std::max(litShare, 1.0)), blackNoise, most, gain);
     }
     const double stops = std::log2(gain);
     const double look = lookFor(gain, leastLook);

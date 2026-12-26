@@ -1476,6 +1476,11 @@ class Camera2Provider(
                     var whenReported: (() -> Unit)? = null
                     fun go(wanted: Double) {
                         val total = if (wanted >= NightExposure.PROBE_TOLERANCE) brighten * wanted else brighten
+                        // The viewfinder's auto-exposure gives up long before the light does.
+                        if (total > 1.0 && meter.exposureNs != null && meter.iso != null) hold?.run {
+                            val seen = NightExposure.Metered(meter.exposureNs, meter.iso, meter.boost)
+                            estimate.darker(NightHoldLimit.ms(seen, viewfinder?.fNumber, total))
+                        }
                         val next = planNight(chars, meter, size, total, timeLeftNs())
                         val again = !stopped && round < NIGHT_PROBE_ROUNDS && (wanted >= NightExposure.MAX_BRIGHTEN || lensMoves)
                         Log.i(
