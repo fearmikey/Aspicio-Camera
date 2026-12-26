@@ -265,12 +265,14 @@ void checkBlackFrame() {
         const int black = wall == 116 ? 6 : 34;
         cv::Mat scene(kDarkH, kDarkW, CV_8UC3, cv::Scalar::all(wall)), sum, out;
         cv::rectangle(scene, {0, 0, kDarkW * 18 / 100, kDarkH}, cv::Scalar::all(black), cv::FILLED);
+        // Its glass and the dark parts of the picture are not quite black: only its edge sets the black point.
+        if (wall == 116) cv::rectangle(scene, {kDarkW * 2 / 100, 0, kDarkW * 26 / 100, kDarkH}, cv::Scalar::all(22), cv::FILLED);
         scene.convertTo(sum, CV_16UC3, kFrames);
         night::Log log;
         night::nightToneMap(sum, kFrames, 1.0, 32.0, night::NoiseCurve{}, out, log);
         const double wallOut = cv::mean(out(cv::Rect(kDarkW / 2, 200, 400, 400)))[0], blackOut = cv::mean(out(cv::Rect(100, 200, 200, 400)))[0];
         const std::string is = " (wall " + std::to_string(wallOut) + ", black " + std::to_string(blackOut) + ")";
-        if (wall == 116) check(wallOut > 130 && wallOut < 160, "black frame: a dim wall is brightened" + is);
+        if (wall == 116) check(wallOut > 140 && wallOut < 160, "black frame: a dim wall is brightened" + is);
         else check(std::abs(wallOut - wall) < 6 && blackOut < 24, "black frame: a bright wall stays, black is black" + is);
     }
 }
