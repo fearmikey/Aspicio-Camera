@@ -25,16 +25,10 @@ inline double linearToSrgb(double c) {
 
 // Night tone mapping parameters (linear light unless noted). See nightToneMap.
 constexpr double kNightKey = 0.14;         // target log-average luminance (a third of a stop under middle grey)
-constexpr double kNightHighTarget = 0.5;   // ...but the 90th percentile lands at most here (pre shoulder)
 constexpr double kNightHighPercentile = 0.90;
-// A small lit area in a black frame (a doorway down a dark hallway) is past the 90th percentile:
-// the 99th percentile of the pixels that are not clipped lights lands at most here (pre shoulder).
-constexpr double kNightPeakTarget = 3.0;
 constexpr double kNightPeakPercentile = 0.99;
 constexpr float kNightClipped = 0.9f;      // linear luminance from which a pixel is a clipped light
-// Frames the camera could expose fully (a dim room, not a dark one) are bright enough as they are:
-// lifted to kNightKey, their walls and shadows turned into a pale, flat haze.
-constexpr double kNightExposedKey = 0.08;    // target of such frames
+// Frames the camera could expose fully (a dim room, not a dark one): kNightKey doesn't limit them.
 constexpr double kNightExposedFrom = 0.03;   // log-average luminance of the frames where that starts...
 constexpr double kNightExposedFull = 0.075;  // ...and where it holds in full
 // They get the look (black point, contrast) in full all the same. Brighter frames have contrast of their own, and
@@ -44,11 +38,12 @@ constexpr double kNightLookNone = 0.13;
 constexpr double kNightFlatFull = 1.7;
 constexpr double kNightFlatNone = 2.2;
 constexpr double kNightExposedMaxBlack = 0.0125;  // most of the black point such frames get, brighter flat ones too
-// A black object before a pale wall (a picture frame, zoomed in) pulls the log-average down although most of the
-// frame is the wall: with its median this many stops above the log-average, the median says how bright it gets.
-constexpr double kNightWallFromStops = 0.5;
-constexpr double kNightWallFullStops = 1.1;
-constexpr double kNightWallTarget = 0.30;
+// How bright a photo comes out, measured on Pixel Camera's photos of the same scenes (nine pairs, 1x to 10x): the
+// bright part of the picture (90th percentile) is near this level whatever the scene, and the brightest unclipped
+// things stay below the second. Frames brighter than that are darkened.
+constexpr double kNightBrightLevel = 151.0;
+constexpr double kNightPeakLevel = 220.0;
+constexpr double kNightMinGain = 0.25;
 constexpr double kNightMaxGain = 32.0;     // brightening cap (5 EV), incl. the capture plan's shortfall
 constexpr double kNightBlackPercentile = 0.005;
 constexpr double kNightMaxBlack = 0.02;    // black point never above this...
@@ -301,15 +296,11 @@ NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain, double
 //     - black point per channel: a low percentile (the sensor/ISP pedestal, which a large gain
 //       would turn into a colored haze), capped so it can never eat the picture;
 //     - log-average and 90th percentile luminance above the black point.
-//     Frames of a dim room that auto-exposure managed to expose are meant to look about as they
-//     are: brightened to kNightKey the owner's room came out pale next to Pixel Camera's (walls
-//     at 112 instead of 80, shadows at 39 instead of 13). Their target falls to kNightExposedKey,
-//     and they get the black point and the contrast even without brightening (`leastLook`).
-//     Gain = key / log-average, limited so the 90th percentile is not pushed past
-//     kNightHighTarget (a lit facade under a black sky sets the exposure, not the sky) nor
-//     the 99th percentile of the unclipped pixels past kNightPeakTarget (a lit doorway down
-//     a black hallway is less than a tenth of the frame), never below 1 (never darker than
-//     the frames) or `minGain` (exposure the capture plan could not reach), at most
+//     Frames of a dim room that auto-exposure managed to expose get the black point and the
+//     contrast even without brightening (`leastLook`).
+//     The gain brings the 90th percentile to kNightBrightLevel, as Pixel Camera does, limited so the
+//     99th percentile of the unclipped pixels stays at kNightPeakLevel (a lamp, a lit doorway) and a
+//     dark scene's log-average at kNightKey. It is below 1 for frames brighter than that, and at most
 //     kNightMaxGain and `maxGain` (the capture plan's ceiling: past it there is only noise).
 //  2. Per pixel: a LUT per channel indexed by the exact frame sum linearizes, subtracts the
 //     black point and multiplies by the gain; an extended Reinhard shoulder with white point
@@ -323,7 +314,7 @@ NoiseCurve toneMapped(const NoiseCurve& noise, double black, double gain, double
 //     "detail" is mostly noise).
 //  4. Triangular dither to 8 bits.
 void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, const NoiseCurve& noise, cv::Mat& rgbOut, Log& log,
-                  bool reduced) {
+                  bool reduced, double bias) {
     const double toUnit = 1.0 / (255.0 * frames);
     constexpr double kLumWeight[3] = {0.2126, 0.7152, 0.0722};
 
@@ -367,7 +358,6 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     std::vector<float> rawLum(count);
     for (size_t i = 0; i < count; ++i) rawLum[i] = static_cast<float>(kLumWeight[0] * lin[0][i] + kLumWeight[1] * lin[1][i] + kLumWeight[2] * lin[2][i]);
     const double highStops = std::log2(std::max(percentile(rawLum, kNightHighPercentile), 1e-4) / rawLogAvg);
-    const double middle = percentile(rawLum, 0.5);
     const double litShare = percentile(std::move(rawLum), kNightPeakPercentile) / std::max(rawLogAvg, 1e-4);
     const double sparse = (1.0 - smoothstepf(static_cast<float>(kSparseBlackLevel), static_cast<float>(kSparseMostLevel), static_cast<float>(rawLogAvg)))
         * smoothstepf(static_cast<float>(kSparseFromStops), static_cast<float>(kSparseFullStops), static_cast<float>(std::log2(std::max(litShare, 1.0))));
@@ -377,13 +367,10 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
         return smoothstepf(static_cast<float>(std::log2(from)), static_cast<float>(std::log2(full)), static_cast<float>(std::log2(rawLogAvg)));
     };
     const double exposed = rampOf(kNightExposedFrom, kNightExposedFull);
-    const double key = kNightKey * std::pow(kNightExposedKey / kNightKey, exposed);
     const double flat = 1.0 - smoothstepf(static_cast<float>(kNightFlatFull), static_cast<float>(kNightFlatNone), static_cast<float>(highStops));
     const double leastLook = exposed * flat * (1.0 - rampOf(kNightLookFull, kNightLookNone));
     // Black is as gray in a brighter frame, only contrast isn't needed there.
     const double leastBlack = exposed * flat;
-    const double wall = leastBlack * smoothstepf(static_cast<float>(kNightWallFromStops), static_cast<float>(kNightWallFullStops),
-                                                 static_cast<float>(std::log2(std::max(middle, 1e-4) / rawLogAvg)));
     const double need = std::clamp(std::log2(kNightKey / rawLogAvg) / kNightFullLookStops, 0.0, 1.0);
     double black[3];
     for (int k = 0; k < 3; ++k) {
@@ -419,13 +406,24 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double peak = unclipped.size() * 100 >= count ? percentile(std::move(unclipped), kNightPeakPercentile) : 0.0;
     const double high = percentile(std::move(lum), kNightHighPercentile);
 
-    const double wallGain = std::pow(std::max(1.0, kNightWallTarget / std::max(middle, 1e-4) * logAvg / key), wall);
-    const double autoGain = std::min({key * wallGain / std::max(logAvg, 1e-4), kNightHighTarget / std::max(high, 1e-4),
-                                      kNightPeakTarget / std::max(peak, 1e-4)});
+    // The gain that brings linear light x to a level of the photo.
+    const auto gainFor = [&](double x, double level) {
+        double lo = std::log2(kNightMinGain), hi = std::log2(kNightMaxGain) + 1.0;
+        for (int i = 0; i < 30; ++i) {
+            const double mid = (lo + hi) / 2.0, g = std::exp2(mid);
+            (toned(255.0 * linearToSrgb(x), 0.0, g, contrastFor(lookFor(g, leastLook))) < level ? lo : hi) = mid;
+        }
+        return std::exp2(lo);
+    };
+    const double keyGain = kNightKey / std::max(logAvg, 1e-4) * std::exp2(3.0 * exposed);
+    const double measured = std::min({keyGain, gainFor(high, kNightBrightLevel), peak > 0.0 ? gainFor(peak, kNightPeakLevel) : kNightMaxGain});
+    const double autoGain = measured * std::max(bias, 1.0);
+    // A darker correction comes after the shoulder, which keeps white white and would undo it.
+    const float dimmed = static_cast<float>(std::min(bias, 1.0));
     // `maxGain` (what the collected light supports) limits the automatic brightening, but never
     // the exposure the capture plan asked the merge to make up.
-    const double ceiling = std::max({std::min(maxGain, kNightMaxGain), minGain, 1.0});
-    double gain = std::clamp(std::max(autoGain, minGain), 1.0, std::min(ceiling, kNightMaxGain));
+    const double ceiling = std::min(std::max({std::min(maxGain, kNightMaxGain), minGain, 1.0}), kNightMaxGain);
+    double gain = std::clamp(autoGain, kNightMinGain, ceiling);
     const double grayBlack = kLumWeight[0] * black[0] + kLumWeight[1] * black[1] + kLumWeight[2] * black[2];
     if (sparse > 0.0 && noise.valid) {
         const int dark = static_cast<int>(std::lround(255.0 * linearToSrgb(rawLogAvg)));
@@ -444,8 +442,8 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     const double look = lookFor(gain, leastLook);
     const double contrast = contrastFor(look);
     log.add("Night tone map: logAvg %.4f p90 %.4f p99 %.4f black %.4f/%.4f/%.4f gain limits %.2f..%.2f -> gain %.2f "
-         "contrast %.2f key %.3f median %.3f wall %.2f",
-         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast, key, middle, wall);
+         "contrast %.2f",
+         logAvg, high, peak, black[0], black[1], black[2], minGain, maxGain, gain, contrast);
 
     // --- 2. tone curve ---
     // Frame sum (exact; no intermediate rounding) -> linear light above black, x gain.
@@ -486,7 +484,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
                 float x[3];
                 for (int k = 0; k < 3; ++k) x[k] = toScene[k][std::min<int>(src[k], lutSize - 1)];
                 const float m = std::max({x[0], x[1], x[2]});
-                const float shoulder = (1.0f + m * invWhiteSq) / (1.0f + m);
+                const float shoulder = dimmed * (1.0f + m * invWhiteSq) / (1.0f + m);
                 const float top = std::min(m * shoulder, 1.0f);
                 const float factor = shoulder * curve[static_cast<int>(top * (kEncSize - 1) + 0.5f)];
                 for (int k = 0; k < 3; ++k) {
@@ -502,7 +500,7 @@ void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, cons
     // Noise follows the total amplification, and a low `maxGain` means the capture has done
     // most of it on the sensor already (maxGain = ceiling / delivered sensitivity): count those
     // stops like the merge's own, or frames shot at a high ISO would be sharpened like clean ones.
-    const double noiseStops = std::min(stops + night::captureStops(maxGain), std::log2(kNightMaxGain));
+    const double noiseStops = std::clamp(stops + night::captureStops(maxGain), 0.0, std::log2(kNightMaxGain));
     FinishParams finish;
     finish.chromaDenoiseScale = noiseStops >= std::log2(kNightStrongChromaGain) ? 4 : 2;
     finish.lumaDenoise = true;
@@ -978,7 +976,7 @@ bool NightStacker::finish(double minGain, double maxGain, cv::Mat& rgbOut) {
     times.done("measure noise");
     cv::Mat sum = robust.frameSum();
     times.done("average");
-    nightToneMap(sum, merged, minGain, maxGain, noise, rgbOut, log);
+    nightToneMap(sum, merged, minGain, maxGain, noise, rgbOut, log, false, bias);
     times.done("finish");
     log.add("Night: ms per step, whole burst: %s (%d threads)", times.text().c_str(), cv::getNumThreads());
     return true;
@@ -991,7 +989,7 @@ bool NightStacker::preview(const cv::Size& size, double minGain, double maxGain,
     if (longExposure || robust.empty()) return false;
     cv::Mat sum = robust.smallFrameSum(size);
     Log discarded;  // the photo's own numbers are what counts
-    nightToneMap(sum, robust.frames(), minGain, maxGain, robust.noise(kPreviewNoiseTiles), rgbOut, discarded, true);
+    nightToneMap(sum, robust.frames(), minGain, maxGain, robust.noise(kPreviewNoiseTiles), rgbOut, discarded, true, bias);
     return true;
 }
 }  // namespace night

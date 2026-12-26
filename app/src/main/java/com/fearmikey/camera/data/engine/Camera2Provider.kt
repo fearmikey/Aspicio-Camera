@@ -1061,6 +1061,7 @@ class Camera2Provider(
         // Hundreds of MB to set up: done while the camera configures its session (see the end).
         val lazyStacker = lazy(LazyThreadSafetyMode.NONE) {
             processor.createNightStacker(size.width, size.height, longExposure = kind == StackKind.LONG_EXPOSURE, zoom = currentZoomRatio)
+                .apply { setExposureBias(exposureIndex * (chars[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]?.toDouble() ?: 0.0)) }
         }
         val stacker by lazyStacker
         // All of this state is touched only on the background handler thread (warm-up, burst

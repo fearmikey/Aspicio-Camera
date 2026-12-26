@@ -26,6 +26,11 @@ class NightStacker(val width: Int, val height: Int, val longExposure: Boolean = 
     val frameCount: Int
         get() = if (ptr != 0L) NativeVisionBridge.nativeNightFrameCount(ptr) else 0
 
+    /** Night picks its own brightness: the user's exposure correction ([ev] stops) goes on top of it. */
+    fun setExposureBias(ev: Double) {
+        if (ptr != 0L) NativeVisionBridge.nativeNightSetBias(ptr, Math.pow(2.0, ev).toFloat())
+    }
+
     /** Adds [image] to the stack and closes it. Returns false if the frame was rejected. */
     fun addFrame(image: Image): Boolean {
         image.use {

@@ -148,6 +148,13 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightA
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightSetBias(
+        JNIEnv*, jobject, jlong ptr, jfloat bias) {
+    auto* s = reinterpret_cast<night::NightStacker*>(ptr);
+    if (s) s->bias = bias;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeNightFrameCount(
         JNIEnv*, jobject, jlong ptr) {

@@ -22,8 +22,9 @@ namespace night {
 // Tone maps a sum of [frames] 8-bit frames (CV_16UC3): see NightPipeline.cpp. Releases [acc].
 // [noise]: of the mean frame (RobustSum::noise), not valid when unknown. [reduced]: the sum is a
 // reduced copy for the viewfinder, exposed like the photo but with less noise of its own.
+// [bias]: times brighter than usual, the user's exposure correction.
 void nightToneMap(cv::Mat& acc, int frames, double minGain, double maxGain, const NoiseCurve& noise, cv::Mat& rgbOut, Log& log,
-                  bool reduced = false);
+                  bool reduced = false, double bias = 1.0);
 
 // cv::warpAffine (INTER_CUBIC, WARP_INVERSE_MAP, BORDER_REFLECT) for CV_8UC3, faster; within one level of it.
 void moveCubic(const cv::Mat& img, const cv::Matx23d& map, cv::Mat& out);
@@ -58,6 +59,7 @@ public:
     const int height;
     const bool longExposure;
     int frames = 0;
+    double bias = 1.0;  // see nightToneMap
     // mutable: also what const helpers have to say about a frame.
     mutable Log log;
     // Night: where the merge's time goes.
