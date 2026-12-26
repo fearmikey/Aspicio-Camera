@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- White face boxes no longer appear on doorways, lamps and other things that aren't faces. The camera's own face detection reports those, so a face now has to be confirmed by a second detector before it is marked. The palm timer ignores the false ones too.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

@@ -650,6 +650,7 @@
     "CameraUiState + FocusState + FocusStatus": "app/src/main/java/com/fearmikey/camera/ui/camera/CameraUiState.kt (also ZoomUiState; FocusState = point, status SCANNING/FOCUSED/FAILED, isPinned (long-press AE/AF lock), isExpanded (full ring + slider vs. hold marker); captureStage, isHoldStillCapture, canFinishCaptureEarly, isSlowCapture; live zoom and panorama progress are separate CameraViewModel flows, not CameraUiState fields)",
     "PanoramaProgress + PanoramaHint": "app/src/main/java/com/fearmikey/camera/domain/model/PanoramaProgress.kt",
     "GestureOverlayState": "app/src/main/java/com/fearmikey/camera/ui/camera/CameraViewModel.kt",
+    "FaceConfirmation (a camera face counts only once FaceLocator has seen one there, then while the camera follows it; used by GestureAnalyzer, HudOverlay and PortraitOverlay; unit-tested in FaceConfirmationTest)": "domain/model/FaceConfirmation.kt",
     "CameraFaceBoxes + CameraFaceHistory (camera faces -> the palm timer's FaceLocator-style head boxes, matched by sensor timestamp; unit-tested in CameraFaceBoxesTest)": "domain/model/CameraFaceBoxes.kt",
     "HandTracker (palm timer hand tracking between palm detector runs; unit-tested in HandTrackerTest)": "domain/model/HandTracking.kt",
     "TrackFilter + TrackedBox + TrackedBoxSet + FaceSourcePicker (viewfinder box tracking; unit-tested in BoxTrackingTest; see feature_map.tracking_boxes)": "domain/model/BoxTracking.kt",

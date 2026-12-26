@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame
 import com.fearmikey.camera.data.engine.analysis.SensorFaces
 import com.fearmikey.camera.domain.model.FaceBoxShape
+import com.fearmikey.camera.domain.model.FaceConfirmation
+import com.fearmikey.camera.domain.model.NormRect
 import com.fearmikey.camera.domain.model.FaceSourcePicker
 import com.fearmikey.camera.domain.model.TrackedBox
 import com.fearmikey.camera.domain.model.ViewfinderMapping
@@ -101,6 +103,8 @@ fun PortraitFaceOverlay(
     val cache = remember { TransformCache() }
     val tracker = rememberBoxTrackerState(factory = { TrackedBox(holdNs = PORTRAIT_FACE_HOLD_NS) })
     val picker = remember { FaceSourcePicker() }
+    // Only faces the analyzer has seen too: the camera alone also reports lamps and doorways.
+    val confirmation = remember { FaceConfirmation() }
     // Updated only when it changes, so the camera's 30 results a second don't recompose this.
     var sensorHasFaces by remember { mutableStateOf(false) }
 
@@ -110,18 +114,13 @@ fun PortraitFaceOverlay(
         sensorFacesFlow.collect { sf ->
             val g = sf.geometry
             if (!sf.supported || g == null) return@collect
-            sensorHasFaces = sf.faces.isNotEmpty()
-            if (!picker.onSensor(sf.faces.isNotEmpty(), sf.timeNs)) return@collect
             val w = viewSize.width.toFloat()
             val h = viewSize.height.toFloat()
-            tracker.submit(
-                sf.faces.map { f ->
-                    // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
-                    val m = FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(f, g, w, h), w, h, faceUp())
-                    floatArrayOf(m.left, m.top, m.right, m.bottom)
-                },
-                sf.timeNs,
-            )
+            // The camera's rectangle is tight (eyes to mouth): bracket the whole face.
+            val faces = confirmation.filter(sf.faces.map { FaceBoxShape.drawnFace(ViewfinderMapping.cropToView(it, g, w, h), w, h, faceUp()) }, sf.timeNs)
+            sensorHasFaces = faces.isNotEmpty()
+            if (!picker.onSensor(faces.isNotEmpty(), sf.timeNs)) return@collect
+            tracker.submit(faces.map { floatArrayOf(it.left, it.top, it.right, it.bottom) }, sf.timeNs)
         }
     }
     // The analyzer's faces (about 10 a second) otherwise. Mapped with CameraX's
@@ -134,21 +133,19 @@ fun PortraitFaceOverlay(
             val transform = cache.get(f.transform, previewView, viewSize) ?: return@collect
             lastTime = f.facesTimeNs
             val time = if (f.facesTimeNs != 0L) f.facesTimeNs else System.nanoTime()
-            if (!picker.onAnalyzer(f.faces.isNotEmpty(), time)) return@collect
             val w = viewSize.width.toFloat()
             val h = viewSize.height.toFloat()
-            tracker.submit(
-                f.faces.map { r ->
-                    val pts = floatArrayOf(
-                        r.left * f.frameWidth, r.top * f.frameHeight,
-                        r.right * f.frameWidth, r.bottom * f.frameHeight,
-                    )
-                    transform.mapPoints(pts)
-                    // Mirroring (front camera) can swap the corners.
-                    floatArrayOf(minOf(pts[0], pts[2]) / w, minOf(pts[1], pts[3]) / h, maxOf(pts[0], pts[2]) / w, maxOf(pts[1], pts[3]) / h)
-                },
-                time,
-            )
+            val boxes = f.faces.map { r ->
+                val pts = floatArrayOf(
+                    r.left * f.frameWidth, r.top * f.frameHeight,
+                    r.right * f.frameWidth, r.bottom * f.frameHeight,
+                )
+                transform.mapPoints(pts)
+                // Mirroring (front camera) can swap the corners.
+                floatArrayOf(minOf(pts[0], pts[2]) / w, minOf(pts[1], pts[3]) / h, maxOf(pts[0], pts[2]) / w, maxOf(pts[1], pts[3]) / h)
+            }
+            confirmation.confirm(boxes.map { NormRect(it[0], it[1], it[2], it[3]) }, time)
+            if (picker.onAnalyzer(f.faces.isNotEmpty(), time)) tracker.submit(boxes, time)
         }
     }
 

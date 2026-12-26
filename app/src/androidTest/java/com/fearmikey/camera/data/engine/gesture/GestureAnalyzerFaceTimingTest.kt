@@ -148,6 +148,53 @@ class GestureAnalyzerFaceTimingTest {
         assertTrue(cameraRun.analyzed > 0 && locator.analyzed > 0 && tracking.analyzed > 0 && locatorTracking.analyzed > 0)
     }
 
+    /** The face boxes reported over 12 frames of [upright] when the camera claims a face with head box [head]. */
+    private fun facesReported(upright: Bitmap, head: NormRect): Int {
+        val buffer = Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, Matrix().apply { postRotate(-90f) }, true)
+        val eye = head.width * upright.width / 2.4f
+        val fw = CameraFaceBoxes.FACE_WIDTH_PER_EYE * eye / upright.width
+        val fh = fw * upright.width / upright.height * 1.2f
+        val top = head.top + 1.3f * eye / upright.height - CameraFaceBoxes.EYE_LINE * fh
+        val claimed = ViewfinderMapping.rotate(NormRect(head.centerX - fw / 2, top, head.centerX + fw / 2, top + fh), 270)
+        var reported = 0
+        val analyzer = GestureAnalyzer(cameraFaces = { ts -> CameraFaceHistory.Sample(ts, listOf(claimed), 4000, 3000) }) {
+            if (it.faceBoundingBox != null) reported++
+        }
+        repeat(12) { i ->
+            analyzer.processFrame(frame(buffer, 90, 1_000_000_000L + i * 33_333_333L))
+            Thread.sleep(33)
+        }
+        analyzer.close()
+        return reported
+    }
+
+    /**
+     * A face the camera claims counts only where there is one. Real faces: pictures pushed as
+     * face_<name>_<center x>_<center y>_<head width>.jpg (percent of an upright 3:4 picture).
+     */
+    @Test
+    fun cameraFace_countsOnlyWhereThereIsOne() {
+        val synthetic = Bitmap.createBitmap(960, 1280, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(70, 60, 55)) }
+        android.graphics.Canvas(synthetic).drawRect(300f, 300f, 600f, 900f, android.graphics.Paint().apply { color = android.graphics.Color.BLACK })
+        assertEquals(0, facesReported(synthetic, NormRect(0.3f, 0.25f, 0.65f, 0.6f)))
+
+        val pictures = context.getExternalFilesDir(null)?.listFiles { f -> f.name.startsWith("face_") }.orEmpty()
+        var found = 0
+        var wrong = 0
+        for (file in pictures) {
+            val (x, y, w) = file.nameWithoutExtension.split("_").takeLast(3).map { it.toFloat() / 100 }
+            val picture = BitmapFactory.decodeFile(file.path)
+            val h = w * 960 / 1280 * 1.33f
+            if (facesReported(picture, NormRect(x - w / 2, y - h * 0.41f, x + w / 2, y + h * 0.59f)) > 0) found++
+            // The same picture with the camera pointing somewhere else in it.
+            val away = if (x < 0.5f) 1f - w / 2 else w / 2
+            if (facesReported(picture, NormRect(away - w / 2, y - h * 0.41f, away + w / 2, y + h * 0.59f)) > 0) wrong++
+        }
+        Log.i(TAG, "PalmFaceTiming: camera faces confirmed $found of ${pictures.size}, wrongly $wrong")
+        assertEquals(0, wrong)
+        assertTrue("$found of ${pictures.size}", found >= pictures.size * 0.8)
+    }
+
     /**
      * Hand tracking's crop (HandTracker.requestFor, from the landmarks) must give the landmark
      * network the same hand as the palm detector's crop: same landmarks (within a few % of the

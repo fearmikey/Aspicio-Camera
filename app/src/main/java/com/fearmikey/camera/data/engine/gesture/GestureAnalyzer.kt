@@ -13,6 +13,7 @@ import com.fearmikey.camera.data.engine.processing.FaceLocator
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
 import com.fearmikey.camera.domain.model.CameraFaceBoxes
 import com.fearmikey.camera.domain.model.CameraFaceHistory
+import com.fearmikey.camera.domain.model.FaceConfirmation
 import com.fearmikey.camera.domain.model.HandLandmarks
 import com.fearmikey.camera.domain.model.HandPose
 import com.fearmikey.camera.domain.model.HandTracker
@@ -101,6 +102,9 @@ class GestureAnalyzer(
     /** Analyzed frames whose faces came from the camera since the last timing log. */
     private var cameraFaceFrames = 0
     private var usingCameraFaces: Boolean? = null
+    /** The camera takes doorways and lamps for faces: FaceLocator has to agree once. */
+    private val confirmation = FaceConfirmation()
+    private var lastConfirmNs = 0L
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -152,6 +156,7 @@ class GestureAnalyzer(
             lastRotation = rotation
             trackedFace = null
             otherFaces = emptyList()
+            confirmation.clear()
             policy.resetHold()
             tracker.reset()
         }
@@ -413,8 +418,12 @@ class GestureAnalyzer(
         }
         if (sample != null) {
             cameraFaceFrames++
-            return CameraFaceBoxes.toUprightHeadBoxes(sample.faces, sample.cropWidth, sample.cropHeight, raw.width, raw.height, rotation)
-                .map { RectF(it.left, it.top, it.right, it.bottom) }
+            val boxes = CameraFaceBoxes.toUprightHeadBoxes(sample.faces, sample.cropWidth, sample.cropHeight, raw.width, raw.height, rotation)
+            val confirmed = confirmation.filter(boxes, frameNs)
+            if (confirmed.size == boxes.size || frameNs - lastConfirmNs < CONFIRM_EVERY_NS) return confirmed.map { it.toRectF() }
+            lastConfirmNs = frameNs
+            confirmation.confirm((boxes - confirmed.toSet()).filter { looksLikeFace(raw, rotation, it) }, frameNs)
+            return confirmation.filter(boxes, frameNs).map { it.toRectF() }
         }
         trackedFace?.let { last ->
             // Track: a window around the last face, at up to full analysis resolution.
@@ -427,6 +436,20 @@ class GestureAnalyzer(
         val full = RectF(0f, 0f, 1f, 1f)
         return searchFaces(raw, rotation, full, NEAR_MAX_SIDE).takeIf { it.isNotEmpty() }
             ?: if (farPass) searchFaces(raw, rotation, full, FAR_MAX_SIDE) else emptyList()
+    }
+
+    private fun NormRect.toRectF() = RectF(left, top, right, bottom)
+
+    /** Whether FaceLocator finds a face in the camera's face box [head] too. A few milliseconds. */
+    private fun looksLikeFace(raw: Bitmap, rotation: Int, head: NormRect): Boolean {
+        // Twice the box: what FaceLocator needs around the eyes, and room for a box that is a bit off.
+        val turned = rotation % 180 != 0
+        val w = (if (turned) raw.height else raw.width).toFloat()
+        val h = (if (turned) raw.width else raw.height).toFloat()
+        val side = maxOf(head.width * w, head.height * h)
+        val area = RectF(head.centerX - side / w, head.centerY - side / h, head.centerX + side / w, head.centerY + side / h)
+        if (!area.intersect(0f, 0f, 1f, 1f)) return false
+        return searchFaces(raw, rotation, area, CONFIRM_MAX_SIDE).any { FaceConfirmation.same(it.toNorm(), head) }
     }
 
     private fun searchFaces(raw: Bitmap, rotation: Int, region: RectF, maxSide: Int): List<RectF> {
@@ -533,6 +556,10 @@ class GestureAnalyzer(
          */
         private const val SEARCH_SKIP = 2
         private const val FACE_TIMEOUT_MS = 2000L
+
+        /** How often an unconfirmed camera face is looked at, and at which size. */
+        private const val CONFIRM_EVERY_NS = 150_000_000L
+        private const val CONFIRM_MAX_SIDE = 180
         /** The network's own floor; [PalmTriggerPolicy] asks for more. */
         private const val MIN_NETWORK_SCORE = 0.5f
         /** The upright frame handed to the network (the analysis stream is 1280 x 960). */
