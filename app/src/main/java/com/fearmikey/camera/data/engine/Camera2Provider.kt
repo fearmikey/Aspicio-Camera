@@ -66,6 +66,7 @@ import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.NightHoldEstimate
 import com.fearmikey.camera.domain.model.NightHoldHistory
 import com.fearmikey.camera.domain.model.NightHoldLimit
+import com.fearmikey.camera.domain.model.NightLens
 import com.fearmikey.camera.domain.model.NightPreviewPacer
 import com.fearmikey.camera.domain.model.NightQuickBurst
 import com.fearmikey.camera.domain.model.NightStart
@@ -403,7 +404,15 @@ class Camera2Provider(
         val camera: String,
         val light: SceneLight,
         val start: NightStart,
+        /** Set when the main camera takes the photo instead of the viewfinder's telephoto (NightLens): the zoom to shoot with. */
+        val mainCameraZoom: Float?,
     )
+
+    /** [Hold.mainCameraZoom] of the capture that is running. */
+    @Volatile private var shotZoom: Float? = null
+
+    /** The zoom the camera is asked for. */
+    private fun cameraZoom(): Float = shotZoom ?: ExtendedZoom.hardwareRatio(currentZoomRatio, maxHardwareZoom())
 
     @Volatile private var touchedHold: Hold? = null
     private val holdPrefs = context.applicationContext.getSharedPreferences("night_hold_2", Context.MODE_PRIVATE)
@@ -446,16 +455,22 @@ class Camera2Provider(
     private fun newHold(touchNs: Long, viewfinder: ViewfinderReading?): Hold? {
         val (_, id, chars) = lensFor(currentCameraSelector) ?: return null
         val light = SceneLight.of(viewfinder?.metered)
-        val start = NightStart.of(fromViewfinder(chars, viewfinder) != null, viewfinder?.converged == true, light)
+        val metered = viewfinder?.metered ?: viewfinder?.latest
+        val mainCameraZoom = NightLens.mainCameraZoom(
+            currentZoomRatio, viewfinder?.focus?.lens?.let { lensZoom(id, it) }, metered?.let { NightHoldLimit.light(it, viewfinder?.fNumber) },
+        )
+        // Exposure, focus and colors of the telephoto mean nothing for the main camera: it meters itself.
+        val start = NightStart.of(mainCameraZoom == null && fromViewfinder(chars, viewfinder) != null, viewfinder?.converged == true, light)
         val expected = synchronized(holdHistory) { holdHistory.expected(id, start, light) }
-        val limitMs = NightHoldLimit.ms(viewfinder?.metered ?: viewfinder?.latest, viewfinder?.fNumber)
+        val limitMs = NightHoldLimit.ms(metered, viewfinder?.fNumber)
         val quick = viewfinder?.metered?.let {
             NightQuickBurst.of(
-                it, nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS), id, viewfinder.focus.lens),
+                it, nightLimits(chars, pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS), id, viewfinder.focus.lens)
+                    .let { l -> if (mainCameraZoom != null) l.copy(lensZoom = 1f) else l },
                 NightHoldLimit.burstLeftNs(limitMs, expected.leadInMs),
             )
         } ?: NightQuickBurst.UNKNOWN
-        return Hold(NightHoldEstimate(expected, quick, touchNs, limitMs), viewfinder, id, light, start)
+        return Hold(NightHoldEstimate(expected, quick, touchNs, limitMs), viewfinder, id, light, start, mainCameraZoom)
     }
 
     /**
@@ -696,7 +711,7 @@ class Camera2Provider(
 
     private fun applyCommon(builder: CaptureRequest.Builder) {
         // Past the camera's maximum the rest is a crop of the result (extraCrop, finishBitmap).
-        builder[CaptureRequest.CONTROL_ZOOM_RATIO] = ExtendedZoom.hardwareRatio(currentZoomRatio, maxHardwareZoom())
+        builder[CaptureRequest.CONTROL_ZOOM_RATIO] = cameraZoom()
         // Honor the user's brightness slider (metering during warm-up includes it).
         builder[CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION] = exposureIndex
         applyUnderwater(builder)
@@ -1011,8 +1026,6 @@ class Camera2Provider(
         val size = pickSize(chars, ImageFormat.YUV_420_888, MAX_NIGHT_PIXELS)
         val rotation = outputRotation(chars)
         val location = locationProvider()
-        // Leaving the app while the frames are merged resets the zoom.
-        val extraCrop = extraCrop()
         // Hundreds of MB to set up: done while the camera configures its session (see the end).
         val lazyStacker = lazy(LazyThreadSafetyMode.NONE) {
             processor.createNightStacker(size.width, size.height, longExposure = kind == StackKind.LONG_EXPOSURE, zoom = currentZoomRatio)
@@ -1047,7 +1060,14 @@ class Camera2Provider(
         // how much is really left.
         val hold = if (kind == StackKind.NIGHT) touchedHold ?: newHold(System.nanoTime(), null) else null
         touchedHold = null
+        shotZoom = hold?.mainCameraZoom
+        // Nothing the telephoto's viewfinder read fits the main camera.
+        val viewfinder = hold?.viewfinder?.takeIf { hold.mainCameraZoom == null }
+        if (shotZoom != null) Log.i(TAG, "Night: dark, main camera at ${shotZoom}x for ${currentZoomRatio}x")
         reportStage(hold?.estimate?.started() ?: CaptureStage(CapturePhase.METERING))
+
+        // Leaving the app while the frames are merged resets the zoom.
+        val extraCrop = extraCrop()
 
         val reader = ImageReader.newInstance(
             size.width, size.height, ImageFormat.YUV_420_888, // Merging a frame takes longer than exposing a short one. With 3 the camera could have to wait for
@@ -1067,6 +1087,7 @@ class Camera2Provider(
         val cleanup = {
             stackStopper = null
             cameraLost = null
+            shotZoom = null
             reader.close()
             warmup.release()
             texture.release()
@@ -1235,7 +1256,7 @@ class Camera2Provider(
                 testData?.run {
                     metered.result?.let { result("metering ended", it) }
                     event("metered ${meter.exposureNs} ns ISO ${meter.iso} boost ${meter.boost}, focus ${metered.focus} viewfinder $viewfinderFocus -> ${meter.focusDistance} ${meter.hold}")
-                    note("zoom $currentZoomRatio, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
+                    note("zoom $currentZoomRatio${shotZoom?.let { " taken at $it with the main camera" } ?: ""}, stream $size, exposure compensation $exposureIndex, camera ${camera.id}, lens listed OIS ${hasOis(chars)}")
                     value("zoom", currentZoomRatio)
                 }
                 reportProgress(PROGRESS_METERED)
@@ -1256,7 +1277,7 @@ class Camera2Provider(
                             )
                         }
                         // Same white balance for every frame of the stack: Night's is the viewfinder's.
-                        val color = hold?.viewfinder?.color?.takeIf { canSetColor(chars, hold.viewfinder) }
+                        val color = viewfinder?.color?.takeIf { canSetColor(chars, viewfinder) }
                         when {
                             color == null -> set(CaptureRequest.CONTROL_AWB_LOCK, true)
                             !(currentPrefs.underwater && underwaterInCamera()) -> color.apply(this) // Underwater sets its own
@@ -1518,7 +1539,7 @@ class Camera2Provider(
                 }
             }
 
-            val ready = if (night && hold?.start != NightStart.METERING) fromViewfinder(chars, hold?.viewfinder) else null
+            val ready = if (night && hold?.start != NightStart.METERING) fromViewfinder(chars, viewfinder) else null
             if (ready != null) {
                 Log.i(TAG, "Night: starts from the viewfinder: ${ready.exposureNs}ns ISO ${ready.iso} boost ${ready.boost}, focus ${ready.focusDistance}, ${ready.focus}")
                 metered(ready)
@@ -1526,7 +1547,7 @@ class Camera2Provider(
                 // Night doesn't wait out a pinned AE: its test frame measures what AE left open.
                 warmUp(
                     camera, session, preview, timeoutMs = NIGHT_METER_MS, longExposureMetering = true, stopWhenPinned = true,
-                    viewfinder = hold?.viewfinder?.metered, tapExtraMs = NIGHT_TAP_EXTRA_MS, onReady = ::metered,
+                    viewfinder = viewfinder?.metered, tapExtraMs = NIGHT_TAP_EXTRA_MS, onReady = ::metered,
                 )
             } else {
                 warmUp(camera, session, preview, longExposureMetering = true, onReady = ::metered)
@@ -3038,7 +3059,8 @@ class Camera2Provider(
     }
 
     /** Center crop on top of the camera's zoom for zoom past its maximum (ExtendedZoom; 1 = none). */
-    private fun extraCrop(): Float = ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
+    private fun extraCrop(): Float =
+        shotZoom?.let { currentZoomRatio / it } ?: ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
 
     /** Remembers the tap; the next capture meters and focuses there (CameraX reports focus). */
     override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {

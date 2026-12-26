@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import com.fearmikey.camera.BackgroundSaveService
 import com.fearmikey.camera.BuildConfig
 import com.fearmikey.camera.data.engine.processing.isFullRange
 import com.fearmikey.camera.domain.model.NightTestSeries
@@ -37,6 +38,8 @@ import java.util.concurrent.Executors
  * to a file as they are. Compressing them starts after that ([finish]), on a thread of its own: next to
  * the merge it made a capture of 5 s take 13 s on the owner's phone. Any failure (out of memory, disk
  * full) just ends the recording.
+ * Packing goes on for a while after the photo is saved. [BackgroundSaveService] keeps the process running
+ * until then: Android stops an app a few seconds after another one covers it.
  * The place a photo was taken at is never written.
  */
 class NightTestData private constructor(private val context: Context, private val width: Int, private val height: Int) {
@@ -58,6 +61,8 @@ class NightTestData private constructor(private val context: Context, private va
     @Volatile private var failed = false
 
     init {
+        synchronized(open) { open += name }
+        BackgroundSaveService.acquire(context)
         note("Aspicio Camera ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}), Night test data, format 2")
         note("device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}), Android ${Build.VERSION.RELEASE}, build ${Build.ID}")
         value("width", width)
@@ -193,6 +198,12 @@ class NightTestData private constructor(private val context: Context, private va
             onWorker(::compress)
             onWorker(::publish)
         }
+        // Last, also after a failure.
+        worker.execute {
+            listOf(temp, raw, seriesRaw).forEach { it.delete() }
+            synchronized(open) { open -= name }
+            BackgroundSaveService.release(context)
+        }
         worker.shutdown()
     }
 
@@ -288,6 +299,10 @@ class NightTestData private constructor(private val context: Context, private va
     companion object {
         private const val TAG = "NightTestData"
         private const val FOLDER = "Download/Aspicio"
+
+        /** Recordings that are still being written: the next shot must not take their files for leftovers. */
+        private val open = HashSet<String>()
+
         /** 16 frames as they are, and the zip exists twice for a moment. */
         private const val SPACE_NEEDED = 500_000_000L
 
@@ -295,9 +310,13 @@ class NightTestData private constructor(private val context: Context, private va
             if (!BuildConfig.DEBUG || !prefs.nightTestData) return null
             return try {
                 // Left behind if the app was closed while writing.
-                context.cacheDir.listFiles { f -> f.name.startsWith("night_") && (f.name.endsWith(".zip.tmp") || f.name.endsWith(".raw.tmp")) }?.forEach { it.delete() }
+                val writing = synchronized(open) { open.toSet() }
+                context.cacheDir.listFiles { f -> NightTestZip.isLeftover(f.name, writing) }?.forEach { it.delete() }
                 if (StatFs(context.cacheDir.path).availableBytes < SPACE_NEEDED) {
                     Log.w(TAG, "Not enough storage for Night test data")
+                    Handler(Looper.getMainLooper()).post {
+                        runCatching { Toast.makeText(context.applicationContext, "Not enough storage for Night test data", Toast.LENGTH_LONG).show() }
+                    }
                     null
                 } else {
                     NightTestData(context, width, height)

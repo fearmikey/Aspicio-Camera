@@ -37,6 +37,16 @@ class NightTestZipTest {
     }
 
     @Test
+    fun nextShot_keepsFilesStillBeingWritten() {
+        val writing = setOf("night_20261225_201124")
+        for (end in listOf(".zip.tmp", ".raw.tmp", ".series.raw.tmp")) {
+            assertEquals(false, NightTestZip.isLeftover("night_20261225_201124$end", writing))
+            assertEquals(true, NightTestZip.isLeftover("night_20261225_190000$end", writing))
+        }
+        assertEquals(false, NightTestZip.isLeftover("other.zip.tmp", emptySet()))
+    }
+
+    @Test
     fun planes_arePackedWithoutPadding_inEveryLayout() {
         val data = frame(2, levels = 200)
         val luma = width * height

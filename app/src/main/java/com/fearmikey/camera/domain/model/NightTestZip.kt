@@ -66,6 +66,10 @@ class NightTestZip(
         const val MAX_FRAME_BYTES = 52_000_000L
         private val JPEG_QUALITIES = listOf(95, 88, 75)
 
+        /** Whether [file] in the cache was left by a recording that never finished; [writing]: names of those still at work. */
+        fun isLeftover(file: String, writing: Set<String>): Boolean =
+            file.startsWith("night_") && (file.endsWith(".zip.tmp") || file.endsWith(".raw.tmp")) && writing.none { file.startsWith("$it.") }
+
         fun i420Size(width: Int, height: Int): Int = width * height + 2 * ((width / 2) * (height / 2))
 
         /** Copies the planes of a YUV_420_888 frame into [out], without padding: Y, U, V. */
