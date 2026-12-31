@@ -220,4 +220,17 @@ object NativeVisionBridge {
     // Flattens the outline [cornersPx] (TL TR BR BL, pixels of [src]) into [out], whose size is
     // the page size, and applies the scan look [mode] (ScanFilter.nativeMode).
     external fun nativeWarpDocument(src: Bitmap, cornersPx: FloatArray, out: Bitmap, mode: Int): Boolean
+
+    // Multi-shot scans (ScanMosaic.cpp). Use MultiShotScanner rather than calling these directly.
+    // Where the close-up [shot] lies on [page]; read it with ShotMatch.fromNative. Null on failure.
+    external fun nativeMatchScanShot(page: Bitmap, shot: Bitmap): FloatArray?
+
+    // Draws [page] enlarged into [out] and returns a handle for the close-ups; 0 on failure.
+    // End it with nativeScanMosaicEnd.
+    external fun nativeScanMosaicStart(page: Bitmap, out: Bitmap): Long
+
+    // Merges [shot], placed by its [match] (nativeMatchScanShot's result), into [out].
+    external fun nativeScanMosaicAdd(mosaic: Long, page: Bitmap, out: Bitmap, shot: Bitmap, match: FloatArray): Boolean
+
+    external fun nativeScanMosaicEnd(mosaic: Long)
 }

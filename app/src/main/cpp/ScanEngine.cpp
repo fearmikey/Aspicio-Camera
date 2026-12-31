@@ -18,6 +18,9 @@ namespace {
 /** Share of the frame a page must cover when all its sides are clear edges. */
 constexpr double SMALL_PAGE = 0.04;
 
+/** Pages with more pixels than a single scan has are given their look in strips, to save memory. */
+constexpr size_t STRIPS_FROM = 13'000'000;
+
 using Quad = std::array<cv::Point2f, 4>;
 
 /**
@@ -355,12 +358,9 @@ cv::Mat maskedBlur(const cv::Mat& img, const cv::Mat& mask, double sigma, cv::Ma
  * it makes the paper evenly white. Learned only from pixels that look like paper (bright for
  * their surroundings and not strongly colored), on a ~400 px copy with the ink removed by a
  * max filter; pictures, logos and dark blocks are bridged from the paper around them, so they
- * keep their colors instead of being divided away.
+ * keep their colors instead of being divided away. [small] is that copy, 0..1; so is the result.
  */
-cv::Mat paperLight(const cv::Mat& rgb32) {
-    const double scale = 400.0 / std::max(rgb32.cols, rgb32.rows);
-    cv::Mat small;
-    cv::resize(rgb32, small, cv::Size(), scale, scale, cv::INTER_AREA);
+cv::Mat smallPaperLight(cv::Mat small) {
     cv::dilate(small, small, cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7)));
 
     cv::Mat lum;
@@ -396,6 +396,19 @@ cv::Mat paperLight(const cv::Mat& rgb32) {
             l[x] = l[x] * k + g[x] * (1.0f - k);
         }
     }
+    return light;
+}
+
+/** The page about 400 px high, as [smallPaperLight] wants it. */
+cv::Mat smallCopy(const cv::Mat& rgb) {
+    const double scale = 400.0 / std::max(rgb.cols, rgb.rows);
+    cv::Mat small;
+    cv::resize(rgb, small, cv::Size(), scale, scale, cv::INTER_AREA);
+    return small;
+}
+
+cv::Mat paperLight(const cv::Mat& rgb32) {
+    cv::Mat light = smallPaperLight(smallCopy(rgb32));
     cv::resize(light, light, rgb32.size(), 0, 0, cv::INTER_LINEAR);
     cv::max(light, 0.08f, light);
     return light;
@@ -543,11 +556,72 @@ void warpDocument(const cv::Mat& src, const std::array<cv::Point2f, 4>& cornersP
 }
 
 /**
+ * The looks for the large pages of multi-shot scans, a strip at a time: the way [applyLook] does
+ * them takes about 35 bytes per pixel, 1.7 GB for 50 MP.
+ */
+void applyLookInStrips(cv::Mat& rgba, int mode) {
+    cv::Mat small;
+    cv::cvtColor(smallCopy(rgba), small, cv::COLOR_RGBA2RGB);
+    small.convertTo(small, CV_32FC3, 1.0 / 255.0);
+    const cv::Mat light = smallPaperLight(small);
+    const double sx = double(light.cols) / rgba.cols, sy = double(light.rows) / rgba.rows;
+    // The strip from row [y] on, paper evened out to about 1.
+    const auto evenStrip = [&](int y, int rows) {
+        cv::Mat rgb, f, l;
+        cv::cvtColor(rgba.rowRange(y, y + rows), rgb, cv::COLOR_RGBA2RGB);
+        rgb.convertTo(f, CV_32FC3, 1.0 / 255.0);
+        const cv::Matx23d from(sx, 0, 0.5 * sx - 0.5, 0, sy, (y + 0.5) * sy - 0.5);
+        cv::warpAffine(light, l, from, f.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
+        cv::max(l, 0.08f, l);
+        cv::divide(f, l, f);
+        return f;
+    };
+    const auto grayStrip = [&](int y, int rows) {
+        cv::Mat gray;
+        cv::cvtColor(evenStrip(y, rows), gray, cv::COLOR_RGB2GRAY);
+        cv::min(gray, 1.0f, gray);
+        return gray;
+    };
+    constexpr int STRIP = 256;
+    float threshold = 0;
+    if (mode == BLACK_WHITE) {
+        cv::Mat all(rgba.size(), CV_8U);
+        for (int y = 0; y < rgba.rows; y += STRIP) {
+            const int rows = std::min(STRIP, rgba.rows - y);
+            cv::Mat part = all.rowRange(y, y + rows);
+            grayStrip(y, rows).convertTo(part, CV_8U, 255.0);
+        }
+        threshold = static_cast<float>(std::clamp(cv::threshold(all, all, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU) / 255.0, 0.45, 0.85));
+    }
+    for (int y = 0; y < rgba.rows; y += STRIP) {
+        const int rows = std::min(STRIP, rgba.rows - y);
+        cv::Mat f, out, part = rgba.rowRange(y, y + rows);
+        if (mode == ENHANCED) {
+            f = evenStrip(y, rows) * 1.03f;
+            cv::min(f, 1.0f, f);
+            cv::pow(f, 1.6f, f);
+        } else {
+            f = grayStrip(y, rows);
+            if (mode == GRAYSCALE) {
+                cv::pow(f, 1.6f, f);
+            } else {
+                cv::Mat x = (f - threshold) * (-1.0f / 0.035f);
+                cv::exp(x, x);
+                f = 1.0f / (1.0f + x);
+            }
+        }
+        f.convertTo(out, CV_8U, 255.0);
+        cv::cvtColor(out, part, mode == ENHANCED ? cv::COLOR_RGB2RGBA : cv::COLOR_GRAY2RGBA);
+    }
+}
+
+/**
  * The "scanned" look, in place on RGBA. ENHANCED: even white paper, true colors, deeper ink.
  * GRAYSCALE: the same in gray. BLACK_WHITE: crisp ink on white with soft (anti-aliased) edges.
  */
 void applyLook(cv::Mat& rgba, int mode) {
     if (mode == ORIGINAL) return;
+    if (rgba.total() > STRIPS_FROM) return applyLookInStrips(rgba, mode);
     cv::Mat rgb, f;
     cv::cvtColor(rgba, rgb, cv::COLOR_RGBA2RGB);
     rgb.convertTo(f, CV_32FC3, 1.0 / 255.0);

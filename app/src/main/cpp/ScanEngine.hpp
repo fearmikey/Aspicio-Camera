@@ -27,4 +27,7 @@ void warpDocument(const cv::Mat& src, const std::array<cv::Point2f, 4>& cornersP
 // deeper ink. GRAYSCALE: the same in gray. BLACK_WHITE: crisp ink on white with soft edges.
 void applyLook(cv::Mat& rgba, int mode);
 
+// The same a strip at a time, for pages too large to work on at once (applyLook picks it itself).
+void applyLookInStrips(cv::Mat& rgba, int mode);
+
 }  // namespace scan

@@ -140,6 +140,10 @@ data class CameraUiState(
     val astroSession: com.fearmikey.camera.domain.model.AstroSessionState? = null,
     /** Scan mode's review of the photo just taken (corners, look, preview); null otherwise. */
     val scanReview: ScanReview? = null,
+    /** Page Scan: one photo, or the page and close-ups of it. */
+    val scanShots: com.fearmikey.camera.domain.model.ScanShots = com.fearmikey.camera.domain.model.ScanShots.SINGLE,
+    /** The shots of the multi-shot scan being taken (kept while its result is reviewed); null when there is none. */
+    val multiShot: MultiShotUiState? = null,
     /** Rear lenses outside the default camera (CaptureEngine.getRearLenses); empty on most phones. */
     val rearLenses: List<RearLens> = emptyList(),
     /** The extra rear lens photo and video use (a [rearLenses] id); null = the default camera. */
@@ -196,6 +200,23 @@ data class CameraUiState(
         get() = showsProcessingOverlay || isHoldStillCapture || burstCount != null
 }
 
+/**
+ * A multi-shot scan being taken: its shots, the outline found on the first one ([corners] as in
+ * [ScanReview], null if none), and [thumbnail], a small copy of that photo for the coverage map.
+ */
+@androidx.compose.runtime.Immutable
+data class MultiShotUiState(
+    val session: com.fearmikey.camera.domain.model.MultiShotSession<android.graphics.Bitmap, java.io.File>,
+    val corners: FloatArray?,
+    val certain: Boolean,
+    val thumbnail: android.graphics.Bitmap,
+    val hint: String,
+    /** Close-ups merged so far; null while not merging. */
+    val merged: Int? = null,
+    /** "Discard this scan?" is open. */
+    val askDiscard: Boolean = false,
+)
+
 /** Which page of the scan review is showing. */
 enum class ScanStep {
     /** The photo with the document outline, whose corners can be dragged. */
@@ -219,4 +240,6 @@ data class ScanReview(
     val step: ScanStep,
     val preview: android.graphics.Bitmap? = null,
     val saving: Boolean = false,
+    /** Made of a multi-shot scan, whose shots are still there to go back to. */
+    val fromMultiShot: Boolean = false,
 )

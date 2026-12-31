@@ -25,6 +25,7 @@
 #include "PortraitEngine.hpp"
 #include "PortraitSegNet.hpp"
 #include "ScanEngine.hpp"
+#include "ScanMosaic.hpp"
 #include "YuvDecode.hpp"
 #include "ZoomBurst.hpp"
 #include "ZoomEnhanceNet.hpp"
@@ -1075,6 +1076,82 @@ Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeWarpDo
         LOGE("Document warp failed: %s", e.what());
         return JNI_FALSE;
     }
+}
+
+// Multi-shot scans (ScanMosaic.cpp). A match travels as floats, laid out as in ShotMatch.kt:
+// verdict, magnification, agreement, the homography, then per cell its state, and its offsets.
+constexpr int kShotCells = scan::GRID_COLS * scan::GRID_ROWS;
+constexpr int kShotHeader = 12;
+constexpr int kShotFloats = kShotHeader + 3 * kShotCells;
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeMatchScanShot(
+        JNIEnv* env, jobject, jobject page, jobject shot) {
+    LockedBitmap map(env, page), closeUp(env, shot);
+    if (!map.ok() || !closeUp.ok()) return nullptr;
+    try {
+        const scan::ShotMatch m = scan::matchShot(map.mat(), closeUp.mat());
+        std::vector<jfloat> v(kShotFloats);
+        v[0] = static_cast<jfloat>(m.verdict);
+        v[1] = static_cast<jfloat>(m.magnification);
+        v[2] = static_cast<jfloat>(m.agreement);
+        const double w = m.toMap(2, 2);
+        for (int i = 0; i < 9; ++i) v[3 + i] = static_cast<jfloat>(m.toMap.val[i] / w);
+        for (int i = 0; i < kShotCells; ++i) {
+            v[kShotHeader + i] = static_cast<jfloat>(m.cells[i]);
+            v[kShotHeader + kShotCells + 2 * i] = m.offsets[i].x;
+            v[kShotHeader + kShotCells + 2 * i + 1] = m.offsets[i].y;
+        }
+        jfloatArray out = env->NewFloatArray(kShotFloats);
+        if (out) env->SetFloatArrayRegion(out, 0, kShotFloats, v.data());
+        return out;
+    } catch (const std::exception& e) {
+        LOGE("Matching a close-up failed: %s", e.what());
+        return nullptr;
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeScanMosaicStart(
+        JNIEnv* env, jobject, jobject page, jobject outBitmap) {
+    LockedBitmap map(env, page), out(env, outBitmap);
+    if (!map.ok() || !out.ok()) return 0;
+    try {
+        return reinterpret_cast<jlong>(new scan::Mosaic(map.mat(), out.mat()));
+    } catch (const std::exception& e) {
+        LOGE("Starting a merged scan failed: %s", e.what());
+        return 0;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeScanMosaicAdd(
+        JNIEnv* env, jobject, jlong mosaic, jobject page, jobject outBitmap, jobject shot, jfloatArray match) {
+    if (!mosaic || env->GetArrayLength(match) != kShotFloats) return JNI_FALSE;
+    std::vector<jfloat> v(kShotFloats);
+    env->GetFloatArrayRegion(match, 0, kShotFloats, v.data());
+    LockedBitmap map(env, page), out(env, outBitmap), closeUp(env, shot);
+    if (!map.ok() || !out.ok() || !closeUp.ok()) return JNI_FALSE;
+    try {
+        scan::ShotMatch m;
+        m.verdict = static_cast<int>(v[0]);
+        m.magnification = v[1];
+        for (int i = 0; i < 9; ++i) m.toMap.val[i] = v[3 + i];
+        for (int i = 0; i < kShotCells; ++i) {
+            m.cells[i] = static_cast<unsigned char>(v[kShotHeader + i]);
+            m.offsets[i] = {v[kShotHeader + kShotCells + 2 * i], v[kShotHeader + kShotCells + 2 * i + 1]};
+        }
+        reinterpret_cast<scan::Mosaic*>(mosaic)->add(map.mat(), out.mat(), closeUp.mat(), m);
+        return JNI_TRUE;
+    } catch (const std::exception& e) {
+        LOGE("Merging a close-up failed: %s", e.what());
+        return JNI_FALSE;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_fearmikey_camera_data_engine_processing_NativeVisionBridge_nativeScanMosaicEnd(JNIEnv*, jobject, jlong mosaic) {
+    delete reinterpret_cast<scan::Mosaic*>(mosaic);
 }
 
 // ===========================================================================

@@ -20,6 +20,7 @@ add_library(panorama_engine SHARED
         PortraitEngine.cpp
         PortraitSegNet.cpp
         ScanEngine.cpp
+        ScanMosaic.cpp
         panorama_jni.cpp
         vision_jni.cpp
         YuvDecode.cpp

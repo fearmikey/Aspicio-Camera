@@ -224,6 +224,21 @@ int main(int argc, char** argv) {
         writePpm(out + "_" + s.name + "_bw.ppm", save);
     }
 
+    // The large pages of multi-shot scans get their look in strips, which must not show.
+    std::printf("looks in strips\n");
+    for (const int mode : {scan::ENHANCED, scan::GRAYSCALE, scan::BLACK_WHITE}) {
+        cv::RNG rng(4);
+        cv::Mat a, b, difference;
+        cv::cvtColor(photograph(makePage(rng), {"", {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}, 0.5, 0}, size, rng), a, cv::COLOR_RGB2RGBA);
+        b = a.clone();
+        scan::applyLook(a, mode);
+        scan::applyLookInStrips(b, mode);
+        cv::absdiff(a, b, difference);
+        double most;
+        cv::minMaxLoc(difference.reshape(1), nullptr, &most);
+        check(most <= 2, "largest difference to the whole page (0-255)", most, failures);
+    }
+
     // Outline only: shadows with a hard edge across the page, turned and small pages. The outline
     // must be right and certain (an uncertain one opens the corner editor).
     std::printf("hard shadows, turned and small pages\n");
