@@ -6,6 +6,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,6 +14,7 @@ import androidx.camera.video.AudioSpec
 import androidx.camera.video.Recorder
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.fearmikey.camera.domain.model.CamcorderMic
 import com.fearmikey.camera.domain.model.ConnectedMics
 import com.fearmikey.camera.domain.model.MicPolicy
 import com.fearmikey.camera.domain.model.MicUse
@@ -23,7 +25,8 @@ import com.fearmikey.camera.domain.model.UserPreferences
  *
  * CameraX's Recorder doesn't let the app pick a device, so the audio source decides: CAMCORDER stays
  * on the phone's microphones, MIC follows what is connected (USB and wired first, Bluetooth only while
- * its link is open). MediaRecorder does the same, so both recording paths behave alike.
+ * its link is open). MediaRecorder does the same, so both recording paths behave alike. Phones whose
+ * CAMCORDER has only one microphone ([CamcorderMic]) use MIC for their own microphones, too.
  *
  * Follows the connected devices between onStart and onStop.
  */
@@ -41,6 +44,8 @@ class ExternalMics(context: Context) : DefaultLifecycleObserver {
     /** A recording with an external mic runs ([begin]). */
     private var recording = false
     private var linkOpen = false
+
+    private val singleCamcorderMic = CamcorderMic.isSingle(Build.MANUFACTURER, Build.DEVICE)
 
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = update()
@@ -82,6 +87,14 @@ class ExternalMics(context: Context) : DefaultLifecycleObserver {
     /** What a recording with [prefs] would use now. */
     fun use(prefs: UserPreferences): MicUse = MicPolicy.use(prefs.microphone, connected)
 
+    /** A recording with [prefs] takes its sound from MIC, not CAMCORDER. */
+    fun usesMicSource(prefs: UserPreferences): Boolean =
+        MicPolicy.usesMicSource(use(prefs), connected, singleCamcorderMic)
+
+    /** MediaRecorder's audio source for [prefs]. */
+    fun sourceFor(prefs: UserPreferences): Int =
+        if (usesMicSource(prefs)) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.CAMCORDER
+
     /**
      * A recording with sound starts. Opens the Bluetooth link for [MicUse.BLUETOOTH]; that takes about a
      * second, during which Android records from another microphone. Any thread; needs an [end].
@@ -121,16 +134,12 @@ class ExternalMics(context: Context) : DefaultLifecycleObserver {
             AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_WIRED_HEADSET,
         )
         private val BLUETOOTH = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
-
-        /** MediaRecorder's audio source for [use]. */
-        fun sourceFor(use: MicUse): Int =
-            if (use == MicUse.PHONE) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.MIC
     }
 }
 
 /**
- * Records from what is connected instead of the phone's microphones. CameraX 1.7.0 restricts this to its
+ * Records with MIC instead of CAMCORDER ([ExternalMics.usesMicSource]). CameraX 1.7.0 restricts this to its
  * own libraries, like the hook in MicLevelProcessor.kt.
  */
 @SuppressLint("RestrictedApi")
-internal fun Recorder.Builder.useExternalMic(): Recorder.Builder = setAudioSource(AudioSpec.SOURCE_MIC)
+internal fun Recorder.Builder.useMicSource(): Recorder.Builder = setAudioSource(AudioSpec.SOURCE_MIC)

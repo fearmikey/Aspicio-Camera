@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Torch, a new flash choice in Photo, Portrait and Page Scan: the rear light stays on in the viewfinder and while the photo is taken, and the flash itself doesn't fire. It is the last choice of the flash button and is also in the settings sheet, on phones whose rear camera has a light. HDR pauses while it is on, as it does with the flash. In Video, Slow motion and Time lapse it counts as On. It ends when you leave the app, so opening the camera never turns the light on, and the flash setting you used before is back. (#106)
 - Focus light (Settings > Photo): in the dark, the rear light helps when you tap or long-press to focus, and goes off again before the photo. Choose Off (the default), With flash (when the flash is set to Auto flash or On) or Always. Exposure and white balance are then measured again without the light, so a photo taken right after focusing waits for that, 2 seconds at most. In Photo and Portrait, on phones whose rear camera has a light. The light never comes on by itself. (#108)
+- Motion photo (Settings > Photo, off by default): Photo mode pictures also carry a clip of about 3 seconds from around the shutter, in the format Google Photos and other gallery apps play. Each one is a single JPEG that opens as a normal photo everywhere. Sound is a switch of its own, also off: the microphone then runs the whole time Photo mode is open. HDR, RAW + JPEG, Night, burst and Zoom Enhance photos are saved without a clip. (#120)
 - Palm timer: a sheet with a short animation shows how it works, the first time you open the front camera with it turned on.
 
 ### Improved
@@ -20,6 +21,7 @@ All notable changes to this project will be documented in this file.
 - Timer: switching to Video or Panorama during the countdown cancels it. It went on, and then the photo failed or a panorama started by itself.
 - Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
 - Timer light: canceling the timer during a blink no longer leaves the light on.
+- Fairphone 6 and 6+: videos are recorded with both microphones. Only the top one was used, so the sound was thin and quiet. (#126)
 - Tap to focus: when nothing sharp is found, continuous autofocus takes over again, as it was meant to. The lens stayed where the search gave up until the next tap or until you turned the camera away.
 
 ## [1.8.0] - 2026-12-30

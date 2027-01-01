@@ -22,6 +22,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.*
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.LifecycleOwner
 import com.fearmikey.camera.data.engine.analysis.CodeScanAnalyzer
 import com.fearmikey.camera.data.engine.analysis.CodeScanFrame
@@ -58,6 +59,7 @@ import com.fearmikey.camera.domain.model.FocusLight
 import com.fearmikey.camera.domain.model.FocusLightSequence
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.MediaKind
+import com.fearmikey.camera.domain.model.MotionPhoto
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import com.fearmikey.camera.domain.model.PhotoColor
 import com.fearmikey.camera.domain.model.PortraitAperture
@@ -98,6 +100,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import com.fearmikey.camera.domain.model.AspectRatio as DomainAspectRatio
+import com.fearmikey.camera.data.engine.motion.Clip
+import com.fearmikey.camera.data.engine.motion.MotionViewfinder
 import com.fearmikey.camera.data.engine.stabilizer.GyroSource
 import com.fearmikey.camera.data.engine.stabilizer.ClipDataRecorder
 import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
@@ -383,6 +387,8 @@ class CameraXProvider(
         val facePriority: Boolean,
         val lowLightMonitor: Boolean,
         val video: Boolean,
+        /** Motion photos: the stream goes through a [MotionViewfinder] ([motionWanted]). */
+        val motion: Boolean = false,
     )
 
     /** Everything a bind depends on. Equal specs mean the bound session can be kept as is. */
@@ -398,8 +404,8 @@ class CameraXProvider(
         val opus: Boolean = false,
         /** A frame rate the recorder has to be told, 60 (build time); null = 30 or Auto. */
         val recorderFps: Int? = null,
-        /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
-        val externalMic: Boolean = false,
+        /** The recorder's audio source is MIC, not CAMCORDER ([micSourceWanted]); it is build time. */
+        val micSource: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
@@ -439,6 +445,7 @@ class CameraXProvider(
                 // toggling either setting never rebinds.
                 lowLightMonitor = selector != CameraSelector.DEFAULT_FRONT_CAMERA,
                 video = video,
+                motion = motionWanted(currentPrefs, selector),
             ),
             // All video modes bind the same use cases (Slow motion / Time lapse record through
             // Camera2, but share the preview), so switching between them only rebinds for recorderFps.
@@ -449,7 +456,7 @@ class CameraXProvider(
             opus = video && opusWanted(currentPrefs),
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
-            externalMic = video && externalMicWanted(),
+            micSource = video && micSourceWanted(),
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
@@ -471,9 +478,9 @@ class CameraXProvider(
         _wideVideoViewfinder.value = spec.video && currentPrefs.aspectRatio != DomainAspectRatio.RATIO_16_9
     }
 
-    /** Sound is on, and [ExternalMics] would record it with an external mic. */
-    private fun externalMicWanted(): Boolean =
-        currentPrefs.recordAudio && externalMics.use(currentPrefs) != com.fearmikey.camera.domain.model.MicUse.PHONE
+    /** Sound is on, and [ExternalMics] would record it from the MIC source. */
+    private fun micSourceWanted(): Boolean =
+        currentPrefs.recordAudio && externalMics.usesMicSource(currentPrefs)
 
     /**
      * The setting or a connected mic changed: binds again when the recorder needs another audio source.
@@ -483,7 +490,7 @@ class CameraXProvider(
     private fun microphoneMayHaveChanged() {
         val bound = boundSpec ?: return
         if (activeRecording != null || camera == null || !bound.video || !sessionGate.ready) return
-        if (bound.externalMic == externalMicWanted()) return
+        if (bound.micSource == micSourceWanted()) return
         Log.i(TAG, "Microphone: ${externalMics.use(currentPrefs)}")
         rebind()
     }
@@ -599,8 +606,13 @@ class CameraXProvider(
             attachSceneMonitor(previewBuilder, spec.preview.lowLightMonitor)
             sensorFaces.configure(previewBuilder, lastCameraSelector)
             if (spec.video) startVideoOptions(previewBuilder, provider, cameraSelector, spec.appStabilizer)
-            previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
+            previewBuilder.build().also {
+                it.setSurfaceProvider(if (spec.preview.motion) newMotionViewfinder(lifecycleOwner, surfaceProvider) else surfaceProvider)
+            }
         }
+        // The one before belongs to the Preview that this bind replaces.
+        if (preview !== keptPreview) motionBefore = motion.also { motion = motionNew }
+        motionNew = null
 
         fun buildImageCapture(ultraHdr: Boolean): ImageCapture {
             val captureBuilder = ImageCapture.Builder()
@@ -762,7 +774,7 @@ class CameraXProvider(
                 .setQualitySelector(qualitySelector)
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
-                .apply { if (spec.externalMic) useExternalMic() }
+                .apply { if (spec.micSource) useMicSource() }
                 .apply {
                     if (codec != com.fearmikey.camera.domain.model.VideoCodec.H264) setVideoMimeType(codec.mimeType)
                     if (VideoEncodingPolicy.setsCameraXBitRate(codec)) {
@@ -911,6 +923,8 @@ class CameraXProvider(
             appStabilizerReady?.release()
             appStabilizerReady = null
         }
+        motionBefore?.release()
+        motionBefore = null
         camera = bound
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = bound?.cameraInfo
@@ -1776,6 +1790,7 @@ class CameraXProvider(
             (videoCodecFor(prefs).codec != videoCodecFor(currentPrefs).codec) || // Recorder codec (build time)
             (opusWanted(prefs) != opusWanted(currentPrefs)) || // Recorder audio codec (build time)
             (prefs.ultraHdr != currentPrefs.ultraHdr) || // ImageCapture output format (build time)
+            (motionWanted(prefs) != motionWanted(currentPrefs)) || // what the viewfinder draws to (build time)
             (VideoStreamPolicy.recorderFpsWanted(prefs.videoFrameRate.fps) !=
                 VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps)) // encoder rate (build time)
         // Stabilization and the camera's frame rate are live request options (no rebind needed).
@@ -1785,12 +1800,14 @@ class CameraXProvider(
         if (fpsChanged) synchronized(lowLightFps) { lowLightFps.reset() }
         val underwaterChanged = prefs.underwater != currentPrefs.underwater
         // The app's own stabilizer sits in the recorder's stream (build time).
+        val motionSoundChanged = prefs.motionPhotoSound != currentPrefs.motionPhotoSound
         val appStabilizerChanged = appStabilizerWanted(prefs, lastCameraSelector) != appStabilizerWanted(currentPrefs, lastCameraSelector)
         currentPrefs = prefs
         if (needsRebind) rebind() else if (liveChanged) applyProConfigLive()
         if (!needsRebind && !liveChanged && underwaterChanged) applyProConfigLive()
         if (!needsRebind && appStabilizerChanged) appStabilizerMayHaveChanged()
         if (!needsRebind) microphoneMayHaveChanged()
+        if (motionSoundChanged) motion?.recorder?.soundChanged()
         warmUpAppStabilizer()
     }
 
@@ -1825,12 +1842,130 @@ class CameraXProvider(
             currentMode == CameraMode.PORTRAIT -> withSetShutter { capturePortrait(onSuccess, onError, onTaken) }
             currentMode == CameraMode.SCAN -> onError(Exception("Scan mode captures with captureDocument"))
             currentMode == CameraMode.SLOW_MO -> onError(Exception("Capture photo not supported in Slow Mo mode."))
-            currentPrefs.resolution == ResolutionMode.MP_12 && !isFrontCamera ->
-                withSetShutter { captureBinnedPhoto(onSuccess, onError, onTaken) }
-            else -> withSetShutter {
-                val extra = extraCrop()
-                if (extra > 1f) captureExtendedZoomPhoto(extra, onSuccess, onError, onTaken = onTaken)
-                else captureSinglePhoto(onSuccess, onError, onTaken = onTaken)
+            else -> {
+                val clip = newMotionShot()
+                val saved = { uri: String ->
+                    clip?.photoEnded(uri)
+                    onSuccess(uri)
+                }
+                val failed = { e: Exception ->
+                    clip?.photoEnded(null)
+                    onError(e)
+                }
+                val taken = {
+                    clip?.taken()
+                    onTaken()
+                }
+                withSetShutter {
+                    val extra = extraCrop()
+                    when {
+                        currentPrefs.resolution == ResolutionMode.MP_12 && !isFrontCamera -> captureBinnedPhoto(saved, failed, taken, clip)
+                        extra > 1f -> captureExtendedZoomPhoto(extra, saved, failed, onTaken = taken, clip = clip)
+                        else -> captureSinglePhoto(saved, failed, onTaken = taken, clip = clip)
+                    }
+                }
+            }
+        }
+    }
+
+    /** The bound Preview's, while motion photos are on. Main thread. */
+    private var motion: MotionViewfinder? = null
+    private var motionNew: MotionViewfinder? = null
+    private var motionBefore: MotionViewfinder? = null
+    /** It didn't work on this phone: off until the app starts again. */
+    private var motionFailed = false
+    private val clipWriter = Dispatchers.IO.limitedParallelism(1)
+
+    private fun motionWanted(prefs: UserPreferences, selector: CameraSelector? = lastCameraSelector): Boolean =
+        !motionFailed && MotionPhoto.records(prefs, currentMode, selector == CameraSelector.DEFAULT_FRONT_CAMERA)
+
+    private fun newMotionViewfinder(owner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider) = MotionViewfinder(
+        context, owner, surfaceProvider,
+        soundWanted = { currentPrefs.motionPhotoSound },
+        // Always the phone's own microphones, whatever Microphone is set to.
+        soundSource = { externalMics.sourceFor(currentPrefs.copy(microphone = com.fearmikey.camera.domain.model.MicChoice.PHONE)) },
+        extraCrop = ::extraCrop,
+        onFailure = {
+            mainExecutor.execute {
+                if (!motionFailed) {
+                    motionFailed = true
+                    rebind()
+                }
+            }
+        },
+    ).also {
+        it.frame(photoCropAspect(), currentPrefs.mirrorSelfies)
+        motionNew = it
+    }
+
+    /** The clip for the photo about to be taken; null when it doesn't get one. */
+    private fun newMotionShot(): MotionShot? {
+        val viewfinder = motion ?: return null
+        if (!motionWanted(currentPrefs)) return null
+        // The app corrects the colors of such a photo after saving it, which the clip wouldn't match.
+        if (com.fearmikey.camera.domain.model.UnderwaterColor.correctsSavedPhoto(currentPrefs.underwater, underwaterInCamera())) return null
+        return MotionShot(viewfinder).takeIf { it.recorded }
+    }
+
+    /**
+     * Brings a photo and its clip together. The photo is saved and shown as always; the clip ends
+     * 1.5 s later and is then added to the file. Until then the process is held.
+     */
+    private inner class MotionShot(viewfinder: MotionViewfinder) {
+        private var photo: String? = null
+        private var photoDone = false
+        private var clip: Clip? = null
+        private var clipDone = false
+        private var ended = false
+        private val recording = viewfinder.shot(targetRotation * 90) { result ->
+            mainExecutor.execute {
+                clip = result
+                clipDone = true
+                join()
+            }
+        }
+        val recorded: Boolean get() = recording != null
+
+        init {
+            if (recorded) com.fearmikey.camera.BackgroundSaveService.acquire(context.applicationContext)
+        }
+
+        fun taken() {
+            recording?.taken()
+        }
+
+        /** The camera's time stamp of the photo, more exact than [taken]. */
+        fun photoAt(nanos: Long) {
+            recording?.photoAt(nanos)
+        }
+
+        /** The photo is saved without one. */
+        fun cancel() {
+            recording?.cancel()
+        }
+
+        /** Main thread. [uri]: null when the photo failed. */
+        fun photoEnded(uri: String?) {
+            photo = uri
+            photoDone = true
+            if (uri == null) cancel()
+            join()
+        }
+
+        private fun join() {
+            if (!photoDone || !clipDone || ended) return
+            ended = true
+            val uri = photo
+            val video = clip
+            scope.launch(clipWriter) {
+                try {
+                    if (uri != null && video != null) {
+                        Log.i(TAG, "Motion photo: $video")
+                        mediaSaver.attachClip(uri.toUri(), video.photoAtUs, video::writeTo)
+                    }
+                } finally {
+                    com.fearmikey.camera.BackgroundSaveService.release(context.applicationContext)
+                }
             }
         }
     }
@@ -2059,7 +2194,7 @@ class CameraXProvider(
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) {
             pending.withAudioEnabled()
-            if (boundSpec?.externalMic == true) externalMics.begin(externalMics.use(currentPrefs))
+            if (boundSpec?.micSource == true) externalMics.begin(externalMics.use(currentPrefs))
         }
         micClip = MicLevelProcessor.Clip(currentPrefs.micLevelDb)
         showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
@@ -3125,6 +3260,7 @@ class CameraXProvider(
      * ImageCapture (every bind, including a ratio change) starts uncropped.
      */
     private fun applyCropAspect() {
+        motion?.frame(photoCropAspect(), currentPrefs.mirrorSelfies)
         val capture = imageCapture ?: return
         val aspect = photoCropAspect() ?: return
         val long = (aspect * CROP_RATIO_SCALE).roundToInt()
@@ -3160,6 +3296,8 @@ class CameraXProvider(
         waitingShot = null
         cameraProvider?.unbindAll()
         letGoOfAppStabilizer()
+        motion?.release()
+        motion = null
         observedCameraInfo?.cameraState?.removeObserver(cameraOpenObserver)
         observedCameraInfo = null
         camera = null
@@ -3176,6 +3314,7 @@ class CameraXProvider(
     /** [onTaken]: the exposure began, the photo is still to be read out and saved. */
     private fun captureSinglePhoto(
         onSuccess: (String) -> Unit, onError: (Exception) -> Unit, prefix: String = "IMG", onTaken: () -> Unit = {},
+        clip: MotionShot? = null,
     ) {
         val capture = imageCapture ?: run {
             setShutterDone()
@@ -3189,8 +3328,9 @@ class CameraXProvider(
         }
 
         // For the SD card the finished file (same EXIF, same gain map) comes to memory first, so
-        // that it can still go to the phone when the card fails.
-        val finished = if (mediaSaver.savesToCard) java.io.ByteArrayOutputStream() else null
+        // that it can still go to the phone when the card fails. So does one that gets a clip: it is
+        // saved with room for it.
+        val finished = if (mediaSaver.savesToCard || clip != null) java.io.ByteArrayOutputStream() else null
         val takenAt = System.currentTimeMillis()
         val outputOptions = (
             if (finished != null) ImageCapture.OutputFileOptions.Builder(finished)
@@ -3211,7 +3351,7 @@ class CameraXProvider(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     setShutterDone()
                     if (finished != null) {
-                        saveFinishedJpeg(finished, prefix, takenAt, onSuccess, onError)
+                        saveFinishedJpeg(finished, prefix, takenAt, onSuccess, onError, clipFollows = clip != null)
                         return
                     }
                     val uri = outputFileResults.savedUri
@@ -3229,13 +3369,20 @@ class CameraXProvider(
     /** The [jpeg] file CameraX made, saved as it is; the process is held until it is on storage. */
     private fun saveFinishedJpeg(
         jpeg: java.io.ByteArrayOutputStream, prefix: String, takenAt: Long, onSuccess: (String) -> Unit, onError: (Exception) -> Unit,
+        clipFollows: Boolean,
     ) {
         val appContext = context.applicationContext
         com.fearmikey.camera.BackgroundSaveService.acquire(appContext)
         scope.launch(Dispatchers.IO) {
             val uri = try {
-                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt)) { uri ->
-                    mediaSaver.output(uri) { jpeg.writeTo(it) }
+                val roomy = if (!clipFollows) null else try {
+                    MotionPhoto.reserve(jpeg.toByteArray())
+                } catch (e: OutOfMemoryError) {
+                    Log.w(TAG, "No memory for a clip's room", e)
+                    null
+                }
+                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt, clipFollows = roomy != null)) { uri ->
+                    mediaSaver.output(uri) { if (roomy != null) it.write(roomy) else jpeg.writeTo(it) }
                 }
             } finally {
                 com.fearmikey.camera.BackgroundSaveService.release(appContext)
@@ -3254,6 +3401,7 @@ class CameraXProvider(
      */
     private fun captureExtendedZoomPhoto(
         extra: Float, onSuccess: (String) -> Unit, onError: (Exception) -> Unit, prefix: String = "IMG", onTaken: () -> Unit = {},
+        clip: MotionShot? = null,
     ) {
         val capture = imageCapture ?: run {
             setShutterDone()
@@ -3267,10 +3415,11 @@ class CameraXProvider(
 
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
+                clip?.photoAt(image.imageInfo.timestamp)
                 scope.launch(Dispatchers.Default) {
                     try {
                         val photo = try { decodeExtendedZoomCrop(image, extra) } finally { image.close() }
-                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, prefix, location)
+                        val uri = mediaSaver.saveJpeg(photo, MediaKind.PHOTO, prefix, location, clipFollows = clip != null)
                         photo.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
@@ -3566,7 +3715,7 @@ class CameraXProvider(
         return PointF(if (mirror) 1f - r.left else r.left, r.top)
     }
 
-    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit) {
+    private fun captureBinnedPhoto(onSuccess: (String) -> Unit, onError: (Exception) -> Unit, onTaken: () -> Unit, clip: MotionShot?) {
         val capture = imageCapture ?: run {
             setShutterDone()
             onError(IllegalStateException("Camera not ready"))
@@ -3587,6 +3736,7 @@ class CameraXProvider(
 
             override fun onCaptureSuccess(image: ImageProxy) {
                 setShutterDone()
+                clip?.photoAt(image.imageInfo.timestamp)
                 scope.launch(Dispatchers.Default) {
                     try {
                         // The frame goes back to CameraX as soon as it is binned: an enhanced
@@ -3608,13 +3758,14 @@ class CameraXProvider(
                             )
                         }
                         if (plan != null) {
+                            clip?.cancel()
                             enhanceAndSave(binned, plan, zoom, location, shutterAt, onSuccess, onError)
                             return@launch
                         }
                         if (lensStops != null) {
                             Log.i(TAG, "Zoom Enhance not used at ${zoom}x: ${ZoomEnhance.digitalZoom(zoom, lensStops.stops)}x past a lens, one ${binned.width}x${binned.height} photo")
                         }
-                        val uri = mediaSaver.saveJpeg(binned, MediaKind.PHOTO, "IMG", location)
+                        val uri = mediaSaver.saveJpeg(binned, MediaKind.PHOTO, "IMG", location, clipFollows = clip != null)
                         binned.recycle()
                         withContext(Dispatchers.Main) {
                             if (uri != null) onSuccess(uri.toString()) else onError(Exception("Failed to save photo"))
