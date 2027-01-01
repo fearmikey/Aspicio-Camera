@@ -182,7 +182,7 @@ enum class LightMode(val label: String) {
     /** The light stays on in the viewfinder and through the shot; the flash doesn't fire. Never stored ([stored]). */
     TORCH("Torch");
 
-    /** What the settings keep: Torch lasts until the app is left, so opening the camera never turns the light on. */
+    /** What the settings may keep: never Torch, so opening the camera doesn't turn the light on. [TorchReturn] picks what is stored instead. */
     val stored: LightMode get() = if (this == TORCH) NONE else this
 }
 

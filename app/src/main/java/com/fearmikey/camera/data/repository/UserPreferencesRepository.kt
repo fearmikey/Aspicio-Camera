@@ -232,7 +232,7 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    /** Torch is kept as Off ([LightMode.stored]); CameraViewModel remembers it while the app is open. */
+    /** Never Torch ([LightMode.stored]): CameraViewModel remembers that and passes the setting that comes back after it. */
     suspend fun updateLightMode(mode: LightMode) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.LIGHT_MODE] = mode.stored.name
