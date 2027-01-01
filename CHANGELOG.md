@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Timer: switching to Video or Panorama during the countdown cancels it. It went on, and then the photo failed or a panorama started by itself.
 - Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
 - Timer light: canceling the timer during a blink no longer leaves the light on.
+- Fairphone 6 and 6+: videos are recorded with both microphones. Only the top one was used, so the sound was thin and quiet. (#126)
 - Tap to focus: when nothing sharp is found, continuous autofocus takes over again, as it was meant to. The lens stayed where the search gave up until the next tap or until you turned the camera away.
 
 ## [1.8.0] - 2026-12-30
