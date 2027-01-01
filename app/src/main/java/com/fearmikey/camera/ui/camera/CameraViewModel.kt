@@ -861,6 +861,8 @@ class CameraViewModel(
      * and the palm-timer boxes cleared. Also explains HDR/RAW being off on the front camera.
      */
     private fun resetPerModeState() {
+        // A running timer would go off in a mode that has none (Video, Panorama).
+        if (!_uiState.value.modeCaps.supportsTimer) cancelTimer()
         if (_uiState.value.exposureIndex != 0) {
             _uiState.update { it.copy(exposureIndex = 0) }
             captureEngine.setExposureCompensation(0)

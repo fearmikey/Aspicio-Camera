@@ -856,11 +856,12 @@ fun CameraScreen(
                 captureProgress = uiState.captureProgress,
                 // Night mode always takes a night shot; Photo only when Auto Night sees a dark scene.
                 nightShutter = (uiState.currentMode == CameraMode.NIGHT_SIGHT || caps.autoNightActive) &&
-                    !uiState.isProcessing,
+                    !uiState.isProcessing && uiState.timerCountdown == null,
                 // Night: a stop square while frames are exposed, the progress ring once it merges.
                 showCaptureProgress = uiState.isProcessing && uiState.showsCaptureProgress && !uiState.canFinishCaptureEarly,
                 stopCapture = uiState.canFinishCaptureEarly,
                 stopProgress = nightCountdownProgress,
+                timerRunning = uiState.timerCountdown != null,
                 captureLocked = uiState.isSlowCapture,
                 supportsQuickTake = caps.supportsQuickTake,
                 supportsVideoSnapshot = caps.supportsVideoSnapshot,
@@ -2290,6 +2291,8 @@ fun CameraControls(
     stopCapture: Boolean = false,
     /** With [stopCapture]: the countdown's progress (0..1) for the ring around the stop button. */
     stopProgress: (() -> Float)? = null,
+    /** The self-timer counts down: the shutter is a stop button that cancels it. */
+    timerRunning: Boolean = false,
     /** A slow capture holds the camera: modes, photo/video, settings, gallery and flip are locked. */
     captureLocked: Boolean = false,
     /** Holding the shutter records (QuickTake / hold-to-record); otherwise a hold is a tap. */
@@ -2406,6 +2409,7 @@ fun CameraControls(
                     progress = captureProgress.takeIf { showCaptureProgress },
                     stopCapture = stopCapture,
                     stopProgress = stopProgress,
+                    timerRunning = timerRunning,
                     onCapture = onCapture,
                     // Hold = QuickTake in Photo/Portrait, hold-to-record in Video; elsewhere a tap.
                     onLongPressStart = if (supportsQuickTake) onQuickTakeStart else null,
@@ -2428,9 +2432,9 @@ fun CameraControls(
                     )
                 }
                 // Portrait: person-on-hatching glyph on the white disc. Not while a QuickTake
-                // recording has turned the disc into the red stop square.
+                // recording or the timer has turned the disc into a stop square.
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = currentMode == CameraMode.PORTRAIT && !isRecording,
+                    visible = currentMode == CameraMode.PORTRAIT && !isRecording && !timerRunning,
                     enter = androidx.compose.animation.fadeIn(),
                     exit = androidx.compose.animation.fadeOut(),
                 ) {

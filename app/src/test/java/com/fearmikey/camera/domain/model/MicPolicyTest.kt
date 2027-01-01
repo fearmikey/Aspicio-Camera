@@ -1,6 +1,7 @@
 package com.fearmikey.camera.domain.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,5 +48,31 @@ class MicPolicyTest {
     fun statusNamesThePluggedInMic() {
         assertEquals("Automatic", MicPolicy.status(MicChoice.AUTO, none))
         assertEquals("Automatic \u00b7 using the plugged-in mic", MicPolicy.status(MicChoice.AUTO, wired))
+    }
+
+    @Test
+    fun externalMicsAlwaysNeedTheMicrophoneSource() {
+        for (single in listOf(false, true)) {
+            assertTrue(MicPolicy.usesMicSource(MicUse.WIRED, wired, single))
+            assertTrue(MicPolicy.usesMicSource(MicUse.BLUETOOTH, bluetooth, single))
+        }
+    }
+
+    @Test
+    fun thePhonesOwnMicsUseItOnlyWhereTheCamcorderSourceHasOneMic() {
+        assertTrue(MicPolicy.usesMicSource(MicUse.PHONE, none, singleCamcorderMic = true))
+        assertTrue(MicPolicy.usesMicSource(MicUse.PHONE, bluetooth, singleCamcorderMic = true))
+        // "Phone" was chosen: the microphone source would record the plugged-in mic.
+        assertFalse(MicPolicy.usesMicSource(MicUse.PHONE, wired, singleCamcorderMic = true))
+        for (connected in listOf(none, wired, bluetooth, both)) {
+            assertFalse(MicPolicy.usesMicSource(MicUse.PHONE, connected, singleCamcorderMic = false))
+        }
+    }
+
+    @Test
+    fun onlyTheFairphone6HasASingleCamcorderMic() {
+        assertTrue(CamcorderMic.isSingle("Fairphone", "FP6"))
+        assertFalse(CamcorderMic.isSingle("Fairphone", "FP5"))
+        assertFalse(CamcorderMic.isSingle("Google", "FP6"))
     }
 }

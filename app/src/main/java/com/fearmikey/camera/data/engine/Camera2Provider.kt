@@ -2604,7 +2604,7 @@ class Camera2Provider(
         return MediaRecorder(context).apply {
             mediaRecorder = this
             // Sources come before the output format, encoders after it.
-            if (withAudio) setAudioSource(ExternalMics.sourceFor(mic))
+            if (withAudio) setAudioSource(externalMics.sourceFor(currentPrefs))
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setVideoEncoder(
