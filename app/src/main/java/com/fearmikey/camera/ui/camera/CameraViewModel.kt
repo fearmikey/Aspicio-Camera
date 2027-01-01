@@ -70,9 +70,11 @@ class CameraViewModel(
 
     /**
      * Torch was picked in a photo mode. Kept here and not in the settings, so the light never comes
-     * on by itself: a new start and leaving the app ([onStop]) both begin with Off.
+     * on by itself: a new start and leaving the app ([onStop]) both begin without it, with the
+     * flash setting from before ([torchReturn]).
      */
     private val torchPicked = MutableStateFlow(false)
+    private val torchReturn = com.fearmikey.camera.domain.model.TorchReturn()
 
     /**
      * Live zoom, separate from [uiState] because it changes every frame while pinching or
@@ -388,7 +390,7 @@ class CameraViewModel(
             startVideo()
         }
         // A lens without a light: Torch ends here instead of coming back on a later lens.
-        if (capabilities != null && !_uiState.value.hasFlashUnit) torchPicked.value = false
+        if (capabilities != null && !_uiState.value.hasFlashUnit && torchPicked.value) endTorch()
         applyTorch()
     }
 
@@ -417,7 +419,7 @@ class CameraViewModel(
      */
     fun cycleFlash() {
         val next = _uiState.value.modeCaps.nextLightMode() ?: return
-        updateLightMode(next)
+        setLightMode(next, torchReturn.onTap(_uiState.value.userPreferences.lightMode, next))
     }
 
     /** Brightness slider shown after tap-to-focus. */
@@ -472,10 +474,10 @@ class CameraViewModel(
      * The app left the screen (full settings, another app, screen off). The camera closes and
      * reopens at 1x, so a zoom picked before would only live on in the zoom row: start over at
      * the mode's starting zoom instead (what the engine reapplies when the camera reopens).
-     * Torch goes back to Off, so coming back never turns the light on.
+     * Torch ends, so coming back never turns the light on; the flash setting from before is back.
      */
     fun onStop() {
-        torchPicked.value = false
+        endTorch()
         // The camera is taken away in the background: end an Astro session cleanly (its frames stay).
         stopAstroSession()
         cancelZoomMove()
@@ -551,9 +553,19 @@ class CameraViewModel(
         viewModelScope.launch { userPreferencesRepository.updateTimer(timer) }
     }
 
-    fun updateLightMode(mode: LightMode) {
+    /** Picked from the list in the settings sheet. */
+    fun updateLightMode(mode: LightMode) =
+        setLightMode(mode, torchReturn.onPick(_uiState.value.userPreferences.lightMode, mode))
+
+    /** [stored] is what the settings keep: [mode] itself, or for Torch the setting that comes back after it. */
+    private fun setLightMode(mode: LightMode, stored: LightMode) {
         torchPicked.value = mode == LightMode.TORCH
-        viewModelScope.launch { userPreferencesRepository.updateLightMode(mode) }
+        viewModelScope.launch { userPreferencesRepository.updateLightMode(stored) }
+    }
+
+    private fun endTorch() {
+        torchPicked.value = false
+        torchReturn.onEnd()
     }
 
     fun updateMacroFocus(mode: MacroMode) {
@@ -1001,6 +1013,7 @@ class CameraViewModel(
 
         // One capture at a time (shutter, volume key, palm timer).
         if (_uiState.value.isProcessing) return
+        torchReturn.onPhoto(_uiState.value.userPreferences.lightMode)
         if (_uiState.value.currentMode == CameraMode.SCAN) {
             captureScan()
             return
