@@ -11,10 +11,12 @@ All notable changes to this project will be documented in this file.
 
 ### Improved
 
+- Timer: the shutter shows a stop square while the timer counts down, as a tap on it cancels the timer.
 - Square (1:1): the viewfinder sits in the middle, where the 4:3 one is, instead of right under the top bar.
 
 ### Fixed
 
+- Timer: switching to Video or Panorama during the countdown cancels it. It went on, and then the photo failed or a panorama started by itself.
 - Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
 - Timer light: canceling the timer during a blink no longer leaves the light on.
 - Tap to focus: when nothing sharp is found, continuous autofocus takes over again, as it was meant to. The lens stayed where the search gave up until the next tap or until you turned the camera away.
