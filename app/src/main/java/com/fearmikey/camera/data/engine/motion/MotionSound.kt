@@ -10,7 +10,6 @@ import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import android.media.MediaRecorder
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.fearmikey.camera.domain.model.ClipSample
@@ -19,8 +18,9 @@ import kotlin.math.abs
 /**
  * The microphone for motion photos' clips, as AAC. It runs from [start] to [stop] on a thread of its
  * own, and only when [wanted] and allowed. Without it, or when it fails, clips are silent.
+ * [source]: the audio source, asked at each start.
  */
-internal class MotionSound(private val context: Context, private val wanted: () -> Boolean) {
+internal class MotionSound(private val context: Context, private val wanted: () -> Boolean, private val source: () -> Int) {
 
     @Volatile private var current: Thread? = null
 
@@ -56,7 +56,7 @@ internal class MotionSound(private val context: Context, private val wanted: () 
         val smallest = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(smallest > 0) { "no 48 kHz recording" }
         val mic = AudioRecord(
-            MediaRecorder.AudioSource.CAMCORDER, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(smallest * 4, RATE),
+            source(), RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(smallest * 4, RATE),
         )
         var encoder: MediaCodec? = null
         try {

@@ -41,6 +41,7 @@ internal class MotionViewfinder(
     private val owner: LifecycleOwner,
     private val viewfinder: Preview.SurfaceProvider,
     soundWanted: () -> Boolean,
+    soundSource: () -> Int,
     /** Zoom past the camera's own, which the screen and the photo crop to. */
     private val extraCrop: () -> Float,
     private val onFailure: (String) -> Unit,
@@ -51,7 +52,7 @@ internal class MotionViewfinder(
     private val handler = Handler(thread.looper)
     private val glExecutor = Executor { handler.post(it) }
     private val gl = MotionGl()
-    val recorder = MotionRecorder(MotionSound(context, soundWanted), ::drawClipTo)
+    val recorder = MotionRecorder(MotionSound(context, soundWanted, soundSource), ::drawClipTo)
 
     /** Main thread. */
     private var closing = false

@@ -1882,6 +1882,8 @@ class CameraXProvider(
     private fun newMotionViewfinder(owner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider) = MotionViewfinder(
         context, owner, surfaceProvider,
         soundWanted = { currentPrefs.motionPhotoSound },
+        // Always the phone's own microphones, whatever Microphone is set to.
+        soundSource = { externalMics.sourceFor(currentPrefs.copy(microphone = com.fearmikey.camera.domain.model.MicChoice.PHONE)) },
         extraCrop = ::extraCrop,
         onFailure = {
             mainExecutor.execute {
