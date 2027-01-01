@@ -1517,12 +1517,15 @@ fun CameraPreview(
         LaunchedEffect(previewWidth, previewHeight) {
             if (previewWidth > 0.dp && previewHeight > 0.dp) latestOnAspect(previewWidth / previewHeight)
         }
-        // Cropped ratios start right under the top bar (like most camera apps) so the
-        // shutter area below stays clear; full-screen fills everything.
+        // 4:3 and 16:9 start right under the top bar (like most camera apps) so the shutter area
+        // below stays clear, a square sits in the middle of the 4:3 place; full-screen fills everything.
         val topBarBottom = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
             com.fearmikey.camera.ui.camera.TopBarHeight
         val previewTop = if (ratioValue > 0) {
-            topBarBottom.coerceAtMost((maxHeight - previewHeight).coerceAtLeast(0.dp))
+            com.fearmikey.camera.domain.model.FrameGeometry.viewfinderTop(
+                height = previewHeight.value, screenWidth = maxWidth.value,
+                screenHeight = maxHeight.value, topBarBottom = topBarBottom.value,
+            ).dp
         } else 0.dp
 
         Box(

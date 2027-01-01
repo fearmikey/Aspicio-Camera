@@ -58,6 +58,18 @@ object FrameGeometry {
         AspectRatio.RATIO_1_1 -> photoAspect(ratio, viewfinderWOverH).takeIf { VideoStreamPolicy.viewfinderShape(mode, ratio) == ratio }
     }
 
+    /**
+     * Top edge of a viewfinder [height] high on a [screenWidth] x [screenHeight] screen (any unit).
+     * A 4:3 or taller one starts right under the top bar ([topBarBottom]) where there is room. A
+     * shorter one (square) sits in the middle of the place the 4:3 one takes, as its photo is the
+     * middle of the 4:3 picture.
+     */
+    fun viewfinderTop(height: Float, screenWidth: Float, screenHeight: Float, topBarBottom: Float): Float {
+        val place = maxOf(height, min(screenWidth * 4f / 3f, screenHeight))
+        val placeTop = topBarBottom.coerceAtMost((screenHeight - place).coerceAtLeast(0f))
+        return placeTop + (place - height) / 2f
+    }
+
     /** Aspect of the CameraX preview stream: 16:9 for the 16:9 setting, otherwise 4:3. */
     fun previewStreamAspect(ratio: AspectRatio): Float =
         if (ratio == AspectRatio.RATIO_16_9) 16f / 9f else 4f / 3f

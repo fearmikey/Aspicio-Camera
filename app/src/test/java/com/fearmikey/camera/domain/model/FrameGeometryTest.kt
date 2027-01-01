@@ -24,6 +24,23 @@ class FrameGeometryTest {
     }
 
     @Test
+    fun `a square viewfinder sits in the middle of the place of the 4-3 one`() {
+        fun top(height: Float, screenHeight: Float = 900f) = FrameGeometry.viewfinderTop(height, 360f, screenHeight, 80f)
+        // 4:3 and 16:9 start under the top bar.
+        assertEquals(80f, top(480f), 1e-3f)
+        assertEquals(80f, top(640f), 1e-3f)
+        // Square: as much is left free above it as below it.
+        assertEquals(140f, top(360f), 1e-3f)
+        assertEquals(80f + 480f - (140f + 360f), 140f - 80f, 1e-3f)
+        // Too little room under the bar: everything moves up, never off the screen.
+        assertEquals(60f, top(640f, screenHeight = 700f), 1e-3f)
+        assertEquals(20f, top(480f, screenHeight = 500f), 1e-3f)
+        assertEquals(80f, top(360f, screenHeight = 500f), 1e-3f)
+        // Wider than 3:4 (unfolded, tablet): the 4:3 one takes the whole height.
+        assertEquals(0f, FrameGeometry.viewfinderTop(600f, 800f, 600f, 80f), 1e-3f)
+    }
+
+    @Test
     fun `a square photo is the middle of the 4-3 picture`() {
         assertEquals(FrameGeometry.Box(500, 0, 3000, 3000), FrameGeometry.centerCrop(4000, 3000, 1f))
         assertEquals(FrameGeometry.Box(0, 500, 3000, 3000), FrameGeometry.centerCrop(3000, 4000, 1f))
