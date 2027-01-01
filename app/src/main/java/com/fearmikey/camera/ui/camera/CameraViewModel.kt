@@ -314,6 +314,11 @@ class CameraViewModel(
         VolumeKeyAction.VOLUME -> false
     }
 
+    /** The sheet about the palm timer was closed; it doesn't come back. */
+    fun dismissPalmTimerIntro() {
+        viewModelScope.launch { userPreferencesRepository.setPalmTimerIntroSeen() }
+    }
+
     fun updateHdrPhoto(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateHdrPhoto(enabled) }
     fun updateUltraHdr(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateUltraHdr(enabled) }
     fun updateRichColor(enabled: Boolean) = viewModelScope.launch { userPreferencesRepository.updateRichColor(enabled) }
@@ -1731,6 +1736,8 @@ class CameraViewModel(
                         !state.isRecording && !state.isProcessing && state.modeCaps.supportsTimer &&
                         state.captureType == CaptureType.PHOTO) {
 
+                        // Tried out with the explaining sheet still up: it makes way for the countdown.
+                        if (state.showsPalmTimerIntro) dismissPalmTimerIntro()
                         gestureTriggerJob = viewModelScope.launch {
                             _gestureState.update { it.copy(isTimerPending = true) }
                             delay(1000) // 1s lock-on delay

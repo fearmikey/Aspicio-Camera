@@ -40,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
         val RESOLUTION = stringPreferencesKey("resolution")
         val SAVE_MODE = stringPreferencesKey("save_mode")
         val GESTURE_TRIGGER = booleanPreferencesKey("gesture_trigger")
+        val PALM_TIMER_INTRO_SEEN = booleanPreferencesKey("palm_timer_intro_seen")
         val CAMERA_SOUNDS = booleanPreferencesKey("camera_sounds")
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val MIRROR_SELFIES = booleanPreferencesKey("mirror_selfies")
@@ -51,6 +52,8 @@ class UserPreferencesRepository(private val context: Context) {
         val HDR_PHOTO = booleanPreferencesKey("hdr_photo")
         val ULTRA_HDR = booleanPreferencesKey("ultra_hdr")
         val RICH_COLOR = booleanPreferencesKey("rich_color")
+        val MOTION_PHOTO = booleanPreferencesKey("motion_photo")
+        val MOTION_PHOTO_SOUND = booleanPreferencesKey("motion_photo_sound")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
         val VIDEO_CODEC = stringPreferencesKey("video_codec")
         val AUDIO_CODEC = stringPreferencesKey("audio_codec")
@@ -139,6 +142,7 @@ class UserPreferencesRepository(private val context: Context) {
                 resolution = enumOr(preferences[PreferencesKeys.RESOLUTION], ResolutionMode.MP_12),
                 saveMode = enumOr(preferences[PreferencesKeys.SAVE_MODE], ImageSaveMode.JPEG),
                 gestureTrigger = preferences[PreferencesKeys.GESTURE_TRIGGER] ?: false,
+                palmTimerIntroSeen = preferences[PreferencesKeys.PALM_TIMER_INTRO_SEEN] ?: false,
                 cameraSounds = preferences[PreferencesKeys.CAMERA_SOUNDS] ?: true,
                 gridMode = enumOr(preferences[PreferencesKeys.GRID_MODE], GridMode.OFF),
                 mirrorSelfies = preferences[PreferencesKeys.MIRROR_SELFIES] ?: false,
@@ -152,6 +156,8 @@ class UserPreferencesRepository(private val context: Context) {
                 hdrPhoto = preferences[PreferencesKeys.HDR_PHOTO] ?: false,
                 ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
                 richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
+                motionPhoto = preferences[PreferencesKeys.MOTION_PHOTO] ?: false,
+                motionPhotoSound = preferences[PreferencesKeys.MOTION_PHOTO_SOUND] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
                 videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.HEVC),
                 audioCodec = enumOr(preferences[PreferencesKeys.AUDIO_CODEC], AudioCodec.AAC),
@@ -264,6 +270,12 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setPalmTimerIntroSeen() {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.PALM_TIMER_INTRO_SEEN] = true
+        }
+    }
+
     suspend fun updateCameraSounds(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.CAMERA_SOUNDS] = enabled
@@ -328,6 +340,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
     suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
+    suspend fun updateMotionPhoto(enabled: Boolean) = put(PreferencesKeys.MOTION_PHOTO, enabled)
+    suspend fun updateMotionPhotoSound(enabled: Boolean) = put(PreferencesKeys.MOTION_PHOTO_SOUND, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
     suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
     suspend fun updateAudioCodec(codec: AudioCodec) = put(PreferencesKeys.AUDIO_CODEC, codec.name)

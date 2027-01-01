@@ -171,6 +171,15 @@ data class CameraUiState(
     val isCamera2Recording: Boolean
         get() = isRecording && (CameraModes.isCamera2Video(currentMode) || (currentMode == CameraMode.VIDEO && videoViaCamera2))
 
+    /**
+     * The sheet that explains the palm timer is up: the first time the front camera is open with the
+     * palm timer on, in a mode that has it and with nothing else going on.
+     */
+    val showsPalmTimerIntro: Boolean
+        get() = preferencesLoaded && userPreferences.gestureTrigger && !userPreferences.palmTimerIntroSeen &&
+            isFrontCamera && modeCaps.supportsTimer && timerCountdown == null && !isProcessing && !isRecording &&
+            !showSettingsSheet && codeSheet == null && scanReview == null && astroSession == null
+
     /** The next Photo shot will use the Night pipeline (flash setting Auto Night in a dark scene). */
     val autoNightActive: Boolean
         get() = modeCaps.autoNightActive

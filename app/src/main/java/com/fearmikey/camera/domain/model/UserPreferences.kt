@@ -26,6 +26,8 @@ data class UserPreferences(
     val resolution: ResolutionMode = ResolutionMode.MP_12,
     val saveMode: ImageSaveMode = ImageSaveMode.JPEG,
     val gestureTrigger: Boolean = false,
+    /** The sheet that explains the palm timer was shown (CameraUiState.showsPalmTimerIntro); once per install. */
+    val palmTimerIntroSeen: Boolean = false,
     /** Video stabilization strength (see [VideoStabilization], mapped by [VideoStabilizationPolicy]). */
     val videoStabilization: VideoStabilization = VideoStabilization.STANDARD,
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
@@ -34,6 +36,10 @@ data class UserPreferences(
     val ultraHdr: Boolean = true,
     /** Camera2 photos (HDR, Night, Long exposure, RAW + JPEG) use Display P3 where the camera offers it (see [PhotoColor]). */
     val richColor: Boolean = false,
+    /** Photo mode photos also carry a short clip from around the shutter ([MotionPhoto]); off by default. */
+    val motionPhoto: Boolean = false,
+    /** Those clips have sound: the microphone then runs while Photo mode is open. Off by default. */
+    val motionPhotoSound: Boolean = false,
     val videoFrameRate: VideoFrameRate = VideoFrameRate.AUTO,
     /** Video format for recordings (see [VideoCodec], applied per path by [VideoEncodingPolicy]). */
     val videoCodec: VideoCodec = VideoCodec.HEVC,
