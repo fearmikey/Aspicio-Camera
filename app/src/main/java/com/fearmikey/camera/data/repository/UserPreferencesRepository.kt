@@ -51,6 +51,8 @@ class UserPreferencesRepository(private val context: Context) {
         val HDR_PHOTO = booleanPreferencesKey("hdr_photo")
         val ULTRA_HDR = booleanPreferencesKey("ultra_hdr")
         val RICH_COLOR = booleanPreferencesKey("rich_color")
+        val MOTION_PHOTO = booleanPreferencesKey("motion_photo")
+        val MOTION_PHOTO_SOUND = booleanPreferencesKey("motion_photo_sound")
         val VIDEO_FRAME_RATE = stringPreferencesKey("video_frame_rate")
         val VIDEO_CODEC = stringPreferencesKey("video_codec")
         val AUDIO_CODEC = stringPreferencesKey("audio_codec")
@@ -152,6 +154,8 @@ class UserPreferencesRepository(private val context: Context) {
                 hdrPhoto = preferences[PreferencesKeys.HDR_PHOTO] ?: false,
                 ultraHdr = preferences[PreferencesKeys.ULTRA_HDR] ?: true,
                 richColor = preferences[PreferencesKeys.RICH_COLOR] ?: false,
+                motionPhoto = preferences[PreferencesKeys.MOTION_PHOTO] ?: false,
+                motionPhotoSound = preferences[PreferencesKeys.MOTION_PHOTO_SOUND] ?: false,
                 videoFrameRate = enumOr(preferences[PreferencesKeys.VIDEO_FRAME_RATE], VideoFrameRate.AUTO),
                 videoCodec = enumOr(preferences[PreferencesKeys.VIDEO_CODEC], VideoCodec.HEVC),
                 audioCodec = enumOr(preferences[PreferencesKeys.AUDIO_CODEC], AudioCodec.AAC),
@@ -328,6 +332,8 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateHdrPhoto(enabled: Boolean) = put(PreferencesKeys.HDR_PHOTO, enabled)
     suspend fun updateUltraHdr(enabled: Boolean) = put(PreferencesKeys.ULTRA_HDR, enabled)
     suspend fun updateRichColor(enabled: Boolean) = put(PreferencesKeys.RICH_COLOR, enabled)
+    suspend fun updateMotionPhoto(enabled: Boolean) = put(PreferencesKeys.MOTION_PHOTO, enabled)
+    suspend fun updateMotionPhotoSound(enabled: Boolean) = put(PreferencesKeys.MOTION_PHOTO_SOUND, enabled)
     suspend fun updateVideoFrameRate(rate: VideoFrameRate) = put(PreferencesKeys.VIDEO_FRAME_RATE, rate.name)
     suspend fun updateVideoCodec(codec: VideoCodec) = put(PreferencesKeys.VIDEO_CODEC, codec.name)
     suspend fun updateAudioCodec(codec: AudioCodec) = put(PreferencesKeys.AUDIO_CODEC, codec.name)
