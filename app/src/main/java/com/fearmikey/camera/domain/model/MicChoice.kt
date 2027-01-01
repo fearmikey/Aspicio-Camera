@@ -29,6 +29,14 @@ object MicPolicy {
         else -> MicUse.PHONE
     }
 
+    /**
+     * Whether [use] is recorded with Android's microphone source instead of the camcorder one. That source
+     * follows what is connected, so external mics need it. The phone's own only do where the camcorder source
+     * has a [singleCamcorderMic] ([CamcorderMic]), and not with a mic plugged in, which would be recorded instead.
+     */
+    fun usesMicSource(use: MicUse, connected: ConnectedMics, singleCamcorderMic: Boolean): Boolean =
+        use != MicUse.PHONE || (singleCamcorderMic && !connected.wired)
+
     /** The setting's second line: the choice, and what it means with the microphones connected now. */
     fun status(choice: MicChoice, connected: ConnectedMics): String {
         val use = use(choice, connected)

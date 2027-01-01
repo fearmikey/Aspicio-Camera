@@ -1,7 +1,7 @@
 {
   "manifest_meta": {
     "purpose": "Code map for AI agents. Consult before editing; update in the same change whenever files, features, data flows, modes, preferences, assets, native code, or build config change (see AGENTS.md).",
-    "last_updated": "2026-12-31",
+    "last_updated": "2027-01-01",
     "app_version": "1.8.0 (versionCode 26; per-ABI builds use 26*10+n; release tag v1.8.0)"
   },
   "project": {
@@ -731,9 +731,10 @@
       ]
     },
     "external_mics": {
-      "description": "External microphones (issue #89): prefs.microphone = MicChoice AUTO (default) / PHONE / BLUETOOTH (string key microphone), row and dialog SettingsDialog.MICROPHONE in SettingsActivity > Video, shown with Record audio on; its second line is MicPolicy.status with the connected mics (rememberConnectedMics). MicPolicy.use (pure) decides MicUse PHONE / WIRED / BLUETOOTH: AUTO takes a USB or wired mic; Bluetooth only when chosen (connected earbuds would lower the sound quality); a chosen one that isn't connected counts as AUTO. ExternalMics (one per activity, lifecycle observer) follows the input devices through AudioDeviceCallback. No recording path picks a device: the audio source decides. CAMCORDER (MicUse.PHONE) stays on the built-in microphones, MIC follows what is connected. CameraX: BindingSpec.externalMic -> Recorder.Builder.useExternalMic (setAudioSource, library-restricted in CameraX 1.7.0, suppressed in ExternalMics.kt); build time, so CameraXProvider.microphoneMayHaveChanged rebinds in the video modes when a mic or the setting changes, never during a recording and not before the session is open (onSessionReady tries again). Camera2Provider.prepareRecorder: MediaRecorder.setAudioSource(ExternalMics.sourceFor), Audio zoom only with the phone's mics. ExternalMics.begin/end around each recording: opens the Bluetooth link with AudioManager.setCommunicationDevice (needs MODIFY_AUDIO_SETTINGS, granted at install) and closes it, and logs the device Android really records from ('Recording sound from ...').",
+      "description": "External microphones (issue #89): prefs.microphone = MicChoice AUTO (default) / PHONE / BLUETOOTH (string key microphone), row and dialog SettingsDialog.MICROPHONE in SettingsActivity > Video, shown with Record audio on; its second line is MicPolicy.status with the connected mics (rememberConnectedMics). MicPolicy.use (pure) decides MicUse PHONE / WIRED / BLUETOOTH: AUTO takes a USB or wired mic; Bluetooth only when chosen (connected earbuds would lower the sound quality); a chosen one that isn't connected counts as AUTO. ExternalMics (one per activity, lifecycle observer) follows the input devices through AudioDeviceCallback. No recording path picks a device: the audio source decides. CAMCORDER (MicUse.PHONE) stays on the built-in microphones, MIC follows what is connected. Exception: CamcorderMic lists phones whose CAMCORDER has only one of their microphones (Fairphone 6 / 6+, issue #126); they record their own microphones with MIC, too, unless a mic is plugged in and Phone was chosen (MicPolicy.usesMicSource). CameraX: BindingSpec.micSource -> Recorder.Builder.useMicSource (setAudioSource, library-restricted in CameraX 1.7.0, suppressed in ExternalMics.kt); build time, so CameraXProvider.microphoneMayHaveChanged rebinds in the video modes when a mic or the setting changes, never during a recording and not before the session is open (onSessionReady tries again). Camera2Provider.prepareRecorder: MediaRecorder.setAudioSource(ExternalMics.sourceFor), Audio zoom only with the phone's mics. ExternalMics.begin/end around each recording: opens the Bluetooth link with AudioManager.setCommunicationDevice (needs MODIFY_AUDIO_SETTINGS, granted at install) and closes it, and logs the device Android really records from ('Recording sound from ...').",
       "files": [
         "app/src/main/java/com/fearmikey/camera/domain/model/MicChoice.kt",
+        "app/src/main/java/com/fearmikey/camera/domain/model/CamcorderMic.kt",
         "app/src/main/java/com/fearmikey/camera/data/engine/ExternalMics.kt",
         "app/src/main/java/com/fearmikey/camera/data/engine/CameraXProvider.kt",
         "app/src/main/java/com/fearmikey/camera/data/engine/Camera2Provider.kt",
@@ -856,7 +857,8 @@
     "MicLevel + MicGain + SoundWarning (gain, peak limiter and clipping detection for recorded sound; unit-tested in MicLevelTest, the hook in MicLevelProcessorTest; see feature_map.mic_level)": "app/src/main/java/com/fearmikey/camera/domain/model/MicLevel.kt",
     "SaveFolder + SaveParent + MediaKind + SaveFolders (folders for new photos and videos, one per kind, name check; unit-tested in SaveFolderTest and SaveFoldersTest; see feature_map.save_folder)": "app/src/main/java/com/fearmikey/camera/domain/model/SaveFolder.kt",
     "SaveStorage + SdCard + CardProblem + SaveTarget + MountTable (phone or SD card, fallback to the phone, FAT32 video limit; unit-tested in SaveStorageTest; see feature_map.save_storage)": "app/src/main/java/com/fearmikey/camera/domain/model/SaveStorage.kt",
-    "MicChoice + ConnectedMics + MicUse + MicPolicy (which microphone a recording uses; unit-tested in MicPolicyTest; see feature_map.external_mics)": "app/src/main/java/com/fearmikey/camera/domain/model/MicChoice.kt"
+    "MicChoice + ConnectedMics + MicUse + MicPolicy (which microphone a recording uses; unit-tested in MicPolicyTest; see feature_map.external_mics)": "app/src/main/java/com/fearmikey/camera/domain/model/MicChoice.kt",
+    "CamcorderMic (phones whose camcorder audio source has one microphone: Fairphone 6, issue #126; unit-tested in MicPolicyTest)": "app/src/main/java/com/fearmikey/camera/domain/model/CamcorderMic.kt"
   },
   "resources": {
     "strings": "app/src/main/res/values/strings.xml (most UI text is hard-coded in composables, not in strings.xml)",
@@ -947,6 +949,7 @@
     "Video at 60 fps switches a 4:3 or full viewfinder stream to 16:9 on cameras whose other sizes stop at 30 fps (VideoStreamPolicy.videoViewfinderShape, CaptureEngine.wideVideoViewfinder; Pixel 10 Pro XL). With 4:3 chosen the viewfinder frame turns 16:9 too.",
     "Camera2 recordings (Slow motion, Time lapse, lens video) close the camera before stopping the MediaRecorder (Camera2Provider.finishRecording, abortSlowMo): the other order hung and crashed the camera driver on a Pixel 10 Pro XL.",
     "UnlistedFps60 (Fairphone 6, issue #76) copies the exception LineageOS's Aperture uses and is not tested on that phone. CameraX can't be given a 60 fps target there (the camera doesn't list it), so the encoder's bit rate stays the 30 fps one.",
+    "CamcorderMic (Fairphone 6, issue #126) is based on the phone's public audio configuration and users' reports, not tested on that phone: that both microphones are recorded, and how the microphone source sounds there, needs one. With Phone chosen, a mic plugged in during a clip takes over there until the clip ends.",
     "Focus light (feature_map.focus_light) is emulator-tested for the torch and request sequence only: whether a real lens focuses better with it, holds its position when the light goes off, and how fast exposure and white balance come back needs a phone."
   ]
 }
