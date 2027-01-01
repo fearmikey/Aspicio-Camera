@@ -54,6 +54,8 @@ import com.fearmikey.camera.domain.model.DynamicDepth
 import com.fearmikey.camera.domain.model.ExtendedZoom
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FlashMode
+import com.fearmikey.camera.domain.model.FocusLight
+import com.fearmikey.camera.domain.model.FocusLightSequence
 import com.fearmikey.camera.domain.model.FrameGeometry
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.PanoramaProgress
@@ -162,6 +164,24 @@ class CameraXProvider(
     @Volatile private var focusPinned = false
     /** Long-press lock: lens position (diopters) from the latest preview frame; null until one arrives. */
     @Volatile private var pinnedFocusDistance: Float? = null
+
+    /** The running tap's focus light. Main thread. */
+    private val focusLight = FocusLightSequence()
+    /** [focusLight]'s phase for the preview capture callback (camera thread). */
+    @Volatile private var focusLightPhase = FocusLightSequence.Phase.IDLE
+    /** Exposure since the light last changed, and for which phase. Camera thread only. */
+    private var focusLightAe = AeSettling()
+    private var focusLightAePhase = FocusLightSequence.Phase.IDLE
+    private var focusLightClock: Job? = null
+    /** Starts the tap's scan; null once it runs or when the tap no longer counts. */
+    private var focusLightScan: (() -> Unit)? = null
+    private var focusLightGivenUp: (() -> Unit)? = null
+    /** Waiting for the exposure without the light: a long-press lock, the shutter. */
+    private val afterFocusLight = mutableListOf<(Boolean) -> Unit>()
+    /** The held tap found its focus with the light on: without it, a Camera2 capture couldn't find it again. */
+    @Volatile private var focusedWithLight = false
+    /** The newest preview frame's auto-exposure asks for the flash of its own accord. */
+    @Volatile private var flashRequired = false
     private val viewfinderFocus = FocusMemory()
     // Camera thread only (logPortraitLens).
     private var lensLogDistance = -1f
@@ -216,12 +236,13 @@ class CameraXProvider(
      * another app) and CameraX reopens it at 1x: put the requested zoom back each time it opens.
      * Observed with the lifecycle owner, so it gets the latest state on returning; reapplying the
      * same zoom to an open camera is harmless. The low-light boost is lost the same way (CameraX
-     * clears it when the use cases detach). Neither closes the camera, so this can't loop.
+     * clears it when the use cases detach), and so is the torch. None of them closes the camera, so this can't loop.
      */
     private val cameraOpenObserver = androidx.lifecycle.Observer<CameraState> { state ->
         val cam = camera
         if (state.type == CameraState.Type.OPEN && cam != null) {
             cam.cameraControl.setZoomRatio(hardwareZoom())
+            if (torchOn || focusLight.lightOn) cam.cameraControl.enableTorch(true)
             val boostOff = cam.cameraInfo.lowLightBoostState.value == androidx.camera.core.LowLightBoostState.OFF
             if (NightViewfinder.reappliesBoost(currentMode, torchOn, boostOff)) {
                 Log.i(TAG, "Low-light boost: off after the camera opened, asking for it again")
@@ -925,6 +946,7 @@ class CameraXProvider(
         }
         // The session restarted: what a tap or long-press held does not carry over (and a frozen
         // exposure must not be re-applied to a session that hasn't metered yet).
+        cancelFocusLight()
         val hadFocusHold = focusHeld
         resetFocusHold()
         loggedStabilization = null
@@ -1729,6 +1751,7 @@ class CameraXProvider(
     override fun setMode(mode: CameraMode) {
         if (mode == currentMode) return
         if (currentMode == CameraMode.PANORAMA) cancelPanorama()
+        cancelFocusLight()
         currentMode = mode
         synchronized(lowLightFps) { lowLightFps.reset() } // Optimize FPS starts over in Video
         // The low-light chip only exists in Photo; re-arm it for the next visit.
@@ -2256,6 +2279,7 @@ class CameraXProvider(
                 streamMap(info),
             ),
             videoResolutions = videoResolutions(info),
+            hasFlashUnit = info.hasFlashUnit(),
         )
     }
 
@@ -2382,10 +2406,16 @@ class CameraXProvider(
 
     override fun setTorchEnabled(enabled: Boolean) {
         torchOn = enabled
+        applyLight()
+    }
+
+    /** The rear light as [setTorchEnabled] and the focus light want it together. */
+    private fun applyLight() {
         val cam = camera ?: return
-        cam.cameraControl.enableTorch(enabled)
+        val on = torchOn || focusLight.lightOn
+        cam.cameraControl.enableTorch(on)
         // The torch switches the boost off (CameraX: the last one set wins).
-        if (enabled) lowLightBoostOn = false else applyLowLightBoost(cam)
+        if (on) lowLightBoostOn = false else applyLowLightBoost(cam)
     }
 
     override fun playShutterSound() {
@@ -2564,6 +2594,7 @@ class CameraXProvider(
                 viewfinderReading = reading
                 if (sessionGate.frame(session) || appStabilizerRecheckDue()) mainExecutor.execute(::onSessionReady)
                 trackPinnedFocus(result)
+                trackFocusLight(result)
                 viewfinderFocus.update(reading.focus, result[android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP] ?: System.nanoTime())
                 trackStabilization(result)
                 traceZoom(request, result)
@@ -2577,6 +2608,8 @@ class CameraXProvider(
                 clipData?.onResult(request, result)
                 trackVideoLowLight(result)
                 if (!monitor || currentMode != CameraMode.PHOTO) return
+                // Lit by the focus light, the scene says nothing about how dark it is.
+                if (focusLightPhase != FocusLightSequence.Phase.IDLE) return
                 if (++lowLightFrameCounter % 15 != 0) return
                 val exposure = result[android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME] ?: return
                 val iso = result[android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY] ?: return
@@ -2793,7 +2826,7 @@ class CameraXProvider(
         cam.cameraControl.setExposureCompensationIndex(index.coerceIn(range.lower, range.upper))
     }
 
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
         val camera = camera ?: return
 
         // The viewfinder maps normalized coordinates through PreviewView's factory (handles
@@ -2803,6 +2836,9 @@ class CameraXProvider(
         val point = meteringPointProvider?.invoke(x, y, size)
             ?: SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(x, y, size)
 
+        // The last tap's light may still be on or just off: the scene was dark then.
+        val dark = focusLight.phase != FocusLightSequence.Phase.IDLE || autoNight.dark ||
+            FocusLight.isDark(viewfinderReading?.latest, flashRequired)
         // Replaces whatever was held, including a long-press lock's frozen exposure.
         resetFocusHold()
         val request = focusRequest
@@ -2822,23 +2858,122 @@ class CameraXProvider(
             .disableAutoCancel()
             .build()
 
-        val future = camera.cameraControl.startFocusAndMetering(action)
-        future.addListener({
+        var done = false
+        fun finish(focused: Boolean) {
             // Replaced by a newer tap, cancelled or the session restarted: CameraX fails the old
             // future, which must not be reported as a failed scan of the new request.
-            if (request != focusRequest) return@addListener
-            val focused = !hasAutofocus || try {
-                future.get().isFocusSuccessful
-            } catch (e: Exception) {
-                false
-            }
+            if (request != focusRequest || done) return
+            done = true
+            if (focused && focusLight.lightOn) focusedWithLight = true
+            runFocusLight(focusLight.scanDone(SystemClock.elapsedRealtime()), if (focused) "focused" else "not focused")
             if (!focused) {
-                meterOnly(camera, point)
+                meterOnly(camera, point, request)
             } else if (lock) {
-                pinFocus(request)
+                // Exposure freezes as it is without the light.
+                endFocusLight { settled -> if (settled && request == focusRequest) pinFocus(request) }
             }
             onComplete(focused)
-        }, mainExecutor)
+        }
+        val scan = {
+            val future = camera.cameraControl.startFocusAndMetering(action)
+            future.addListener({
+                finish(!hasAutofocus || try {
+                    future.get().isFocusSuccessful
+                } catch (e: Exception) {
+                    false
+                })
+            }, mainExecutor)
+        }
+        if (light && dark && hasAutofocus && !torchOn && camera.cameraInfo.hasFlashUnit()) {
+            focusLightScan = scan
+            focusLightGivenUp = { finish(false) }
+            runFocusLight(focusLight.start(SystemClock.elapsedRealtime()), "tap in the dark")
+        } else {
+            scan()
+        }
+    }
+
+    /** Does what [focusLight] says; [why] is for the log. */
+    private fun runFocusLight(steps: List<FocusLightSequence.Step>, why: String = "") {
+        focusLightPhase = focusLight.phase
+        for (step in steps) when (step) {
+            FocusLightSequence.Step.LIGHT_ON, FocusLightSequence.Step.LIGHT_OFF -> {
+                Log.i(TAG, "Focus light: ${if (focusLight.lightOn) "on" else "off"} ($why)")
+                applyLight()
+            }
+            FocusLightSequence.Step.SCAN -> focusLightScan?.let {
+                focusLightScan = null
+                it()
+            }
+            FocusLightSequence.Step.GIVE_UP -> focusLightGivenUp?.invoke()
+            FocusLightSequence.Step.SETTLED -> Log.i(TAG, "Focus light: exposure measured without it ($why)")
+        }
+        if (focusLight.phase == FocusLightSequence.Phase.IDLE) {
+            focusLightGivenUp = null
+            releaseFocusLightWaiters(true)
+        } else if (focusLightClock?.isActive != true) {
+            focusLightClock = scope.launch {
+                while (focusLight.phase != FocusLightSequence.Phase.IDLE) {
+                    delay(FOCUS_LIGHT_TICK_MS)
+                    val due = focusLight.tick(SystemClock.elapsedRealtime())
+                    if (due.isNotEmpty()) runFocusLight(due, "time is up")
+                }
+            }
+        }
+    }
+
+    private fun releaseFocusLightWaiters(settled: Boolean) {
+        val waiting = afterFocusLight.toList()
+        afterFocusLight.clear()
+        waiting.forEach { it(settled) }
+    }
+
+    override fun endFocusLight(then: (Boolean) -> Unit) {
+        val steps = focusLight.shutter(SystemClock.elapsedRealtime())
+        if (focusLight.phase == FocusLightSequence.Phase.IDLE) {
+            then(true)
+            return
+        }
+        afterFocusLight += then
+        if (steps.isNotEmpty()) runFocusLight(steps, "shutter")
+    }
+
+    override fun cancelFocusLight() {
+        val steps = focusLight.abort()
+        focusLightScan = null
+        focusLightPhase = focusLight.phase
+        if (steps.isNotEmpty()) {
+            Log.i(TAG, "Focus light: off (camera let go of)")
+            applyLight()
+        }
+        focusLightGivenUp = null
+        releaseFocusLightWaiters(false)
+    }
+
+    /** Camera thread, every preview frame: tells [focusLight] when exposure and white balance have followed the light. */
+    private fun trackFocusLight(result: android.hardware.camera2.TotalCaptureResult) {
+        val asksForFlash = result[android.hardware.camera2.CaptureResult.CONTROL_AE_STATE] ==
+            android.hardware.camera2.CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+        // With the flash set to On a camera may say so in any light.
+        flashRequired = asksForFlash && result[android.hardware.camera2.CaptureResult.CONTROL_AE_MODE] !=
+            android.hardware.camera2.CaptureResult.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+        val phase = focusLightPhase
+        if (phase != focusLightAePhase) {
+            focusLightAePhase = phase
+            focusLightAe = AeSettling()
+        }
+        if (phase != FocusLightSequence.Phase.LIGHTING && phase != FocusLightSequence.Phase.SETTLING) return
+        val lit = result[android.hardware.camera2.CaptureResult.FLASH_MODE] == android.hardware.camera2.CaptureResult.FLASH_MODE_TORCH
+        val asAsked = lit == (torchOn || phase == FocusLightSequence.Phase.LIGHTING)
+        if (asAsked) focusLightAe.update(result)
+        val awb = result[android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE]
+        val settled = (focusLightAe.converged || focusLightAe.pinned || asksForFlash) &&
+            awb != android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE_SEARCHING
+        mainExecutor.execute {
+            if (focusLight.phase != phase) return@execute
+            val steps = focusLight.frame(asAsked, settled, SystemClock.elapsedRealtime())
+            if (steps.isNotEmpty()) runFocusLight(steps, "settled")
+        }
     }
 
     /**
@@ -2846,7 +2981,7 @@ class CameraXProvider(
      * viewfinder until the next tap): keep exposure on the spot and hand the lens back to
      * continuous autofocus. Tapping the sky to expose for it ends up here.
      */
-    private fun meterOnly(camera: Camera, point: androidx.camera.core.MeteringPoint) {
+    private fun meterOnly(camera: Camera, point: androidx.camera.core.MeteringPoint, request: Int) {
         if (camera !== this.camera) return
         val action = FocusMeteringAction.Builder(
             point,
@@ -2854,11 +2989,12 @@ class CameraXProvider(
         )
             .disableAutoCancel()
             .build()
-        if (camera.cameraInfo.isFocusMeteringSupported(action)) {
-            camera.cameraControl.startFocusAndMetering(action)
-        } else {
-            camera.cameraControl.cancelFocusAndMetering()
-        }
+        // Metering alone doesn't take the lens out of AUTO (CameraX 1.7): only canceling does.
+        camera.cameraControl.cancelFocusAndMetering().addListener({
+            if (request == focusRequest && camera.cameraInfo.isFocusMeteringSupported(action)) {
+                camera.cameraControl.startFocusAndMetering(action)
+            }
+        }, mainExecutor)
     }
 
     /**
@@ -2867,7 +3003,7 @@ class CameraXProvider(
      * [AE_SETTLE_TIMEOUT_MS], e.g. a flickering scene that never reports converged).
      */
     private fun pinFocus(request: Int) {
-        pinnedFocusDistance = null
+        if (!focusedWithLight) pinnedFocusDistance = null
         focusPinned = true
         aeLockPending = true
         aeLockTimeout = scope.launch {
@@ -2907,10 +3043,8 @@ class CameraXProvider(
 
     /** Camera thread, every preview frame. */
     private fun trackPinnedFocus(result: android.hardware.camera2.TotalCaptureResult) {
-        if (!focusPinned) {
-            aeSettledFrames = 0
-            return
-        }
+        if (!focusPinned) aeSettledFrames = 0
+        if (!focusPinned && !focusedWithLight) return
         result[android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE]?.let { pinnedFocusDistance = it }
         if (!aeLockPending) return
         val ae = result[android.hardware.camera2.CaptureResult.CONTROL_AE_STATE]
@@ -2936,10 +3070,10 @@ class CameraXProvider(
     }
 
     /**
-     * Lens position (diopters) of an active long-press lock, for captures that leave CameraX
-     * (HybridCaptureEngine hands it to Camera2Provider); null without a lock.
+     * Lens position (diopters) of an active long-press lock or of a tap focused with the light, for
+     * captures that leave CameraX (HybridCaptureEngine hands it to Camera2Provider); null without one.
      */
-    fun lockedFocusDistance(): Float? = if (focusPinned) pinnedFocusDistance else null
+    fun lockedFocusDistance(): Float? = if (focusPinned || focusedWithLight) pinnedFocusDistance else null
 
     /** Where the viewfinder was in focus a moment ago, for a Night burst whose own autofocus finds nothing (NightFocus). */
     fun viewfinderFocus(): NightFocus.Reading? = viewfinderFocus.recent()
@@ -2953,7 +3087,11 @@ class CameraXProvider(
         focusHeld = false
         focusPoint = null
         focusPinned = false
+        focusedWithLight = false
         pinnedFocusDistance = null
+        focusLightScan = null
+        focusLightGivenUp = null
+        runFocusLight(focusLight.release(SystemClock.elapsedRealtime()), "focus released")
         aeLockPending = false
         aeLockTimeout?.cancel()
         aeLockTimeout = null
@@ -3017,6 +3155,7 @@ class CameraXProvider(
     }
 
     override fun unbind() {
+        cancelFocusLight()
         waitingShot?.cancel()
         waitingShot = null
         cameraProvider?.unbindAll()
@@ -3706,6 +3845,7 @@ class CameraXProvider(
         const val AE_SETTLED_FRAMES = 4
         /** Long-press lock: exposure is frozen after this long even if AE never reports converged. */
         const val AE_SETTLE_TIMEOUT_MS = 1500L
+        const val FOCUS_LIGHT_TICK_MS = 50L
         /** [logPortraitLens]: at most one line per this long. */
         const val LENS_LOG_MIN_MS = 100L
         /** [withSetShutter] shoots after two shutter times plus this, even if the switch is unconfirmed. */

@@ -19,6 +19,8 @@ import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.FlashMode
+import com.fearmikey.camera.domain.model.FocusLight
+import com.fearmikey.camera.domain.model.FocusLightSequence
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import com.fearmikey.camera.domain.model.RearLens
 
@@ -120,8 +122,21 @@ interface CaptureEngine {
      * [lock] is the long-press AE/AF lock: once focused, exposure is frozen too as soon as it
      * has settled on the spot, so the picture can be recomposed. Camera2 captures (Night, HDR,
      * RAW) then reuse the locked lens position instead of focusing on the spot again.
+     *
+     * [light]: the rear light may help while the viewfinder is dark ([FocusLight]). It goes off
+     * before [onComplete], and exposure is then measured again without it, with the lens held.
      */
-    fun focusAt(x: Float, y: Float, lock: Boolean = false, onComplete: (Boolean) -> Unit = {})
+    fun focusAt(x: Float, y: Float, lock: Boolean = false, light: Boolean = false, onComplete: (Boolean) -> Unit = {})
+
+    /**
+     * The shutter was pressed: a focus light goes off. [then] (main thread) gets true once exposure
+     * is the scene's own again (at once when no light was used, at most
+     * [FocusLightSequence.SHUTTER_WAIT_MAX_MS] later), or false when the camera was let go of meanwhile.
+     */
+    fun endFocusLight(then: (Boolean) -> Unit = {})
+
+    /** Leaving: a focus light goes off at once, and whatever waits in [endFocusLight] gets false. */
+    fun cancelFocusLight()
 
     /** Drops what [focusAt] holds: back to continuous autofocus and normal metering. */
     fun cancelFocus()

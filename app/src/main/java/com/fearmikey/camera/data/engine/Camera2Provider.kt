@@ -58,7 +58,6 @@ import com.fearmikey.camera.domain.model.SlowMotion
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.LensVideo
 import com.fearmikey.camera.domain.model.LensVideoStream
-import com.fearmikey.camera.domain.model.LightMode
 import com.fearmikey.camera.domain.model.MediaKind
 import com.fearmikey.camera.domain.model.MicUse
 import com.fearmikey.camera.domain.model.ModeCapabilities
@@ -328,6 +327,7 @@ class Camera2Provider(
             zoomLabelScale = labelScale,
             fps60Resolutions = FrameRateSupport.of(cameraId, characteristics),
             videoResolutions = VideoResolutionSupport.of(cameraId, characteristics),
+            hasFlashUnit = characteristics[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,
         )
     }
 
@@ -3013,9 +3013,9 @@ class Camera2Provider(
             }
         }
 
-    /** Video "Flash On" is a torch; CameraX is unbound while Camera2 records, so set it here. */
+    /** Video "Flash On" (or Torch carried over from Photo) is a torch; CameraX is unbound while Camera2 records, so set it here. */
     private fun applyTorch(builder: CaptureRequest.Builder, chars: CameraCharacteristics) {
-        val wanted = currentPrefs.lightMode == LightMode.FLASH && !isFrontCamera &&
+        val wanted = currentPrefs.videoLightOn && !isFrontCamera &&
             chars[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true
         if (!wanted) return
         builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
@@ -3182,7 +3182,7 @@ class Camera2Provider(
         shotZoom?.let { currentZoomRatio / it } ?: ExtendedZoom.extraCrop(currentZoomRatio, maxHardwareZoom())
 
     /** Remembers the tap; the next capture meters and focuses there (CameraX reports focus). */
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
         focusPoint = x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
         lockedFocusDistance = null
     }
@@ -3213,6 +3213,9 @@ class Camera2Provider(
     }
     override fun setFlashMode(flashMode: FlashMode) {}
     override fun setTorchEnabled(enabled: Boolean) {}
+    /** Only CameraX focuses with the light. */
+    override fun endFocusLight(then: (Boolean) -> Unit) = then(true)
+    override fun cancelFocusLight() {}
     override fun playShutterSound() {}
     override fun playTimerTickSound() {}
     override fun playStartRecordingSound() {}

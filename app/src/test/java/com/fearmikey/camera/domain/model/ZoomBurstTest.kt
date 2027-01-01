@@ -26,6 +26,8 @@ class ZoomBurstTest {
         // The flash may fire (CameraX only) or manual controls are open: a single photo.
         assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.FLASH), false, CapturePipeline.PHOTO, 30f, stops))
         assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.AUTO_FLASH), false, CapturePipeline.PHOTO, 30f, stops))
+        // The burst would put the light out: a single photo as well.
+        assertFalse(ZoomBurst.applies(on.copy(lightMode = LightMode.TORCH), false, CapturePipeline.PHOTO, 30f, stops))
         assertTrue(ZoomBurst.applies(on.copy(lightMode = LightMode.NONE), false, CapturePipeline.PHOTO, 30f, stops))
         assertFalse(ZoomBurst.applies(on, false, CapturePipeline.PHOTO, 30f, stops, manualControls = true))
         // 10x on a telephoto that may have a sharp 2x sensor crop: a single full-size photo.

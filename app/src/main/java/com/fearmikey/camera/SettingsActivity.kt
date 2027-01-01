@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.fearmikey.camera.data.engine.ExternalMics
+import com.fearmikey.camera.data.engine.FocusLightSupport
 import com.fearmikey.camera.data.engine.FrameRateSupport
 import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
@@ -64,6 +65,7 @@ import com.fearmikey.camera.data.repository.SdCards
 import com.fearmikey.camera.domain.model.AppIcon
 import com.fearmikey.camera.domain.model.FeatureLevel
 import com.fearmikey.camera.domain.model.FeatureSupport
+import com.fearmikey.camera.domain.model.FocusLightMode
 import com.fearmikey.camera.domain.model.GridMode
 import com.fearmikey.camera.domain.model.ImageSaveMode
 import com.fearmikey.camera.domain.model.ConnectedMics
@@ -124,7 +126,7 @@ enum class SettingToggle {
 private enum class SettingsDialog {
     GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
-    VIDEO_CODEC, AUDIO_CODEC, MICROPHONE, SAVE_STORAGE,
+    VIDEO_CODEC, AUDIO_CODEC, MICROPHONE, SAVE_STORAGE, FOCUS_LIGHT,
 }
 
 /** Runtime dependencies shown in the "Open-source licenses" dialog (keep in sync with README.md). */
@@ -146,6 +148,7 @@ data class SettingsActions(
     val onVolumeKeyAction: (VolumeKeyAction) -> Unit = {},
     val onPhotoResolution: (ResolutionMode) -> Unit = {},
     val onSaveMode: (ImageSaveMode) -> Unit = {},
+    val onFocusLight: (FocusLightMode) -> Unit = {},
     val onVideoResolution: (VideoResolution) -> Unit = {},
     val onVideoFrameRate: (VideoFrameRate) -> Unit = {},
     val onVideoStabilization: (VideoStabilization) -> Unit = {},
@@ -255,6 +258,7 @@ class SettingsActivity : ComponentActivity() {
                     onVolumeKeyAction = { scope.launch { repository.updateVolumeKeyAction(it) } },
                     onPhotoResolution = { scope.launch { repository.updateResolution(it) } },
                     onSaveMode = { scope.launch { repository.updateSaveMode(it) } },
+                    onFocusLight = { scope.launch { repository.updateFocusLight(it) } },
                     onVideoResolution = { scope.launch { repository.updateVideoResolution(it) } },
                     onVideoFrameRate = { scope.launch { repository.updateVideoFrameRate(it) } },
                     onVideoStabilization = { scope.launch { repository.updateVideoStabilization(it) } },
@@ -376,6 +380,7 @@ fun SettingsList(
     val zoomEnhanceOffered = prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE
     // Ultra HDR / Rich color: what the back camera offers (Camera2 characteristics).
     val photoColor = remember { PhotoColorSupport.query(context) }
+    val focusLightOffered = remember { FocusLightSupport.onThisPhone(context) }
     val fps60Resolutions = remember { FrameRateSupport.ofAnyCamera(context) }
     val videoSizes = remember { com.fearmikey.camera.data.engine.VideoResolutionSupport.ofPhone(context) }
     val videoResolution = VideoStreamPolicy.recordedResolution(videoSizes.any, prefs.videoResolution)
@@ -389,6 +394,7 @@ fun SettingsList(
         SettingsDialog.VOLUME -> ChoiceDialog("Volume key action", VolumeKeyAction.entries, prefs.volumeKeyAction, { it.label }, { actions.onVolumeKeyAction(it); close() }, close)
         SettingsDialog.PHOTO_RESOLUTION -> ChoiceDialog("Photo resolution", ResolutionMode.entries, prefs.resolution, { it.label }, { actions.onPhotoResolution(it); close() }, close)
         SettingsDialog.FILE_FORMAT -> ChoiceDialog("File format", ImageSaveMode.entries, prefs.saveMode, { it.label }, { actions.onSaveMode(it); close() }, close)
+        SettingsDialog.FOCUS_LIGHT -> ChoiceDialog("Focus light", FocusLightMode.entries, prefs.focusLight, { it.label }, { actions.onFocusLight(it); close() }, close, description = { it.description })
         SettingsDialog.VIDEO_RESOLUTION -> ChoiceDialog("Video resolution", VideoResolution.entries.filter { videoSizes.any == null || it in videoSizes.any }, videoResolution, { it.value }, { actions.onVideoResolution(it); close() }, close)
         SettingsDialog.FRAME_RATE -> ChoiceDialog("Frame rate", VideoStreamPolicy.frameRates(offers60), shownRate, { it.label }, { actions.onVideoFrameRate(it); close() }, close)
         SettingsDialog.STABILIZATION -> ChoiceDialog("Stabilization", VideoStabilization.entries, prefs.videoStabilization, { it.label }, { actions.onVideoStabilization(it); close() }, close, description = { it.description })
@@ -459,6 +465,8 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.HdrAuto, "Ultra HDR", if (photoColor.ultraHdr) "Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard." else "Not available: this camera doesn't offer Ultra HDR photos (needs Android 14 or newer).", prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
                 SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
+                // Only on phones that can: a rear camera with a light and autofocus.
+                if (focusLightOffered) SettingsItem(Icons.Outlined.CenterFocusStrong, "Focus light", "${prefs.focusLight.label}. In the dark, the rear light helps when you tap or long-press to focus, and goes off before the photo. Photo and Portrait.", onClick = { dialog = SettingsDialog.FOCUS_LIGHT })
                 SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
                 SettingsItem(Icons.Outlined.Layers, "Editable blur", if (prefs.limits.portraitDepth == FeatureLevel.OFF) "Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly." else "Portrait photos also carry the photo without blur and a depth map, so the blur can be changed or removed later, for example in Google Photos (Edit > Tools > Blur). Portrait files get about twice as big.", prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
                 SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })

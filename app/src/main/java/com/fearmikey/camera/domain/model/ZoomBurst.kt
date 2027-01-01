@@ -90,7 +90,7 @@ object ZoomBurst {
      * A shot gets a burst: Zoom Enhance is on and would enhance it (rear camera, Photo through
      * the CameraX 12 MP path, i.e. [pipeline] PHOTO, far enough past a lens
      * stop, [ZoomEnhance.applies]), and nothing the burst can't do is asked for: no flash (only CameraX fires
-     * it) and no manual controls ([manualControls]: the adjustments panel is open).
+     * it), no torch (CameraX lets go of the light for the burst) and no manual controls ([manualControls]: the adjustments panel is open).
      */
     fun applies(
         prefs: UserPreferences,
@@ -102,6 +102,7 @@ object ZoomBurst {
     ): Boolean =
         prefs.zoomEnhanceActive && !isFrontCamera && pipeline == CapturePipeline.PHOTO && !manualControls &&
             prefs.resolution == ResolutionMode.MP_12 && prefs.effectiveFlashMode == FlashMode.OFF &&
+            prefs.lightMode != LightMode.TORCH &&
             ZoomEnhance.applies(zoomRatio, lensStops)
 
     /**

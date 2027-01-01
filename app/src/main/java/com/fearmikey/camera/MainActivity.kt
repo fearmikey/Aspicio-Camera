@@ -136,6 +136,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.filled.Cached
 import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
@@ -777,10 +778,11 @@ fun CameraScreen(
                     LightMode.AUTO_NIGHT_SIGHT -> Icons.Default.NightsStay
                     LightMode.AUTO_FLASH -> Icons.Default.FlashAuto
                     LightMode.FLASH -> Icons.Default.FlashOn
+                    LightMode.TORCH -> Icons.Default.FlashlightOn
                     LightMode.NONE, null -> Icons.Default.FlashOff
                 },
-                // Accent when the flash will fire, or Auto Night will take the next shot.
-                flashActive = lightMode == LightMode.FLASH || caps.autoNightActive,
+                // Accent when the flash will fire, the torch is on, or Auto Night will take the next shot.
+                flashActive = lightMode == LightMode.FLASH || caps.torchOn || caps.autoNightActive,
                 timerSeconds = if (caps.supportsTimer) prefs.timer.seconds else 0,
                 macroOn = prefs.macroFocus == com.fearmikey.camera.domain.model.MacroMode.ON && caps.showsMacro,
                 onResolutionClick = {

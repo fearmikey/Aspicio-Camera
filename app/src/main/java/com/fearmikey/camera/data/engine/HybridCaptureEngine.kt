@@ -128,7 +128,7 @@ class HybridCaptureEngine(
         // These expose for seconds: the sound says that it starts, not that a moment was caught.
         if (pipeline == CapturePipeline.NIGHT || pipeline == CapturePipeline.LONG_EXPOSURE) onTaken()
         val start = {
-            // A long-press lock shoots with the lens where CameraX locked it (null without a lock).
+            // A long-press lock, or a tap that needed the focus light, shoots with the lens where CameraX left it (else null).
             camera2Provider.setLockedFocusDistance(cameraXProvider.lockedFocusDistance())
             // Night shoots with the viewfinder's focus (its exposure and colors came with expectHold).
             camera2Provider.setViewfinderFocus(cameraXProvider.viewfinderFocus())
@@ -388,12 +388,16 @@ class HybridCaptureEngine(
         camera2Provider.setZoom(ratio)
     }
 
-    override fun focusAt(x: Float, y: Float, lock: Boolean, onComplete: (Boolean) -> Unit) {
-        cameraXProvider.focusAt(x, y, lock, onComplete)
+    override fun focusAt(x: Float, y: Float, lock: Boolean, light: Boolean, onComplete: (Boolean) -> Unit) {
+        cameraXProvider.focusAt(x, y, lock, light, onComplete)
         // Camera2 remembers the point and meters/focuses there in its next capture (a long-press
         // lock's lens position is handed over in capturePhoto, once CameraX has measured it).
         camera2Provider.focusAt(x, y, lock)
     }
+
+    override fun endFocusLight(then: (Boolean) -> Unit) = cameraXProvider.endFocusLight(then)
+
+    override fun cancelFocusLight() = cameraXProvider.cancelFocusLight()
 
     override fun cancelFocus() {
         cameraXProvider.cancelFocus()

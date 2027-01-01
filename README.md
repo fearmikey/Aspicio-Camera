@@ -82,6 +82,7 @@ The full spec sheet for each mode is below.
 - **Slow motion** on devices with constrained high-speed capture: 1/4x (120 fps) or 1/8x (240 fps) where supported, with a live viewfinder while recording; files play back in slow motion in any player.
 - **Manual controls**: a tool row with exposure compensation, ISO and shutter (logarithmic dials), manual focus and white-balance presets; each tool opens a sliding tick dial above the shutter. Applied live without restarting the camera; shutter speeds slower than 1/30 s keep the viewfinder smooth and show their brightness, and only the photo uses the long exposure.
 - **Tap to focus**: tap the viewfinder to focus and expose for that spot; a small marker shows the focus is held until you turn the camera away. If nothing sharp is found, the spot is still used for exposure and autofocus carries on.
+- **Focus light**: in the dark, the rear light can help a tap or long-press to focus, and goes off before the photo (Settings > Photo: Off, With flash or Always; off by default).
 - **AE/AF lock**: long-press the viewfinder to lock focus and exposure, then recompose. Tap the "AE/AF lock" label or anywhere else to release it.
 - **Brightness slider**: tap to focus, then drag the sun icon up or down.
 - **Video options**: 1080p or 4K, stabilization (Off / Standard / Strong; Standard uses the app's own gyro stabilizer where the phone is suited to it), smooth zoom while recording, torch, 10-bit **HDR video** (HLG), H.265 (default, on phones with the hardware for it), H.264 or AV1 format (Android 14+ with AV1 encoder hardware), AAC or Opus sound, Optimize FPS (60 to 30 fps in low light) and Audio zoom on lenses that record through Camera2.
@@ -96,7 +97,7 @@ The full spec sheet for each mode is below.
 - Lens switching for ultra wide and telephoto lenses that some phones (some Xiaomi, Poco, Motorola, older Samsung) list outside the default camera, including video on them.
 - Zoom buttons that match the phone's actual lenses and end at twice the longest one (e.g. .5 / 1x / 2x / 5x / 10x), with smooth glides between them. Pinch goes further: Photo zooms past the camera's own limit up to 100x (a 30x camera reaches 100x, a 10x camera 33x) by cropping the viewfinder and the photo; Zoom Enhance then works on that crop.
 - Photo ratios 4:3, 16:9, square (1:1) and full screen.
-- Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Off.
+- Grid overlays (3×3, 4×4, golden ratio), horizon leveler (landscape) and top-down leveler, pinch to zoom with live zoom readout, double-tap to switch camera, volume-key shutter, one-tap flash Auto Night / Auto flash / On / Torch / Off (Torch keeps the light on in the viewfinder and through the shot).
 - Face, hand and code boxes that follow their subject frame by frame (using the camera's own face detection where available).
 - Controls rotate with the device in landscape.
 - **Code scanner** (on-device): QR codes and EAN/UPC barcodes, several at once, outlined live in the viewfinder. Smart actions join Wi-Fi, add contacts or calendar events, write email/SMS, dial or open maps. Can also scan a code from an image.

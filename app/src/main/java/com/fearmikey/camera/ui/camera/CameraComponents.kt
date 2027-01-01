@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -63,13 +64,36 @@ val OnCameraAccent: Color
 val ControlBackground: Color
     @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh
 
-/** Pale accent behind the selected mode, zoom preset and dial value (lighter than [CameraAccent]). */
+/**
+ * Pale accent behind the selected mode, zoom preset and dial value (lighter than [CameraAccent],
+ * or [CameraAccent] itself where the system palette has no such pale tone, see [readableHighlight]).
+ */
 val CameraHighlight: Color
-    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimaryContainer
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.run {
+        readableHighlight(pale = onPrimaryContainer, accent = primary, content = onPrimary)
+    }
 
 /** Text and icons on [CameraHighlight]. */
 val OnCameraHighlight: Color
     @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
+
+/**
+ * [pale] when [content] is readable on it, else [accent]. Material pairs onPrimaryContainer with
+ * primaryContainer, not with onPrimary: Android's monochrome palette makes it black in the dark
+ * scheme, which hid the selected mode and zoom. primary and onPrimary are always a readable pair.
+ */
+internal fun readableHighlight(pale: Color, accent: Color, content: Color): Color =
+    if (contrastRatio(pale, content) >= MIN_TEXT_CONTRAST) pale else accent
+
+/** WCAG contrast ratio of two opaque colors, 1 (same) to 21 (black on white). */
+internal fun contrastRatio(a: Color, b: Color): Float {
+    val first = a.luminance() + 0.05f
+    val second = b.luminance() + 0.05f
+    return maxOf(first, second) / minOf(first, second)
+}
+
+/** WCAG AA for normal text. */
+private const val MIN_TEXT_CONTRAST = 4.5f
 
 /** Shape of the square side buttons (thumbnail, flip) and unselected option buttons. */
 val ControlSquareShape = RoundedCornerShape(16.dp)

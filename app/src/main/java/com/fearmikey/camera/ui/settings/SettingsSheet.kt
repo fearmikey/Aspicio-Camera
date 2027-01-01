@@ -267,7 +267,11 @@ fun PhotoSettings(
             SettingRowWithIcons(
                 label = "Flash",
                 value = lightMode.label,
-                caption = if (lightMode == LightMode.AUTO_NIGHT_SIGHT) "No flash, Night shot when it's dark" else null,
+                caption = when (lightMode) {
+                    LightMode.AUTO_NIGHT_SIGHT -> "No flash, Night shot when it's dark"
+                    LightMode.TORCH -> "The light stays on"
+                    else -> null
+                },
                 currentValue = lightMode,
                 options = modeCaps.lightModes,
                 onOptionSelected = onLightModeChange,
@@ -278,6 +282,7 @@ fun PhotoSettings(
                         LightMode.AUTO_NIGHT_SIGHT -> Icons.Default.NightsStay
                         LightMode.AUTO_FLASH -> Icons.Default.FlashAuto
                         LightMode.FLASH -> Icons.Default.FlashOn
+                        LightMode.TORCH -> Icons.Default.FlashlightOn
                     }
                     OptionIcon(icon, tint)
                 }
@@ -491,7 +496,8 @@ fun MoreSettings(
                     userPreferences.limits.hdr == FeatureLevel.OFF -> "Needs more memory than this phone has"
                     !userPreferences.hdrPhoto -> null
                     userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> "Not used with RAW + JPEG"
-                    modeCaps.hdrPausedByFlash -> "Not used while the flash is on"
+                    modeCaps.hdrPausedByFlash ->
+                        if (modeCaps.torchOn) "Not used while the torch is on" else "Not used while the flash is on"
                     userPreferences.limits.hdr == FeatureLevel.LIGHT -> "4 MP photos, to save memory"
                     else -> null
                 },

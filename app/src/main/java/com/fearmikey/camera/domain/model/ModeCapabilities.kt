@@ -64,7 +64,7 @@ data class ModeCapabilities(
     val effectiveLightMode: LightMode?,
     /** Auto Night will take the next shot (moon on the shutter). */
     val autoNightActive: Boolean,
-    /** HDR is enabled but paused because the flash will be used instead. */
+    /** HDR is enabled but paused because the flash or the torch will be used instead. */
     val hdrPausedByFlash: Boolean,
     /** The 12 MP / full-resolution chip changes the result. */
     val showsResolutionChip: Boolean,
@@ -107,8 +107,14 @@ data class ModeCapabilities(
      * the CameraX 12 MP (binned) photo has it, not full resolution, RAW, HDR or Night.
      */
     val zoomEnhanceApplies: Boolean,
+    /** A tap or long-press in the dark may use the rear light to focus ([FocusLight]). */
+    val focusLight: Boolean,
 ) {
     val isVideo: Boolean get() = CameraModes.isVideo(mode)
+
+    /** The rear light is on in the viewfinder: Torch in a photo mode, On in a video mode. */
+    val torchOn: Boolean
+        get() = effectiveLightMode == LightMode.TORCH || (flashIsTorch && effectiveLightMode == LightMode.FLASH)
 
     /** Next value for the one-tap flash button, or null when there is no flash control. */
     fun nextLightMode(): LightMode? {
@@ -118,7 +124,8 @@ data class ModeCapabilities(
     }
 
     companion object {
-        private val FLASH_FIRES = setOf(LightMode.AUTO_FLASH, LightMode.FLASH)
+        /** The flash may fire or the torch is on: only CameraX does that, so HDR pauses. */
+        private val PAUSES_HDR = setOf(LightMode.AUTO_FLASH, LightMode.FLASH, LightMode.TORCH)
         private val MANUAL_PIPELINES = setOf(
             CapturePipeline.PHOTO, CapturePipeline.RAW_STILL, CapturePipeline.PORTRAIT, CapturePipeline.VIDEO,
         )
@@ -129,6 +136,7 @@ data class ModeCapabilities(
          * @param videoViaCamera2 the bound lens has no CameraX recorder profiles, so Video records
          *   through Camera2 (CaptureEngine.videoNeedsCamera2): fixed zoom, no snapshots, and only
          *   exposure compensation among the adjustments, as in Time lapse.
+         * @param hasFlashUnit the rear camera has a light that can stay on; without one Torch and the focus light aren't offered.
          */
         fun forMode(
             mode: CameraMode,
@@ -137,6 +145,7 @@ data class ModeCapabilities(
             sceneIsDark: Boolean = false,
             manualExposure: Boolean = false,
             videoViaCamera2: Boolean = false,
+            hasFlashUnit: Boolean = true,
         ): ModeCapabilities {
             val rear = !isFrontCamera
             val camera2Recording = CameraModes.isCamera2Video(mode) || (mode == CameraMode.VIDEO && videoViaCamera2)
@@ -144,15 +153,18 @@ data class ModeCapabilities(
             // Static routing (ignores the live scene) so controls don't flicker as light changes.
             val staticPipeline = pipelineFor(mode, isFrontCamera, prefs, sceneIsDark = false, manualExposure)
 
+            val torch = if (hasFlashUnit) listOf(LightMode.TORCH) else emptyList()
             val lightModes = when {
                 !rear -> emptyList()
                 CameraModes.isVideo(mode) -> listOf(LightMode.NONE, LightMode.FLASH)
-                mode == CameraMode.PHOTO && staticPipeline != CapturePipeline.RAW_STILL -> LightMode.entries.toList()
-                mode == CameraMode.PORTRAIT || mode == CameraMode.SCAN -> listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH)
+                mode == CameraMode.PHOTO && staticPipeline != CapturePipeline.RAW_STILL -> LightMode.entries - LightMode.TORCH + torch
+                mode == CameraMode.PORTRAIT || mode == CameraMode.SCAN ->
+                    listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH) + torch
                 else -> emptyList()
             }
             val effectiveLightMode = when {
                 lightModes.isEmpty() -> null
+                CameraModes.isVideo(mode) -> if (prefs.videoLightOn) LightMode.FLASH else LightMode.NONE
                 prefs.lightMode in lightModes -> prefs.lightMode
                 else -> LightMode.NONE
             }
@@ -166,7 +178,7 @@ data class ModeCapabilities(
                 effectiveLightMode = effectiveLightMode,
                 autoNightActive = mode == CameraMode.PHOTO && pipeline == CapturePipeline.NIGHT,
                 hdrPausedByFlash = mode == CameraMode.PHOTO && rear && prefs.hdrPhotoActive &&
-                    prefs.saveMode != ImageSaveMode.RAW_JPEG && prefs.lightMode in FLASH_FIRES,
+                    prefs.saveMode != ImageSaveMode.RAW_JPEG && prefs.lightMode in PAUSES_HDR,
                 showsResolutionChip = mode == CameraMode.PHOTO && staticPipeline == CapturePipeline.PHOTO && rear,
                 showsPhotoOutputSettings = mode == CameraMode.PHOTO && rear,
                 showsVideoQualitySettings = mode == CameraMode.VIDEO,
@@ -186,13 +198,14 @@ data class ModeCapabilities(
                     prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE,
                 zoomEnhanceApplies = mode == CameraMode.PHOTO && rear && staticPipeline == CapturePipeline.PHOTO &&
                     prefs.resolution == ResolutionMode.MP_12 && prefs.zoomEnhanceSupport != FeatureSupport.UNAVAILABLE,
+                focusLight = FocusLight.offered(prefs.focusLight, mode, isFrontCamera, hasFlashUnit, effectiveLightMode),
             )
         }
 
         /**
          * Routing for a shutter press. Photo on the rear camera: RAW + JPEG first (single
          * Camera2 still), then Auto Night in a dark scene, then HDR - unless the flash will
-         * fire (only CameraX fires it), then the CameraX photo. The front camera always uses
+         * fire or the torch is on (only CameraX does that), then the CameraX photo. The front camera always uses
          * the CameraX photo in Photo mode.
          */
         fun pipelineFor(
@@ -215,7 +228,7 @@ data class ModeCapabilities(
                 isFrontCamera -> CapturePipeline.PHOTO
                 prefs.saveMode == ImageSaveMode.RAW_JPEG -> CapturePipeline.RAW_STILL
                 prefs.lightMode == LightMode.AUTO_NIGHT_SIGHT && sceneIsDark && !manualExposure -> CapturePipeline.NIGHT
-                prefs.hdrPhotoActive && prefs.lightMode !in FLASH_FIRES -> CapturePipeline.HDR
+                prefs.hdrPhotoActive && prefs.lightMode !in PAUSES_HDR -> CapturePipeline.HDR
                 else -> CapturePipeline.PHOTO
             }
         }

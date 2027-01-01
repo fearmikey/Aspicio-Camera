@@ -7,6 +7,14 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Page Scan: a Multi-shot mode for more detail than one photo can hold. Photograph the whole page first, then move closer and photograph its parts in any order. Each close-up is matched to the page and merged into one larger scan (up to 50 MP, less on phones with little memory), and a small map shows which parts are covered. A close-up that can't be placed, is blurred or isn't closer than the first photo is refused with a hint, and the others are kept. Single, one photo as before, stays the default.
+- Torch, a new flash choice in Photo, Portrait and Page Scan: the rear light stays on in the viewfinder and while the photo is taken, and the flash itself doesn't fire. It is the last choice of the flash button and is also in the settings sheet, on phones whose rear camera has a light. HDR pauses while it is on, as it does with the flash. In Video, Slow motion and Time lapse it counts as On. It goes back to Off when you leave the app, so opening the camera never turns the light on. (#106)
+- Focus light (Settings > Photo): in the dark, the rear light helps when you tap or long-press to focus, and goes off again before the photo. Choose Off (the default), With flash (when the flash is set to Auto flash or On) or Always. Exposure and white balance are then measured again without the light, so a photo taken right after focusing waits for that, 2 seconds at most. In Photo and Portrait, on phones whose rear camera has a light. The light never comes on by itself. (#108)
+
+### Fixed
+
+- Video, Slow motion and Time lapse: the light comes back on when you return to the app with the flash set to On. It stayed off while the button showed it as on.
+- Timer light: canceling the timer during a blink no longer leaves the light on.
+- Tap to focus: when nothing sharp is found, continuous autofocus takes over again, as it was meant to. The lens stayed where the search gave up until the next tap or until you turned the camera away.
 
 ## [1.8.0] - 2026-12-30
 

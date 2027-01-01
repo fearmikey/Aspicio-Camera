@@ -82,7 +82,7 @@ class ModeCapabilitiesTest {
 
     @Test
     fun flashWinsOverHdrBecauseOnlyCameraXFiresIt() {
-        for (light in listOf(LightMode.AUTO_FLASH, LightMode.FLASH)) {
+        for (light in listOf(LightMode.AUTO_FLASH, LightMode.FLASH, LightMode.TORCH)) {
             val c = caps(CameraMode.PHOTO, UserPreferences(hdrPhoto = true, lightMode = light))
             assertEquals(CapturePipeline.PHOTO, c.pipeline)
             assertTrue(c.hdrPausedByFlash)
@@ -103,7 +103,7 @@ class ModeCapabilitiesTest {
     @Test
     fun portraitHasNoAutoNight() {
         val c = caps(CameraMode.PORTRAIT, UserPreferences(lightMode = LightMode.AUTO_NIGHT_SIGHT))
-        assertEquals(listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH), c.lightModes)
+        assertEquals(listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH, LightMode.TORCH), c.lightModes)
         assertEquals(LightMode.NONE, c.effectiveLightMode)
         assertEquals(LightMode.AUTO_FLASH, c.nextLightMode())
         assertFalse(c.autoNightActive)
@@ -114,7 +114,73 @@ class ModeCapabilitiesTest {
     @Test
     fun photoFlashCycleWraps() {
         val c = caps(CameraMode.PHOTO, UserPreferences(lightMode = LightMode.FLASH))
-        assertEquals(LightMode.NONE, c.nextLightMode())
+        assertEquals(LightMode.TORCH, c.nextLightMode())
+        assertEquals(LightMode.NONE, caps(CameraMode.PHOTO, UserPreferences(lightMode = LightMode.TORCH)).nextLightMode())
+    }
+
+    private val torch = UserPreferences(lightMode = LightMode.TORCH)
+
+    @Test
+    fun torchIsTheLastChoiceAndLightsOnlyTheModesThatOfferIt() {
+        for (mode in CameraMode.entries) {
+            val c = caps(mode, torch)
+            when (mode) {
+                CameraMode.PHOTO, CameraMode.PORTRAIT, CameraMode.SCAN -> {
+                    assertEquals(mode.name, LightMode.TORCH, c.lightModes.last())
+                    assertEquals(mode.name, LightMode.TORCH, c.effectiveLightMode)
+                    assertTrue(mode.name, c.torchOn)
+                }
+                // Carried over from a photo mode it is the video modes' On.
+                CameraMode.VIDEO, CameraMode.SLOW_MO, CameraMode.TIME_LAPSE -> {
+                    assertEquals(mode.name, listOf(LightMode.NONE, LightMode.FLASH), c.lightModes)
+                    assertEquals(mode.name, LightMode.FLASH, c.effectiveLightMode)
+                    assertEquals(mode.name, LightMode.NONE, c.nextLightMode())
+                    assertTrue(mode.name, c.torchOn)
+                }
+                else -> {
+                    assertNull(mode.name, c.effectiveLightMode)
+                    assertFalse(mode.name, c.torchOn)
+                }
+            }
+            assertFalse(mode.name, caps(mode, torch, front = true).torchOn)
+        }
+        assertFalse(caps(CameraMode.PHOTO, torch.copy(saveMode = ImageSaveMode.RAW_JPEG)).torchOn)
+    }
+
+    @Test
+    fun torchDoesNotFireTheFlashOrRunAutoNight() {
+        assertEquals(FlashMode.OFF, torch.effectiveFlashMode)
+        val dark = caps(CameraMode.PHOTO, torch, dark = true)
+        assertEquals(CapturePipeline.PHOTO, dark.pipeline)
+        assertFalse(dark.autoNightActive)
+        assertTrue(dark.zoomEnhanceApplies)
+    }
+
+    @Test
+    fun otherFlashChoicesLightOnlyTheVideoModes() {
+        for (light in LightMode.entries - LightMode.TORCH) {
+            val prefs = UserPreferences(lightMode = light)
+            assertFalse(light.name, caps(CameraMode.PHOTO, prefs).torchOn)
+            assertFalse(light.name, caps(CameraMode.PORTRAIT, prefs).torchOn)
+            assertEquals(light.name, light == LightMode.FLASH, caps(CameraMode.VIDEO, prefs).torchOn)
+            assertEquals(light.name, light == LightMode.FLASH, prefs.videoLightOn)
+            assertEquals(light, light.stored)
+        }
+    }
+
+    @Test
+    fun torchIsNeverStored() {
+        assertEquals(LightMode.NONE, LightMode.TORCH.stored)
+    }
+
+    @Test
+    fun torchNeedsAFlashUnit() {
+        for (mode in listOf(CameraMode.PHOTO, CameraMode.PORTRAIT, CameraMode.SCAN)) {
+            val c = ModeCapabilities.forMode(mode, false, torch, hasFlashUnit = false)
+            assertEquals(caps(mode).lightModes - LightMode.TORCH, c.lightModes)
+            assertEquals(LightMode.NONE, c.effectiveLightMode)
+            assertFalse(c.torchOn)
+        }
     }
 
     @Test

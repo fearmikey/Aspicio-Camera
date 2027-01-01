@@ -74,7 +74,7 @@ class ScanTest {
         assertFalse(caps.pipeline.usesCamera2)
         assertFalse(caps.pipeline.showsProcessingOverlay)
         // Flash helps in a dim room (CameraX fires it); Auto Night doesn't apply to a document.
-        assertEquals(listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH), caps.lightModes)
+        assertEquals(listOf(LightMode.NONE, LightMode.AUTO_FLASH, LightMode.FLASH, LightMode.TORCH), caps.lightModes)
         assertFalse(caps.supportsQuickTake)
         assertFalse(caps.supportsManualControls)
         // HDR or RAW settings don't reroute it.

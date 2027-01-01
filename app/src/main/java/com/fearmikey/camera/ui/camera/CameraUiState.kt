@@ -150,6 +150,8 @@ data class CameraUiState(
     val rearLensId: String? = null,
     /** Video on the bound lens records through Camera2 (CaptureEngine.videoNeedsCamera2). */
     val videoViaCamera2: Boolean = false,
+    /** The rear camera has a light that can stay on (Torch); false until a rear camera has opened. */
+    val hasFlashUnit: Boolean = false,
     /** The lens/zoom row (extra lenses + the main camera's presets) shown instead of the zoom presets; empty = plain presets. */
     val lensRow: List<LensRow.Entry> = emptyList(),
 ) {
@@ -162,6 +164,7 @@ data class CameraUiState(
             currentMode, isFrontCamera, userPreferences, isLowLight,
             manualExposure = isProMode && proConfig.hasManualExposure,
             videoViaCamera2 = videoViaCamera2,
+            hasFlashUnit = hasFlashUnit,
         )
 
     /** A recording holds the camera through Camera2 (Slow motion, Time lapse, Video on a lens without CameraX profiles). */

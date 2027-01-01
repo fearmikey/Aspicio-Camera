@@ -81,4 +81,6 @@ data class CameraHardwareCapabilities(
     val fps60Resolutions: Set<VideoResolution>? = null,
     /** Video resolutions this camera records; null = unknown. */
     val videoResolutions: Set<VideoResolution>? = null,
+    /** The camera has a light that can stay on (torch). */
+    val hasFlashUnit: Boolean = false,
 )
