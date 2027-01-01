@@ -40,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
         val RESOLUTION = stringPreferencesKey("resolution")
         val SAVE_MODE = stringPreferencesKey("save_mode")
         val GESTURE_TRIGGER = booleanPreferencesKey("gesture_trigger")
+        val PALM_TIMER_INTRO_SEEN = booleanPreferencesKey("palm_timer_intro_seen")
         val CAMERA_SOUNDS = booleanPreferencesKey("camera_sounds")
         val GRID_MODE = stringPreferencesKey("grid_mode")
         val MIRROR_SELFIES = booleanPreferencesKey("mirror_selfies")
@@ -141,6 +142,7 @@ class UserPreferencesRepository(private val context: Context) {
                 resolution = enumOr(preferences[PreferencesKeys.RESOLUTION], ResolutionMode.MP_12),
                 saveMode = enumOr(preferences[PreferencesKeys.SAVE_MODE], ImageSaveMode.JPEG),
                 gestureTrigger = preferences[PreferencesKeys.GESTURE_TRIGGER] ?: false,
+                palmTimerIntroSeen = preferences[PreferencesKeys.PALM_TIMER_INTRO_SEEN] ?: false,
                 cameraSounds = preferences[PreferencesKeys.CAMERA_SOUNDS] ?: true,
                 gridMode = enumOr(preferences[PreferencesKeys.GRID_MODE], GridMode.OFF),
                 mirrorSelfies = preferences[PreferencesKeys.MIRROR_SELFIES] ?: false,
@@ -265,6 +267,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateGestureTrigger(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.GESTURE_TRIGGER] = enabled
+        }
+    }
+
+    suspend fun setPalmTimerIntroSeen() {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.PALM_TIMER_INTRO_SEEN] = true
         }
     }
 

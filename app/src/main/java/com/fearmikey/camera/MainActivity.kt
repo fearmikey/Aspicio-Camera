@@ -1042,6 +1042,10 @@ fun CameraScreen(
                 )
             }
 
+            if (uiState.showsPalmTimerIntro) {
+                com.fearmikey.camera.ui.camera.PalmTimerSheet(onDismiss = { viewModel.dismissPalmTimerIntro() })
+            }
+
             // Flash Overlay (Screen Flash effect)
             if (showFlashOverlay) {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black))
