@@ -113,7 +113,8 @@ private const val LONG_PRESS_MS = 300L
  * Pressing shrinks the inner shape (springs back on release); a photo tap also sends a short
  * ring pulse outwards. [progress] (0..1, null = none) turns the ring into a progress arc for
  * multi-frame captures. [stopCapture] (a Night capture that a tap finishes early) shows a white
- * stop square in a white ring. The footprint is always [ShutterSize], whatever the state.
+ * stop square in a white ring, and so does [timerRunning] (a tap cancels the self-timer).
+ * The footprint is always [ShutterSize], whatever the state.
  *
  * A tap calls [onCapture]; holding for [LONG_PRESS_MS] calls [onLongPressStart] and [onLongPressEnd] on
  * release (QuickTake / hold to record). A null [onLongPressStart] makes a hold act as a tap.
@@ -134,6 +135,8 @@ fun ShutterButton(
      * lambda read while drawing, so a per-frame countdown redraws only the ring.
      */
     stopProgress: (() -> Float)? = null,
+    /** The self-timer counts down: the same stop square, and a tap or a hold cancels it. */
+    timerRunning: Boolean = false,
     onLongPressStart: (() -> Unit)? = null,
     onLongPressEnd: () -> Unit = {},
     onBurstStart: (() -> Unit)? = null,
@@ -142,17 +145,20 @@ fun ShutterButton(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val latestCapture by rememberUpdatedState(onCapture)
-    val latestLongStart by rememberUpdatedState(onLongPressStart)
+    // While the timer runs there is nothing to hold or slide for: a hold is a tap, sliding off does nothing.
+    val latestLongStart by rememberUpdatedState(onLongPressStart.takeUnless { timerRunning })
     val latestLongEnd by rememberUpdatedState(onLongPressEnd)
-    val latestBurstStart by rememberUpdatedState(onBurstStart)
+    val latestBurstStart by rememberUpdatedState(onBurstStart.takeUnless { timerRunning })
     val latestBurstEnd by rememberUpdatedState(onBurstEnd)
     val latestStyle by rememberUpdatedState(style)
     val latestRecording by rememberUpdatedState(isRecording)
+    val latestTimer by rememberUpdatedState(timerRunning)
 
     var pressed by remember { mutableStateOf(false) }
     val pulse = remember { Animatable(1f) }
 
-    val stop = isRecording || isPanoramaCapturing || stopCapture
+    val whiteStop = stopCapture || timerRunning
+    val stop = isRecording || isPanoramaCapturing || whiteStop
     val morphSpring = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
     // A Night capture's stop square is there at once: letting go of the camera holds up the main thread
     // right after the first frame, and the animation with it.
@@ -160,7 +166,7 @@ fun ShutterButton(
         when {
             isPanoramaCapturing -> PanoramaStopSize
             isRecording -> StopSize
-            stopCapture -> CaptureStopSize
+            whiteStop -> CaptureStopSize
             style.hasGlyphDisc -> GlyphDiscSize
             else -> DiscSize
         },
@@ -179,7 +185,7 @@ fun ShutterButton(
         },
         tween(240), label = "shutterColor"
     )
-    val ringColor by animateColorAsState(if (stopCapture) Color.White else RingColor, tween(200), label = "shutterRingColor")
+    val ringColor by animateColorAsState(if (whiteStop) Color.White else RingColor, tween(200), label = "shutterRingColor")
     // Panorama sweep: the ring gives way to a translucent disc behind the stop square.
     val ringAlpha by animateFloatAsState(if (isPanoramaCapturing) 0f else 1f, tween(220), label = "shutterRing")
     val pressScale by animateFloatAsState(
@@ -213,6 +219,7 @@ fun ShutterButton(
                     isPanoramaCapturing -> "Stop panorama"
                     isRecording -> "Stop recording"
                     stopCapture -> "Finish photo now"
+                    timerRunning -> "Cancel timer"
                     style.records -> "Start recording"
                     style == ShutterStyle.PANORAMA -> "Start panorama"
                     else -> "Take photo"
@@ -269,7 +276,7 @@ fun ShutterButton(
                         up != null -> {
                             pressed = false
                             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            if (latestStyle == ShutterStyle.PHOTO && !latestRecording) {
+                            if (latestStyle == ShutterStyle.PHOTO && !latestRecording && !latestTimer) {
                                 scope.launch {
                                     pulse.snapTo(0f)
                                     pulse.animateTo(1f, tween(420, easing = LinearOutSlowInEasing))
@@ -342,7 +349,7 @@ fun ShutterButton(
             }
 
             val side = innerSize.toPx() * pressScale
-            val corner = lerp(side / 2f, (if (isPanoramaCapturing || stopCapture) 10.dp else 8.dp).toPx(), squareness)
+            val corner = lerp(side / 2f, (if (isPanoramaCapturing || whiteStop) 10.dp else 8.dp).toPx(), squareness)
                 .coerceIn(0f, side / 2f)
             drawRoundRect(
                 color = innerColor.copy(alpha = innerColor.alpha * innerAlpha),
@@ -498,7 +505,7 @@ fun SoundWarningPill(warning: SoundWarning, modifier: Modifier = Modifier) {
 
 private val WarningAmber = Color(0xFFFFC107)
 
-@Preview(widthDp = 640, heightDp = 140, showBackground = true, backgroundColor = 0xFF000000)
+@Preview(widthDp = 740, heightDp = 140, showBackground = true, backgroundColor = 0xFF000000)
 @Composable
 private fun ShutterButtonPreview() {
     Row(
@@ -512,6 +519,7 @@ private fun ShutterButtonPreview() {
         ShutterButton(ShutterStyle.PHOTO, isRecording = false, isPanoramaCapturing = false, onCapture = {}, progress = 0.6f)
         ShutterButton(ShutterStyle.SLOW_MOTION, isRecording = false, isPanoramaCapturing = false, onCapture = {})
         ShutterButton(ShutterStyle.PHOTO, isRecording = false, isPanoramaCapturing = false, onCapture = {}, stopCapture = true, stopProgress = { 0.4f })
+        ShutterButton(ShutterStyle.PHOTO, isRecording = false, isPanoramaCapturing = false, onCapture = {}, timerRunning = true)
     }
 }
 

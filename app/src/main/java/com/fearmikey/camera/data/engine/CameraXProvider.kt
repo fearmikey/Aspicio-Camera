@@ -404,8 +404,8 @@ class CameraXProvider(
         val opus: Boolean = false,
         /** A frame rate the recorder has to be told, 60 (build time); null = 30 or Auto. */
         val recorderFps: Int? = null,
-        /** The recorder takes its sound from an external mic ([externalMicWanted]); an audio source is build time. */
-        val externalMic: Boolean = false,
+        /** The recorder's audio source is MIC, not CAMCORDER ([micSourceWanted]); it is build time. */
+        val micSource: Boolean = false,
         /** Front-camera recordings mirrored like the preview ("Keep selfies as seen"). */
         val mirrorVideo: Boolean,
         /** Stabilization is the app stabilizer and these settings allow it ([appStabilizerWanted]). */
@@ -456,7 +456,7 @@ class CameraXProvider(
             opus = video && opusWanted(currentPrefs),
             // Slow motion and Time lapse record through Camera2 and keep the session they had.
             recorderFps = if (currentMode == CameraMode.VIDEO) VideoStreamPolicy.recorderFpsWanted(currentPrefs.videoFrameRate.fps) else null,
-            externalMic = video && externalMicWanted(),
+            micSource = video && micSourceWanted(),
             mirrorVideo = video && currentPrefs.mirrorSelfies,
             appStabilizer = video && appStabilizerWanted(currentPrefs, selector),
             gesture = gestureTriggerEnabled && currentMode != CameraMode.PANORAMA && !video,
@@ -478,9 +478,9 @@ class CameraXProvider(
         _wideVideoViewfinder.value = spec.video && currentPrefs.aspectRatio != DomainAspectRatio.RATIO_16_9
     }
 
-    /** Sound is on, and [ExternalMics] would record it with an external mic. */
-    private fun externalMicWanted(): Boolean =
-        currentPrefs.recordAudio && externalMics.use(currentPrefs) != com.fearmikey.camera.domain.model.MicUse.PHONE
+    /** Sound is on, and [ExternalMics] would record it from the MIC source. */
+    private fun micSourceWanted(): Boolean =
+        currentPrefs.recordAudio && externalMics.usesMicSource(currentPrefs)
 
     /**
      * The setting or a connected mic changed: binds again when the recorder needs another audio source.
@@ -490,7 +490,7 @@ class CameraXProvider(
     private fun microphoneMayHaveChanged() {
         val bound = boundSpec ?: return
         if (activeRecording != null || camera == null || !bound.video || !sessionGate.ready) return
-        if (bound.externalMic == externalMicWanted()) return
+        if (bound.micSource == micSourceWanted()) return
         Log.i(TAG, "Microphone: ${externalMics.use(currentPrefs)}")
         rebind()
     }
@@ -774,7 +774,7 @@ class CameraXProvider(
                 .setQualitySelector(qualitySelector)
                 // Its own threads, or the encoders wait for the main thread and lose sound.
                 .setExecutor(RecorderExecutor.shared)
-                .apply { if (spec.externalMic) useExternalMic() }
+                .apply { if (spec.micSource) useMicSource() }
                 .apply {
                     if (codec != com.fearmikey.camera.domain.model.VideoCodec.H264) setVideoMimeType(codec.mimeType)
                     if (VideoEncodingPolicy.setsCameraXBitRate(codec)) {
@@ -2192,7 +2192,7 @@ class CameraXProvider(
         val withAudio = currentPrefs.recordAudio && hasAudioPermission()
         if (withAudio) {
             pending.withAudioEnabled()
-            if (boundSpec?.externalMic == true) externalMics.begin(externalMics.use(currentPrefs))
+            if (boundSpec?.micSource == true) externalMics.begin(externalMics.use(currentPrefs))
         }
         micClip = MicLevelProcessor.Clip(currentPrefs.micLevelDb)
         showSoundWarning(com.fearmikey.camera.domain.model.SoundWarning.NONE)
