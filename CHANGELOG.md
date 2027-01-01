@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Torch, a new flash choice in Photo, Portrait and Page Scan: the rear light stays on in the viewfinder and while the photo is taken, and the flash itself doesn't fire. It is the last choice of the flash button and is also in the settings sheet, on phones whose rear camera has a light. HDR pauses while it is on, as it does with the flash. In Video, Slow motion and Time lapse it counts as On. It ends when you leave the app, so opening the camera never turns the light on, and the flash setting you used before is back. (#106)
 - Focus light (Settings > Photo): in the dark, the rear light helps when you tap or long-press to focus, and goes off again before the photo. Choose Off (the default), With flash (when the flash is set to Auto flash or On) or Always. Exposure and white balance are then measured again without the light, so a photo taken right after focusing waits for that, 2 seconds at most. In Photo and Portrait, on phones whose rear camera has a light. The light never comes on by itself. (#108)
+- Palm timer: a sheet with a short animation shows how it works, the first time you open the front camera with it turned on.
 
 ### Improved
 

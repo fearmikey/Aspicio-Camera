@@ -26,6 +26,8 @@ data class UserPreferences(
     val resolution: ResolutionMode = ResolutionMode.MP_12,
     val saveMode: ImageSaveMode = ImageSaveMode.JPEG,
     val gestureTrigger: Boolean = false,
+    /** The sheet that explains the palm timer was shown (CameraUiState.showsPalmTimerIntro); once per install. */
+    val palmTimerIntroSeen: Boolean = false,
     /** Video stabilization strength (see [VideoStabilization], mapped by [VideoStabilizationPolicy]). */
     val videoStabilization: VideoStabilization = VideoStabilization.STANDARD,
     /** PHOTO mode captures an exposure bracket and fuses it (Camera2 HDR pipeline). */
