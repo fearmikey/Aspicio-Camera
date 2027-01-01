@@ -52,6 +52,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.lifecycle.lifecycleScope
 import com.fearmikey.camera.data.engine.ExternalMics
 import com.fearmikey.camera.data.engine.FocusLightSupport
 import com.fearmikey.camera.data.engine.FrameRateSupport
@@ -117,7 +118,7 @@ object AppLinks {
 /** On/off settings in [SettingsList]; [SettingsActions.onToggle] maps each to its repository update. */
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER,
-    SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, PORTRAIT_ORIGINAL,
+    SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, MOTION_PHOTO, MOTION_PHOTO_SOUND, PORTRAIT_ORIGINAL,
     PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
     NIGHT_TEST_DATA,
 }
@@ -182,6 +183,7 @@ class SettingsActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         notificationsAllowed = WhatsNewNotifier.canPost(this)
+        microphoneAllowed = hasMicrophone()
     }
 
     /**
@@ -200,6 +202,34 @@ class SettingsActivity : ComponentActivity() {
             openNotificationSettings()
         }
     }
+
+    /** Whether the microphone is allowed (motion photos' sound); re-read on resume. */
+    private var microphoneAllowed by mutableStateOf(false)
+    private var microphoneRequestedAt = 0L
+
+    private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        microphoneAllowed = granted
+        if (granted) {
+            lifecycleScope.launch { UserPreferencesRepository(this@SettingsActivity).updateMotionPhotoSound(true) }
+        } else if (SystemClock.elapsedRealtime() - microphoneRequestedAt < INSTANT_DENIAL_MS) {
+            // Refused at once, without a dialog: Android no longer asks, so open where it can be changed.
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
+            }
+        }
+    }
+
+    /** True when the microphone is allowed already. Else asks for it; the switch turns on once it is granted. */
+    private fun allowMicrophone(): Boolean {
+        microphoneAllowed = hasMicrophone()
+        if (!microphoneAllowed) {
+            microphoneRequestedAt = SystemClock.elapsedRealtime()
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        return microphoneAllowed
+    }
+
+    private fun hasMicrophone() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun openNotificationSettings() {
         runCatching {
@@ -237,6 +267,8 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.HDR -> repository.updateHdrPhoto(value)
                                 SettingToggle.ULTRA_HDR -> repository.updateUltraHdr(value)
                                 SettingToggle.RICH_COLOR -> repository.updateRichColor(value)
+                                SettingToggle.MOTION_PHOTO -> repository.updateMotionPhoto(value)
+                                SettingToggle.MOTION_PHOTO_SOUND -> if (!value || allowMicrophone()) repository.updateMotionPhotoSound(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
                                 SettingToggle.PORTRAIT_DEPTH -> repository.updatePortraitSaveDepth(value)
                                 SettingToggle.AUDIO -> repository.updateRecordAudio(value)
@@ -308,7 +340,7 @@ class SettingsActivity : ComponentActivity() {
                 ) { padding ->
                     SettingsList(
                         prefs = prefs, actions = actions, appIcon = appIcon, contentPadding = padding,
-                        notificationsAllowed = notificationsAllowed,
+                        notificationsAllowed = notificationsAllowed, microphoneAllowed = microphoneAllowed,
                     )
                 }
             }
@@ -361,6 +393,8 @@ fun SettingsList(
     contentPadding: PaddingValues = PaddingValues(),
     /** Android lets the app post notifications (WhatsNewNotifier.canPost). */
     notificationsAllowed: Boolean = true,
+    /** The microphone is allowed (motion photos' sound). */
+    microphoneAllowed: Boolean = true,
 ) {
     val context = LocalContext.current
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -464,6 +498,8 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.Photo, "File format", "${prefs.saveMode.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.FILE_FORMAT })
                 SettingsItem(Icons.Outlined.HdrAuto, "Ultra HDR", if (photoColor.ultraHdr) "Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard." else "Not available: this camera doesn't offer Ultra HDR photos (needs Android 14 or newer).", prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
                 SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
+                SettingsItem(Icons.Outlined.MotionPhotosOn, "Motion photo", "Photo mode pictures also carry a clip of about 3 seconds from around the shutter, which gallery apps like Google Photos can play. Each file gets a few MB bigger, and the camera uses more battery. HDR, RAW + JPEG, Night, burst and Zoom Enhance photos are saved without a clip.", prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO, it) })
+                SettingsItem(Icons.Outlined.Mic, "Record sound", "For motion photos. The microphone then runs the whole time Photo mode is open.", prefs.motionPhoto && prefs.motionPhotoSound && microphoneAllowed, enabled = prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO_SOUND, it) })
                 SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 // Only on phones that can: a rear camera with a light and autofocus.
                 if (focusLightOffered) SettingsItem(Icons.Outlined.CenterFocusStrong, "Focus light", "${prefs.focusLight.label}. In the dark, the rear light helps when you tap or long-press to focus, and goes off before the photo. Photo and Portrait.", onClick = { dialog = SettingsDialog.FOCUS_LIGHT })

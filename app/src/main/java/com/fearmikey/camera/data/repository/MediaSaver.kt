@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.fearmikey.camera.domain.model.CardProblem
 import com.fearmikey.camera.domain.model.MediaKind
+import com.fearmikey.camera.domain.model.MotionPhoto
 import com.fearmikey.camera.domain.model.PhotoMetadata
 import com.fearmikey.camera.domain.model.PhotoType
 import com.fearmikey.camera.domain.model.SaveFolders
@@ -74,6 +75,8 @@ class MediaSaver(
         type: PhotoType? = null,
         /** Clockwise turn left to the EXIF orientation: [bitmap] isn't upright (no memory to turn it). */
         rotationDegrees: Int = 0,
+        /** Leaves room in the photo for [attachClip]. */
+        clipFollows: Boolean = false,
     ): Uri? {
         val now = takenAt
         return saveImage(kind, newPhotoValues(prefix, now)) { uri ->
@@ -84,6 +87,57 @@ class MediaSaver(
             }
             writeExif(uri, now, location, userComment, rotationDegrees = rotationDegrees, extra = exif)
             if (type != null || depth != null) embedMetadata(uri, type, depth)
+            if (clipFollows) reserveClip(uri)
+        }
+    }
+
+    /** Never throws: a photo that can't get a clip stays as it is. [uri] is still pending, so nobody reads it half-written. */
+    private fun reserveClip(uri: Uri) {
+        try {
+            val photo = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val roomy = MotionPhoto.reserve(photo) ?: return Unit.also { Log.w(TAG, "The photo has no room for a clip") }
+            try {
+                output(uri) { it.write(roomy) }
+            } catch (e: Throwable) {
+                output(uri) { it.write(photo) }
+                throw e
+            }
+        } catch (e: Throwable) { // also OutOfMemoryError
+            Log.w(TAG, "No room for a clip made", e)
+        }
+    }
+
+    /**
+     * Makes the finished photo at [uri] a motion photo ([MotionPhoto.attach]): [writeClip] writes
+     * the video to a file, [photoAtUs] is when in it the photo was taken. The photo stays as it is
+     * when that fails. Returns whether it has a clip now.
+     */
+    fun attachClip(uri: Uri, photoAtUs: Long, writeClip: (File) -> Unit): Boolean {
+        var clip: File? = null
+        try {
+            clip = File.createTempFile("clip", ".mp4", context.cacheDir)
+            writeClip(clip)
+            val resolver = context.contentResolver
+            val file = resolver.openFileDescriptor(uri, "rw") ?: return false
+            val attached = android.os.ParcelFileDescriptor.AutoCloseInputStream(file).use { stream ->
+                MotionPhoto.attach(stream.channel, java.io.FileOutputStream(stream.fd).channel, clip, photoAtUs)
+            }
+            if (!attached) {
+                Log.w(TAG, "The photo has no room for a clip")
+                return false
+            }
+            val name = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            if (name != null) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, MotionPhoto.fileName(name)) }, null, null)
+            }
+            Log.i(TAG, "Clip added: ${clip.length() / 1024} KB")
+            return true
+        } catch (e: Throwable) {
+            Log.w(TAG, "No clip added", e)
+            return false
+        } finally {
+            clip?.delete()
         }
     }
 
