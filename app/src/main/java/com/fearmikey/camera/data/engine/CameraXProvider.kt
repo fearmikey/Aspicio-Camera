@@ -3381,7 +3381,7 @@ class CameraXProvider(
                     Log.w(TAG, "No memory for a clip's room", e)
                     null
                 }
-                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt)) { uri ->
+                mediaSaver.saveImage(MediaKind.PHOTO, mediaSaver.newPhotoValues(prefix, takenAt, clipFollows = roomy != null)) { uri ->
                     mediaSaver.output(uri) { if (roomy != null) it.write(roomy) else jpeg.writeTo(it) }
                 }
             } finally {

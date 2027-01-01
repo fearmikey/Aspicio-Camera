@@ -193,6 +193,8 @@ class MotionPhotoTest {
     fun `file name ends in MP`() {
         assertEquals("IMG_20270101_120000_123.MP.jpg", MotionPhoto.fileName("IMG_20270101_120000_123.jpg"))
         assertEquals("IMG_1.MP.jpg", MotionPhoto.fileName("IMG_1.MP.jpg"))
+        // As MediaStore gets it; it adds .jpg itself.
+        assertEquals("IMG_20270101_120000_123.MP", MotionPhoto.fileName("IMG_20270101_120000_123"))
     }
 
     @Test
