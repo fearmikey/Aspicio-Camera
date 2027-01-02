@@ -119,7 +119,7 @@ object AppLinks {
 enum class SettingToggle {
     LOCATION, LEVELER, CAMERA_SOUNDS, MIRROR_SELFIES, TIMER_LIGHT, UNDERWATER, PALM_TIMER,
     SCAN_CODES, DOUBLE_TAP, LOW_LIGHT, HDR, ULTRA_HDR, RICH_COLOR, MOTION_PHOTO, MOTION_PHOTO_SOUND, PORTRAIT_ORIGINAL,
-    PORTRAIT_DEPTH, AUDIO, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
+    PORTRAIT_DEPTH, HDR_VIDEO, OPTIMIZE_FPS, AUDIO_ZOOM, ZOOM_ENHANCE, WHATS_NEW,
     NIGHT_TEST_DATA,
 }
 
@@ -271,7 +271,6 @@ class SettingsActivity : ComponentActivity() {
                                 SettingToggle.MOTION_PHOTO_SOUND -> if (!value || allowMicrophone()) repository.updateMotionPhotoSound(value)
                                 SettingToggle.PORTRAIT_ORIGINAL -> repository.updatePortraitKeepOriginal(value)
                                 SettingToggle.PORTRAIT_DEPTH -> repository.updatePortraitSaveDepth(value)
-                                SettingToggle.AUDIO -> repository.updateRecordAudio(value)
                                 SettingToggle.HDR_VIDEO -> repository.updateHdrVideo(value)
                                 SettingToggle.OPTIMIZE_FPS -> repository.updateOptimizeFps(value)
                                 SettingToggle.AUDIO_ZOOM -> repository.updateAudioZoom(value)
@@ -523,11 +522,10 @@ fun SettingsList(
                 }
                 SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
                 SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
-                SettingsItem(Icons.Outlined.Mic, "Record audio", null, prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO, it) })
-                if (prefs.recordAudio && opusEncoderAvailable) SettingsItem(Icons.Outlined.AudioFile, "Audio format", prefs.audioCodec.label, onClick = { dialog = SettingsDialog.AUDIO_CODEC })
-                if (prefs.recordAudio) SettingsItem(Icons.Outlined.MicExternalOn, "Microphone", MicPolicy.status(prefs.microphone, rememberConnectedMics()), onClick = { dialog = SettingsDialog.MICROPHONE })
-                if (prefs.recordAudio) MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
-                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, enabled = prefs.recordAudio, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
+                if (opusEncoderAvailable) SettingsItem(Icons.Outlined.AudioFile, "Audio format", prefs.audioCodec.label, onClick = { dialog = SettingsDialog.AUDIO_CODEC })
+                SettingsItem(Icons.Outlined.MicExternalOn, "Microphone", MicPolicy.status(prefs.microphone, rememberConnectedMics()), onClick = { dialog = SettingsDialog.MICROPHONE })
+                MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
+                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
                 SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
             }
         }

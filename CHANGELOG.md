@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file.
 - Timer: the shutter shows a stop square while the timer counts down, as a tap on it cancels the timer.
 - Square (1:1): the viewfinder sits in the middle, where the 4:3 one is, instead of right under the top bar.
 
+### Removed
+
+- Record audio (Settings > Video). Videos now always have sound while the app may use the microphone, also if you had turned the switch off. For silent videos, turn off the microphone permission in Android's app settings.
+
 ### Fixed
 
 - Timer: switching to Video or Panorama during the countdown cancels it. It went on, and then the photo failed or a panorama started by itself.

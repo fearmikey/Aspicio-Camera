@@ -51,7 +51,6 @@ data class UserPreferences(
     val optimizeFps: Boolean = false,
     /** Narrow the microphones toward the zoomed-in subject where the recording path allows it. */
     val audioZoom: Boolean = false,
-    val recordAudio: Boolean = true,
     /** The microphone videos record with (see [MicChoice], applied by [MicPolicy]). */
     val microphone: MicChoice = MicChoice.AUTO,
     /** Loudness of a video's sound against the microphone's, in dB (see [MicLevel]); CameraX recordings only. */

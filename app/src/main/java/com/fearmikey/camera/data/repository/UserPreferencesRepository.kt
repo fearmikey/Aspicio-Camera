@@ -60,7 +60,6 @@ class UserPreferencesRepository(private val context: Context) {
         val HDR_VIDEO = booleanPreferencesKey("hdr_video")
         val OPTIMIZE_FPS = booleanPreferencesKey("optimize_fps")
         val AUDIO_ZOOM = booleanPreferencesKey("audio_zoom")
-        val RECORD_AUDIO = booleanPreferencesKey("record_audio")
         val MICROPHONE = stringPreferencesKey("microphone")
         val MIC_LEVEL_DB = intPreferencesKey("mic_level_db")
         val VOLUME_KEY_ACTION = stringPreferencesKey("volume_key_action")
@@ -164,7 +163,6 @@ class UserPreferencesRepository(private val context: Context) {
                 hdrVideo = preferences[PreferencesKeys.HDR_VIDEO] ?: false,
                 optimizeFps = preferences[PreferencesKeys.OPTIMIZE_FPS] ?: false,
                 audioZoom = preferences[PreferencesKeys.AUDIO_ZOOM] ?: false,
-                recordAudio = preferences[PreferencesKeys.RECORD_AUDIO] ?: true,
                 microphone = enumOr(preferences[PreferencesKeys.MICROPHONE], MicChoice.AUTO),
                 micLevelDb = MicLevel.clamp(preferences[PreferencesKeys.MIC_LEVEL_DB] ?: MicLevel.DEFAULT_DB),
                 // Migrates the old boolean: an explicit "off" maps to normal volume behavior.
@@ -348,7 +346,6 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateHdrVideo(enabled: Boolean) = put(PreferencesKeys.HDR_VIDEO, enabled)
     suspend fun updateOptimizeFps(enabled: Boolean) = put(PreferencesKeys.OPTIMIZE_FPS, enabled)
     suspend fun updateAudioZoom(enabled: Boolean) = put(PreferencesKeys.AUDIO_ZOOM, enabled)
-    suspend fun updateRecordAudio(enabled: Boolean) = put(PreferencesKeys.RECORD_AUDIO, enabled)
     suspend fun updateMicrophone(choice: MicChoice) = put(PreferencesKeys.MICROPHONE, choice.name)
     suspend fun updateMicLevel(db: Int) = put(PreferencesKeys.MIC_LEVEL_DB, MicLevel.clamp(db))
     suspend fun updateVolumeKeyAction(action: VolumeKeyAction) = put(PreferencesKeys.VOLUME_KEY_ACTION, action.name)
