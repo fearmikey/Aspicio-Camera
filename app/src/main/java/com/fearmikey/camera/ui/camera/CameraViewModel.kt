@@ -656,6 +656,12 @@ class CameraViewModel(
     /** See [CaptureEngine.recordingCrop]. */
     val recordingCrop: StateFlow<Float> = captureEngine.recordingCrop
 
+    /** See [CaptureEngine.steadyViewfinder]. */
+    fun steadyViewfinder(
+        nanos: Long, next: Boolean, roomRight: Double, roomDown: Double,
+        out: com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier.Shift,
+    ): Boolean = captureEngine.steadyViewfinder(nanos, next, roomRight, roomDown, out)
+
     /** See [CaptureEngine.wideVideoViewfinder]. */
     val wideVideoViewfinder: StateFlow<Boolean> = captureEngine.wideVideoViewfinder
 

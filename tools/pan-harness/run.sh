@@ -6,6 +6,7 @@
 #   run.sh shake [x.stabilizer.gz]  how much shake the crop takes; with the gyro of a phone clip as the hand
 #   run.sh choice x.stabilizer.gz   unmeasured gyro offsets at several zooms, and walking: when to leave it to the phone
 #   run.sh delay|delaysim|delayhand ...   the gyro's delay from the picture (README.md)
+#   run.sh viewfinder [x.stabilizer.gz ...]   how much the viewfinder is steadied, and how far it trails a pan
 #   run.sh tune                    a sweep of the planner's settings
 #   run.sh clip x.stabilizer.gz [x.csv]   a phone clip's test data; with motion.py's CSV of the video also
 #                                  the gyro's clock offset and the focal length error
@@ -23,5 +24,5 @@ mkdir -p "$here/build"
 java -Xmx600m -cp "$cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn -cp "$std" -d "$here/build/classes" \
     "$repo"/app/src/main/java/com/fearmikey/camera/domain/stabilizer/*.kt \
     "$repo"/app/src/test/java/com/fearmikey/camera/domain/stabilizer/PanSimulation.kt \
-    "$repo"/app/src/test/java/com/fearmikey/camera/domain/stabilizer/ZoomTrip.kt "$here/Main.kt" "$here/Clip.kt" "$here/Trip.kt" "$here/Delay.kt"
+    "$repo"/app/src/test/java/com/fearmikey/camera/domain/stabilizer/ZoomTrip.kt "$here/Main.kt" "$here/Clip.kt" "$here/Trip.kt" "$here/Delay.kt" "$here/Viewfinder.kt"
 java -Xmx300m -cp "$here/build/classes:$std" com.fearmikey.camera.domain.stabilizer.MainKt "$@"
