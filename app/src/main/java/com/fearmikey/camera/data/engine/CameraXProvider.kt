@@ -1357,6 +1357,15 @@ class CameraXProvider(
      */
     private fun ownStabilizer() = appStabilizer != null && currentMode == CameraMode.VIDEO
 
+    override fun steadyViewfinder(
+        nanos: Long, next: Boolean, roomRight: Double, roomDown: Double,
+        out: com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier.Shift,
+    ): Boolean {
+        val steadier = appStabilizer?.takeIf { ownStabilizer() }?.viewfinder ?: return false
+        steadier.show(if (next) steadier.after(nanos) else nanos, roomRight, roomDown, out)
+        return true
+    }
+
     private fun effectiveStabilization() =
         if (strongForZoom) com.fearmikey.camera.domain.model.VideoStabilization.STRONG else currentPrefs.videoStabilization
 

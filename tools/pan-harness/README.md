@@ -14,6 +14,7 @@ windows; one-frame speed changes over 12 px, 1920-wide video).
     python3 steady.py stab=stab.csv
     tools/pan-harness/run.sh trip                    # 10x -> 0.5x -> 10x: lens changes, wrong lens data, stalls
     tools/pan-harness/run.sh shake [x.stabilizer.gz]  # how much shake the crop takes; a clip's gyro as the hand
+    tools/pan-harness/run.sh viewfinder [x.stabilizer.gz ...]   # the viewfinder's light steadying: shake left, how far it trails a pan
     python3 verdict.py x.stabilizer.gz [x.csv]        # what went wrong in a phone clip (csv: motion.py of its video)
     tools/pan-harness/run.sh clip x.stabilizer.gz x.csv   # a clip's test data from the phone
     python3 delay_sim.py sim photo.jpg ...           # handheld frames with a known gyro delay (random N: a random mix) ...

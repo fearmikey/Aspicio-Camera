@@ -47,6 +47,7 @@ fun main(args: Array<String>) {
         return
     }
     if (args.firstOrNull() == "trip") return trip()
+    if (args.firstOrNull() == "viewfinder") return viewfinder(args.drop(1).map(::File))
     if (args.firstOrNull() == "guidedsim") return guidedSim(File(args[1]))
     if (args.firstOrNull() == "guided") return guidedSessions(args.getOrNull(1)?.toInt() ?: 60)
     if (args.firstOrNull() == "delayhand") return delayHand(args.drop(1))

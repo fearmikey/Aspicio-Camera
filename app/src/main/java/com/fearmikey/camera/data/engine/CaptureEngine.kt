@@ -87,6 +87,16 @@ interface CaptureEngine {
      */
     val recordingCrop: kotlinx.coroutines.flow.StateFlow<Float> get() = NO_CROP
 
+    /**
+     * Where to put a viewfinder frame so it shakes less, while the app's own stabilizer records (the phone's
+     * steadies the viewfinder itself). [nanos] stamps the frame, or with [next] the one before it. The rooms
+     * and [out] are shares of the picture's long side. False: leave it in the middle. Main thread.
+     */
+    fun steadyViewfinder(
+        nanos: Long, next: Boolean, roomRight: Double, roomDown: Double,
+        out: com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier.Shift,
+    ): Boolean = false
+
     /** The viewfinder stream is 16:9 for a video mode although another shape is chosen (VideoStreamPolicy.viewfinderShape). */
     val wideVideoViewfinder: kotlinx.coroutines.flow.StateFlow<Boolean>
 
