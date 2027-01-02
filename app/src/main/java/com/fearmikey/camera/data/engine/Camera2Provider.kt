@@ -2820,8 +2820,7 @@ class Camera2Provider(
             val video = LensVideo.choose(currentPrefs.videoFrameRate, maxWidth, streams, aeRanges)
             val size = Size(video.width, video.height)
             val fpsRange = Range(video.fpsRange.first, video.fpsRange.last)
-            val withAudio = currentPrefs.recordAudio &&
-                ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            val withAudio = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             Log.i(
                 TAG,
