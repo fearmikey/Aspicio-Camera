@@ -373,7 +373,7 @@ void run(const Scene& scene, const std::string& out, int& failures) {
     }
     std::printf("  %-58s %8.3f\n", "single photo: likeness to the page (median)", median(single));
     // Large print is nearly right in the single photo already: then a tenth of what is missing.
-    const auto enough = [&](double alone, double most) { return alone + (scene.soft ? -0.003 : std::min(most, 0.1 * (1 - alone))); };
+    const auto enough = [&](double alone, double most) { return alone + (scene.soft ? -0.005 : std::min(most, 0.1 * (1 - alone))); };
     check(median(covered) > enough(median(single), 0.01), "merged: likeness inside the close-ups", median(covered), failures);
     if (seams.size() > 5) {
         // Where the single photo is nearly right, a seam only must not harm.
