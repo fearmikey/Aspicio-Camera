@@ -7,9 +7,9 @@
     <string name="unit_duration_hours">%1$d س %2$02d د</string>
     <string name="unit_duration_minutes">%1$d د %2$02d ث</string>
     <string name="unit_meters">%1$s م</string>
-    <string name="unit_decibels">%1$d dB</string>
-    <string name="unit_decibels_plus">+%1$d dB</string>
-    <string name="unit_decibels_minus">−%1$d dB</string>
+    <string name="unit_decibels">\u200E%1$d dB</string>
+    <string name="unit_decibels_plus">\u200E+%1$d dB</string>
+    <string name="unit_decibels_minus">\u200E−%1$d dB</string>
     <string name="whats_new">الجديد</string>
     <string name="language">اللغة</string>
     <string name="language_system">حسب النظام</string>

@@ -20,7 +20,7 @@
     <string name="mode_astro">Astro</string>
     <string name="mic_auto">自动</string>
     <string name="mic_phone">手机</string>
-    <string name="mic_bluetooth">Bluetooth</string>
+    <string name="mic_bluetooth">蓝牙</string>
     <string name="mic_auto_description">接入时使用 USB 或有线麦克风，否则使用手机麦克风</string>
     <string name="mic_phone_description">始终使用手机自带的麦克风</string>
     <string name="mic_bluetooth_description">已连接的蓝牙麦克风或耳机。大多以通话音质录制，录制时耳机中的音乐会停止</string>
@@ -40,7 +40,7 @@
     <string name="focus_light_always_description">无论闪光灯如何设置</string>
     <string name="storage_phone">手机</string>
     <string name="storage_sd_card">SD 卡</string>
-    <string name="option_auto">Auto</string>
+    <string name="option_auto">自动</string>
     <string name="scan_filter_grayscale">灰度</string>
     <string name="scan_filter_black_white">黑白</string>
     <string name="scan_filter_original">原图</string>
@@ -56,7 +56,7 @@
     <string name="stabilization_standard_description">平滑跟随您的移动，变焦平移时也一样。取景器可能比视频更抖</string>
     <string name="stabilization_strong_description">相机最强的防抖：最平滑，但裁切更多，快速平移时可能滞后</string>
     <string name="volume_key_shutter">快门</string>
-    <string name="volume_key_zoom">Zoom</string>
+    <string name="volume_key_zoom">变焦</string>
     <string name="volume_key_volume">音量</string>
     <string name="light_auto_night">自动夜景</string>
     <string name="light_auto_flash">自动闪光</string>

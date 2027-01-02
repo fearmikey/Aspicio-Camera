@@ -40,7 +40,7 @@
     <string name="focus_light_always_description">Flaş ayarı ne olursa olsun</string>
     <string name="storage_phone">Telefon</string>
     <string name="storage_sd_card">SD kart</string>
-    <string name="option_auto">Auto</string>
+    <string name="option_auto">Oto</string>
     <string name="scan_filter_grayscale">Gri tonlama</string>
     <string name="scan_filter_black_white">S/B</string>
     <string name="scan_filter_original">Özgün</string>
@@ -56,7 +56,7 @@
     <string name="stabilization_standard_description">Hareketlerinizi, yakınlaştırılmış çevirmelerde bile yumuşakça izler. Vizör videodan daha titrek görünebilir</string>
     <string name="stabilization_strong_description">Kameranın en güçlü sabitlemesi: en akıcısı, ama daha çok kırpar ve hızlı çevirmelerde geride kalabilir</string>
     <string name="volume_key_shutter">Deklanşör</string>
-    <string name="volume_key_zoom">Zoom</string>
+    <string name="volume_key_zoom">Yakınlaştırma</string>
     <string name="volume_key_volume">Ses düzeyi</string>
     <string name="light_auto_night">Oto gece</string>
     <string name="light_auto_flash">Oto flaş</string>

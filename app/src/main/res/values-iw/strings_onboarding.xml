@@ -49,7 +49,7 @@
     <string name="setup_open_camera">פתיחת המצלמה</string>
     <string name="check_skip">דילוג על הבדיקה</string>
     <string name="check_hdr">תמונות HDR</string>
-    <string name="check_hdr_light">נשמרות בערך ב-4 MP, כדי לחסוך בזיכרון</string>
+    <string name="check_hdr_light">נשמרות בערך ב-\u200E4 MP, כדי לחסוך בזיכרון</string>
     <string name="check_hdr_off">לא זמין: דורש יותר זיכרון ממה שיש בטלפון הזה</string>
     <string name="check_portrait_light">בתמונות הטשטוש גדל עם המרחק; העינית מציגה טשטוש פשוט יותר</string>
     <string name="check_portrait_off">הרקע מטושטש באופן אחיד, כדי לחסוך בזיכרון</string>
@@ -58,7 +58,7 @@
     <string name="check_manual_no">המצלמה הזו חושפת רק באופן אוטומטי</string>
     <string name="check_supported">נתמך</string>
     <string name="check_not_supported">לא נתמך במצלמה הזו</string>
-    <string name="check_slow_motion">עד %1$d fps</string>
+    <string name="check_slow_motion">עד \u200E%1$d fps</string>
     <string name="calibration_title">סרטונים יציבים יותר</string>
     <string name="calibration_done">הייצוב מכויל. אפשר לחזור על כך בהגדרות > וידאו.</string>
     <string name="calibration_text">אופציונלי: כיול של כ-15 שניות עוזר לשמור על סרטונים יציבים בהזזה ובזום גדול. אפשר לעשות זאת גם אחר כך בהגדרות > וידאו.</string>

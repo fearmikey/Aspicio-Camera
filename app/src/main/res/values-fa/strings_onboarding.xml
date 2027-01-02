@@ -49,7 +49,7 @@
     <string name="setup_open_camera">باز کردن دوربین</string>
     <string name="check_skip">رد شدن از آزمایش</string>
     <string name="check_hdr">عکس‌های HDR</string>
-    <string name="check_hdr_light">برای صرفه‌جویی در حافظه با حدود 4 MP ذخیره می‌شوند</string>
+    <string name="check_hdr_light">برای صرفه‌جویی در حافظه با حدود \u200E4 MP ذخیره می‌شوند</string>
     <string name="check_hdr_off">در دسترس نیست: به حافظه‌ای بیش از حافظهٔ این گوشی نیاز دارد</string>
     <string name="check_portrait_light">محوی عکس‌ها با فاصله بیشتر می‌شود؛ منظره‌یاب محوی ساده‌تری نشان می‌دهد</string>
     <string name="check_portrait_off">پس‌زمینه برای صرفه‌جویی در حافظه یکنواخت محو می‌شود</string>
@@ -58,7 +58,7 @@
     <string name="check_manual_no">این دوربین فقط خودکار نوردهی می‌کند</string>
     <string name="check_supported">پشتیبانی می‌شود</string>
     <string name="check_not_supported">این دوربین پشتیبانی نمی‌کند</string>
-    <string name="check_slow_motion">تا %1$d fps</string>
+    <string name="check_slow_motion">تا \u200E%1$d fps</string>
     <string name="calibration_title">ویدیوهای ثابت‌تر</string>
     <string name="calibration_done">لرزش‌گیر کالیبره شده است. می‌توانید آن را در تنظیمات > ویدیو تکرار کنید.</string>
     <string name="calibration_text">اختیاری: کالیبراسیونی حدود ۱۵ ثانیه‌ای کمک می‌کند ویدیو هنگام چرخش و زوم زیاد ثابت بماند. بعداً هم می‌توانید در تنظیمات > ویدیو انجامش دهید.</string>

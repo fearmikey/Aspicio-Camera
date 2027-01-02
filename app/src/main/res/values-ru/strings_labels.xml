@@ -40,7 +40,7 @@
     <string name="focus_light_always_description">При любой настройке вспышки</string>
     <string name="storage_phone">Телефон</string>
     <string name="storage_sd_card">SD-карта</string>
-    <string name="option_auto">Auto</string>
+    <string name="option_auto">Авто</string>
     <string name="scan_filter_grayscale">Оттенки серого</string>
     <string name="scan_filter_black_white">Ч/Б</string>
     <string name="scan_filter_original">Оригинал</string>
@@ -56,7 +56,7 @@
     <string name="stabilization_standard_description">Плавно следует за движением, в том числе при повороте с зумом. Видоискатель может дрожать сильнее, чем видео</string>
     <string name="stabilization_strong_description">Самая сильная стабилизация камеры: самая плавная, но сильнее обрезает кадр и может отставать при быстрых поворотах</string>
     <string name="volume_key_shutter">Затвор</string>
-    <string name="volume_key_zoom">Zoom</string>
+    <string name="volume_key_zoom">Зум</string>
     <string name="volume_key_volume">Громкость</string>
     <string name="light_auto_night">Авто ночь</string>
     <string name="light_auto_flash">Вспышка авто</string>
