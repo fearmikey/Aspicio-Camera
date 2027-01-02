@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The camera screen and everything on top of it -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="sound_level_too_high">Mic level too high</string>
     <string name="sound_input_clipped">Sound too loud for the mic</string>
     <string name="scan_shot_no_match">Couldn\'t place that one. Get more text in view and hold steady</string>
@@ -22,9 +22,9 @@
     <string name="keep_phone_steady">Keep the phone steady</string>
     <string name="flash_torch_on">torch on</string>
     <string name="flash_torch_off">torch off</string>
-    <string name="processing_hdr">Merging HDR exposures...</string>
-    <string name="processing_long_exposure">Hold still... capturing long exposure</string>
-    <string name="processing">Processing...</string>
+    <string name="processing_hdr">Merging HDR exposures…</string>
+    <string name="processing_long_exposure">Hold still… capturing long exposure</string>
+    <string name="processing">Processing…</string>
     <string name="digital_zoom_hold_steady">Digital zoom: hold steady</string>
     <string name="resume">Resume</string>
     <string name="pause">Pause</string>
@@ -74,7 +74,7 @@
     <string name="astro_saving">Saving</string>
     <string name="astro_exposing">Exposing, %1$s left</string>
     <string name="astro_reading_out">Reading out</string>
-    <string name="astro_of_saved">of %1$d saved</string>
+    <string name="astro_of_saved" tools:ignore="PluralsCandidate">of %1$d saved</string>
     <string name="astro_last_frame_iso_changed">Last frame: %1$s at ISO %2$d (camera\'s choice)</string>
     <string name="astro_last_frame_iso">Last frame: %1$s at ISO %2$d</string>
     <string name="astro_last_frame">Last frame: %1$s</string>
@@ -210,5 +210,5 @@
     <string name="take_photo">Take photo</string>
     <string name="burst">Burst</string>
     <string name="paused">Paused</string>
-    <string name="slow_motion_speed_description">%1$s speed, %2$d frames per second</string>
+    <string name="slow_motion_speed_description" tools:ignore="PluralsCandidate">%1$s speed, %2$d frames per second</string>
 </resources>

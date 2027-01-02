@@ -47,7 +47,9 @@ class HardcodedTextTest {
             val before = lines[line - 1].substringBefore("\"" + text.take(20))
             val words = text.replace(Regex("""\\[nt"]"""), " ").replace(Regex("""\$\{[^}]*\}|\$\w+"""), "")
             val isText = Regex("""\p{L}{2,}[,.:]?\s+\S*\p{L}|^\p{Lu}\p{Ll}+$""").containsMatchIn(words.trim())
-            isText && text !in ALLOWED && "Log." !in before && !before.trimStart().startsWith("@") &&
+            // "$count photos": one word, but not the name of something.
+            val isCounted = '$' in text && Regex("""\s\p{L}{2,}|\p{L}{2,}\s""").containsMatchIn(words)
+            (isText || isCounted) && text !in ALLOWED && "Log." !in before && !before.trimStart().startsWith("@") &&
                 !before.endsWith("label = ") && "TAG" !in before
         }
     }

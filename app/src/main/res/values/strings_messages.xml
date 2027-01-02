@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Short messages, errors and notifications -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="card_missing">No SD card. Saving to the phone</string>
     <string name="card_read_only">The SD card is read-only. Saving to the phone</string>
     <string name="card_full">The SD card is full. Saving to the phone</string>
@@ -19,8 +19,8 @@
     <string name="problem_astro_camera_error">Camera error %1$d</string>
     <string name="problem_astro_formats_refused">The camera refused the RAW/JPEG session</string>
     <string name="problem_astro_long_exposure_refused">This camera doesn\'t accept Qualcomm long exposures</string>
-    <string name="problem_astro_frames_failed">The camera failed %1$d frames in a row (reason %2$d)</string>
-    <string name="problem_astro_frame_missing">Frame %1$d never arrived</string>
+    <string name="problem_astro_frames_failed" tools:ignore="PluralsCandidate">The camera failed %1$d frames in a row (reason %2$d)</string>
+    <string name="problem_astro_frame_missing" tools:ignore="PluralsCandidate">Frame %1$d never arrived</string>
     <string name="problem_astro_frame_not_saved">Couldn\'t save frame %1$d. Is the storage full?</string>
     <string name="problem_panorama_too_short">Pan further to capture a panorama</string>
     <string name="notification_channel_finishing">Finishing photos</string>
@@ -36,7 +36,7 @@
     <string name="astro_failed">Astro session failed</string>
     <string name="capture_failed_shots_kept">Capture failed. Your other shots are kept</string>
     <string name="capture_failed">Capture failed</string>
-    <string name="panorama_stitching">Stitching panorama...</string>
+    <string name="panorama_stitching">Stitching panorama…</string>
     <string name="panorama_failed">Stitching failed</string>
     <string name="recording_failed">Recording failed</string>
     <string name="manual_controls_not_in_mode">Manual controls aren\'t available in %1$s</string>
@@ -62,7 +62,7 @@
     <string name="scan_no_document">No document found. Drag the corners into place</string>
     <string name="scan_no_memory_multi">This phone doesn\'t have enough memory for Multi-shot</string>
     <string name="scan_full">That\'s the most shots one scan can have. Tap Done</string>
-    <string name="scan_placing">Placing the close-up...</string>
+    <string name="scan_placing">Placing the close-up…</string>
     <string name="scan_no_memory">Not enough memory for this scan</string>
     <string name="scan_move_closer">Now move closer and photograph each part</string>
     <string name="scan_added">Added. Take the next part, or tap Done</string>
