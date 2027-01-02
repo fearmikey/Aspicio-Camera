@@ -478,9 +478,8 @@ class CameraXProvider(
         _wideVideoViewfinder.value = spec.video && currentPrefs.aspectRatio != DomainAspectRatio.RATIO_16_9
     }
 
-    /** Sound is on, and [ExternalMics] would record it from the MIC source. */
-    private fun micSourceWanted(): Boolean =
-        currentPrefs.recordAudio && externalMics.usesMicSource(currentPrefs)
+    /** [ExternalMics] would record the sound from the MIC source. */
+    private fun micSourceWanted(): Boolean = externalMics.usesMicSource(currentPrefs)
 
     /**
      * The setting or a connected mic changed: binds again when the recorder needs another audio source.
@@ -2191,7 +2190,7 @@ class CameraXProvider(
             .build()
 
         val pending = videoCapture.output.prepareRecording(context, outputOptions)
-        val withAudio = currentPrefs.recordAudio && hasAudioPermission()
+        val withAudio = hasAudioPermission()
         if (withAudio) {
             pending.withAudioEnabled()
             if (boundSpec?.micSource == true) externalMics.begin(externalMics.use(currentPrefs))
@@ -2275,11 +2274,11 @@ class CameraXProvider(
                 "SDR, camera's default codec (${videoCodecFor(currentPrefs).codec.label} was refused)"
             else -> "SDR, camera's default codec: ${videoCodecFor(currentPrefs).reason}"
         }
-        val zoom = if (currentPrefs.audioZoom && currentPrefs.recordAudio) {
+        val zoom = if (currentPrefs.audioZoom) {
             ", audio zoom unavailable (CameraX Recorder has no microphone access)"
         } else ""
         val sound = when {
-            !currentPrefs.recordAudio -> ", no sound"
+            !hasAudioPermission() -> ", no sound"
             boundOpus -> ", Opus"
             opusWanted(currentPrefs) -> ", camera's default sound format (Opus was refused)"
             else -> ""

@@ -279,11 +279,9 @@ class ModeCapabilitiesTest {
     }
 
     @Test
-    fun micLevelIsOfferedForVideoWithSoundAndAppliesToCameraXRecordings() {
+    fun micLevelIsOfferedForVideoAndAppliesToCameraXRecordings() {
         val video = caps(CameraMode.VIDEO)
         assertTrue(video.showsMicLevel && video.micLevelApplies)
-        val silent = caps(CameraMode.VIDEO, UserPreferences(recordAudio = false))
-        assertFalse(silent.showsMicLevel || silent.micLevelApplies)
         // Shown, but off with a reason, on a lens that is recorded through Camera2.
         val camera2 = ModeCapabilities.forMode(CameraMode.VIDEO, false, UserPreferences(), videoViaCamera2 = true)
         assertTrue(camera2.showsMicLevel)
