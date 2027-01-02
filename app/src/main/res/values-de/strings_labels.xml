@@ -58,7 +58,7 @@
     <string name="volume_key_shutter">Auslöser</string>
     <string name="volume_key_zoom">Zoom</string>
     <string name="volume_key_volume">Lautstärke</string>
-    <string name="light_auto_night">Auto-Nacht</string>
+    <string name="light_auto_night">Auto Nacht</string>
     <string name="light_auto_flash">Autoblitz</string>
     <string name="light_torch">Dauerlicht</string>
     <string name="resolution_12mp">12 MP (zusammengefasst)</string>

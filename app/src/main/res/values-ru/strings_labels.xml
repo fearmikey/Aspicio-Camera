@@ -36,7 +36,7 @@
     <string name="focus_light_with_flash">Со вспышкой</string>
     <string name="focus_light_always">Всегда</string>
     <string name="focus_light_off_description">Свет никогда не включается для фокусировки</string>
-    <string name="focus_light_with_flash_description">Когда вспышка в режиме «Автовспышка» или «Вкл.»</string>
+    <string name="focus_light_with_flash_description">Когда вспышка в режиме «Вспышка авто» или «Вкл.»</string>
     <string name="focus_light_always_description">При любой настройке вспышки</string>
     <string name="storage_phone">Телефон</string>
     <string name="storage_sd_card">SD-карта</string>
@@ -59,7 +59,7 @@
     <string name="volume_key_zoom">Zoom</string>
     <string name="volume_key_volume">Громкость</string>
     <string name="light_auto_night">Авто ночь</string>
-    <string name="light_auto_flash">Автовспышка</string>
+    <string name="light_auto_flash">Вспышка авто</string>
     <string name="light_torch">Фонарик</string>
     <string name="resolution_12mp">12 МП (объединённые пиксели)</string>
     <string name="resolution_full">Полное разрешение</string>

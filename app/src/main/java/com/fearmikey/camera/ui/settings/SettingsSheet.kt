@@ -573,7 +573,13 @@ fun <T> SettingRowWithIcons(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
-            Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            // A long word in the large size would break in the middle next to five options.
+            val longWord = value.split(' ').any { it.length > 8 }
+            Text(
+                value,
+                style = if (longWord) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
             caption?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
             }

@@ -85,7 +85,7 @@
     <string name="folder_name">Ordnername</string>
     <string name="folder_inside">In</string>
     <string name="folder_use">Diesen Ordner verwenden</string>
-    <string name="folder_note_night">Für Nachtfotos, auch für die, die der Fotomodus mit Auto-Nacht aufnimmt.</string>
+    <string name="folder_note_night">Für Nachtfotos, auch für die, die der Fotomodus mit Auto Nacht aufnimmt.</string>
     <string name="folder_note_portrait">Für Porträts, mit den Originalen, falls Sie sie behalten.</string>
     <string name="folder_note_video">Für Videos. Fotos während einer Aufnahme kommen in den Standardordner.</string>
     <string name="folder_note_mode">Für alles aus dem Modus „%1$s“.</string>
