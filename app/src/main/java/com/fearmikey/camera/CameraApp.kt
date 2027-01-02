@@ -38,7 +38,9 @@ class CameraApp : Application(), CameraXConfig.Provider {
                 if (started == 0 && !activity.isChangingConfigurations) iconSwitcher.applyPending()
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
+                AppLanguage.applyLayoutDirection(activity)
+
             override fun onActivityResumed(activity: Activity) = Unit
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit

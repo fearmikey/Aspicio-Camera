@@ -153,6 +153,15 @@ object AppLanguage {
     }
 
     /**
+     * Android 12: lays [activity] out in the direction of the app's language. Its window otherwise
+     * takes the system language's, and keeps it when the activity restarts.
+     */
+    fun applyLayoutDirection(activity: Activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+        activity.window.decorView.layoutDirection = activity.resources.configuration.layoutDirection
+    }
+
+    /**
      * Restarts [activity] when its own window has the focus. Restarted while the language dialog
      * still closes, Android leaves the focus on the dialog: Back and screen readers then don't work.
      */
