@@ -63,6 +63,7 @@ import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.SlowMotion
+import com.fearmikey.camera.ui.util.LeftToRight
 import com.fearmikey.camera.ui.util.UiText
 import com.fearmikey.camera.ui.util.currentResources
 import com.fearmikey.camera.ui.util.exposureText
@@ -236,7 +237,7 @@ private fun ToolButton(
     val container by animateColorAsState(if (selected) CameraAccent else ControlBackground, tween(200), label = "toolBg")
     val content by animateColorAsState(if (selected) OnCameraAccent else Color.White, tween(200), label = "toolFg")
     Column(
-        Modifier.width(76.dp),
+        Modifier.widthIn(min = 76.dp), // wider for a long name: some languages need it
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -418,6 +419,7 @@ internal fun ProDial(
     /** Optional glyph drawn at the ruler's start (focus: the far end). */
     startIcon: ImageVector? = null,
 ) {
+    LeftToRight {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             valueText,
@@ -458,6 +460,7 @@ internal fun ProDial(
             }
             Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { trailing() }
         }
+    }
     }
 }
 

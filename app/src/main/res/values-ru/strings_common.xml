@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_seconds">%1$s с</string>
+    <string name="unit_seconds_fraction">1/%1$d с</string>
+    <string name="unit_minutes">%1$d мин</string>
+    <string name="unit_minutes_seconds">%1$d мин %2$d с</string>
+    <string name="unit_duration_hours">%1$d ч %2$02d мин</string>
+    <string name="unit_duration_minutes">%1$d мин %2$02d с</string>
+    <string name="unit_meters">%1$s м</string>
+    <string name="unit_decibels">%1$d dB</string>
+    <string name="unit_decibels_plus">+%1$d dB</string>
+    <string name="unit_decibels_minus">−%1$d dB</string>
+    <string name="whats_new">Что нового</string>
+    <string name="language">Язык</string>
+    <string name="language_system">Как в системе</string>
+</resources>

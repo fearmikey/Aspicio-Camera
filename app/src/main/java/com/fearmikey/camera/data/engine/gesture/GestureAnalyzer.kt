@@ -23,6 +23,7 @@ import com.fearmikey.camera.domain.model.PalmCandidates
 import com.fearmikey.camera.domain.model.PalmRegions
 import com.fearmikey.camera.domain.model.PalmTriggerPolicy
 import java.nio.ByteBuffer
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -370,7 +371,7 @@ class GestureAnalyzer(
         stats.frameMs += frameMs
         if (verified != null) handsChecked += verified.checked
         if (triggered) {
-            Log.i(TAG, "Palm timer: open hand held, firing (score ${"%.2f".format(candidates.maxOfOrNull { it.score } ?: 0f)})")
+            Log.i(TAG, "Palm timer: open hand held, firing (score ${"%.2f".format(Locale.US, candidates.maxOfOrNull { it.score } ?: 0f)})")
         }
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (stats.windowStartMs == 0L) stats.windowStartMs = nowMs
@@ -382,6 +383,7 @@ class GestureAnalyzer(
             ("Palm timer: %.1f fps analyzed, %.1f ms per frame (palm detector %.1f in %d frames, hand landmarks %.1f, faces %.1f), " +
                 "%d/%d frames tracking only, faces from %s (camera in %d/%d), last: %d region(s), %d hand(s), %d open, face=%b")
                 .format(
+                    Locale.US,
                     stats.frames * 1000.0 / elapsed, stats.frameMs / n, stats.detectorMs / n, stats.detectorFrames,
                     stats.landmarkMs / n, stats.faceMs / n, stats.trackedFrames, stats.frames,
                     if (usingCameraFaces == true) "the camera" else "FaceLocator", cameraFaceFrames, stats.frames,

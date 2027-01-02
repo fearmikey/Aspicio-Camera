@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_missing">没有 SD 卡，正在保存到手机</string>
+    <string name="card_read_only">SD 卡为只读，正在保存到手机</string>
+    <string name="card_full">SD 卡已满，正在保存到手机</string>
+    <string name="card_failed">无法写入 SD 卡，正在保存到手机</string>
+    <string name="problem_no_camera">未找到相机</string>
+    <string name="problem_camera_not_opened">打开相机时出错：%1$d</string>
+    <string name="slow_motion_not_on_front">前置摄像头不支持慢动作</string>
+    <string name="problem_slow_motion_unsupported">此设备不支持高速视频</string>
+    <string name="problem_video_not_created">无法创建视频文件</string>
+    <string name="problem_video_empty">未保存视频：相机没有传来画面</string>
+    <string name="problem_video_too_short">视频太短</string>
+    <string name="problem_video_not_saved">无法保存视频</string>
+    <string name="problem_video_size_limit">已停止：SD 卡容不下更长的视频。视频已保存</string>
+    <string name="problem_recording_failed_code">录制失败 (%1$d)</string>
+    <string name="problem_astro_camera_taken">其他应用占用了相机，或屏幕已关闭</string>
+    <string name="problem_astro_camera_error">相机错误 %1$d</string>
+    <string name="problem_astro_formats_refused">相机拒绝了 RAW/JPEG 会话</string>
+    <string name="problem_astro_long_exposure_refused">此相机不接受 Qualcomm 的长曝光</string>
+    <string name="problem_astro_frames_failed">相机连续 %1$d 张拍摄失败（原因 %2$d）</string>
+    <string name="problem_astro_frame_missing">第 %1$d 张没有送达</string>
+    <string name="problem_astro_frame_not_saved">无法保存第 %1$d 张。存储空间满了吗？</string>
+    <string name="problem_panorama_too_short">请转动更大角度以拍摄全景</string>
+    <string name="notification_channel_finishing">正在完成照片</string>
+    <string name="notification_finishing">正在完成照片</string>
+    <string name="whats_new_title">Aspicio Camera %1$s 的新功能</string>
+    <string name="whats_new_channel_description">每次更新后显示一次更改内容</string>
+    <string name="whats_new_fallback">点按查看更改内容</string>
+    <string name="no_app_to_open_url">没有可以打开 %1$s 的应用</string>
+    <string name="front_no_hdr_raw">前置摄像头不支持 HDR 和 RAW</string>
+    <string name="front_no_hdr">前置摄像头不支持 HDR</string>
+    <string name="front_no_raw">前置摄像头不支持 RAW</string>
+    <string name="astro_stopped">已停止：%1$s。%2$s</string>
+    <string name="astro_failed">Astro 拍摄失败</string>
+    <string name="capture_failed_shots_kept">拍摄失败。其他照片已保留</string>
+    <string name="capture_failed">拍摄失败</string>
+    <string name="panorama_stitching">正在拼接全景…</string>
+    <string name="panorama_failed">拼接失败</string>
+    <string name="recording_failed">录制失败</string>
+    <string name="manual_controls_not_in_mode">%1$s模式下无法使用手动控制</string>
+    <plurals name="astro_saved_in">
+        <item quantity="other">%1$d 张已保存到 %2$s</item>
+    </plurals>
+    <plurals name="scan_not_merged">
+        <item quantity="other">%2$d 张特写中有 %1$d 张无法合并</item>
+    </plurals>
+    <plurals name="burst_partly_saved">
+        <item quantity="other">已保存 %1$d 张照片，%2$d 张失败</item>
+    </plurals>
+    <string name="no_raw_here">相机此次未提供 RAW，仅保存为 JPEG</string>
+    <string name="no_code_found">未发现二维码或条形码</string>
+    <string name="slow_motion_unsupported">此设备不支持慢动作</string>
+    <string name="camera_not_ready">相机尚未就绪</string>
+    <string name="no_manual_exposure">此相机不支持手动曝光</string>
+    <string name="scan_check_corners">页面边界不确定，请检查四角</string>
+    <string name="scan_no_document">未找到文档，请将四角拖到位</string>
+    <string name="scan_no_memory_multi">此手机内存不足，无法使用“多张”</string>
+    <string name="scan_full">一次扫描无法容纳更多照片。请点按“完成”</string>
+    <string name="scan_placing">正在放置特写…</string>
+    <string name="scan_no_memory">内存不足，无法进行此次扫描</string>
+    <string name="scan_move_closer">现在靠近并拍摄每个部分</string>
+    <string name="scan_added">已添加。请拍摄下一部分，或点按“完成”</string>
+    <string name="scan_removed">已移除最后一张照片</string>
+    <string name="scan_merge_failed">无法合并照片。这是第一张照片</string>
+    <string name="scan_process_failed">无法处理扫描</string>
+    <string name="scan_saved">扫描已保存</string>
+    <string name="scan_save_failed">无法保存扫描</string>
+    <string name="panorama_still_stitching">上一张全景仍在拼接</string>
+    <string name="panorama_unavailable">全景不可用</string>
+    <string name="panorama_saved">全景已保存</string>
+    <string name="snapshot_unavailable">录像时无法拍照</string>
+    <string name="burst_failed">连拍失败</string>
+    <string name="manual_controls_turn_off_hdr">关闭 HDR 才能使用手动控制</string>
+</resources>

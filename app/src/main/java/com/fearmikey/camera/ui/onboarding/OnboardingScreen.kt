@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HdrOn
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -103,6 +105,8 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceBackend
 import com.fearmikey.camera.domain.model.ZoomEnhanceCheck
 import com.fearmikey.camera.domain.model.ZoomEnhanceProblem
 import com.fearmikey.camera.ui.camera.DeviceCheckUiState
+import com.fearmikey.camera.ui.settings.LanguageDialog
+import com.fearmikey.camera.ui.settings.currentLanguageName
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
 import com.fearmikey.camera.ui.util.labelRes
 import kotlin.math.roundToInt
@@ -421,7 +425,17 @@ private fun WelcomePage(onStart: () -> Unit, onSkip: () -> Unit) {
         onPrimary = onStart,
         secondaryLabel = stringResource(R.string.setup_skip),
         onSecondary = onSkip,
-    )
+    ) {
+        // The same choice as in Settings > General. The page stays (step is saved) and comes back in the new language.
+        var choosing by rememberSaveable { mutableStateOf(false) }
+        InfoCard {
+            InfoRow(
+                Icons.Outlined.Language, stringResource(R.string.language), currentLanguageName(),
+                Modifier.clickable(role = Role.Button) { choosing = true },
+            )
+        }
+        if (choosing) LanguageDialog(onDismiss = { choosing = false })
+    }
 }
 
 @Composable

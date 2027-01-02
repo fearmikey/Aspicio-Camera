@@ -6,6 +6,7 @@ import android.util.Log
 import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ListedLens
 import com.fearmikey.camera.domain.model.SensorCrop
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -39,7 +40,7 @@ object ZoomPresets {
         val lens = runCatching { lensOf(cameraId, manager.getCameraCharacteristics(cameraId)) }.getOrNull() ?: return 1f
         val equivalentMm = lens.focal * FULL_FRAME_DIAGONAL_MM / lens.diagonal
         val scale = Math.round(equivalentMm / SELFIE_1X_EQUIVALENT_MM * 10) / 10f
-        Log.i(TAG, "front camera $cameraId: ${"%.1f".format(equivalentMm)}mm equivalent -> label scale $scale")
+        Log.i(TAG, "front camera $cameraId: ${"%.1f".format(Locale.US, equivalentMm)}mm equivalent -> label scale $scale")
         return if (scale in 0.4f..MAX_WIDE_SELFIE_SCALE) scale else 1f
     }
 
@@ -132,8 +133,8 @@ object ZoomPresets {
         val main = lenses.maxByOrNull { it.diagonal }
         val ratios = if (main == null) emptyList() else lenses.map { (it.equivalent / main.equivalent) to SensorCrop.evidence(it, all) }
         Log.i(TAG, "camera $cameraId lenses=" + all.joinToString { l ->
-            "${l.id}(f=${l.focal}mm, diag=${"%.2f".format(l.diagonal)}mm, ${l.pixels / 1_000_000}MP, max ${l.maxPixels / 1_000_000}MP)"
-        } + " kept=" + lenses.map { it.id } + " ratios=" + ratios.map { "%.2f".format(it.first) })
+            "${l.id}(f=${l.focal}mm, diag=${"%.2f".format(Locale.US, l.diagonal)}mm, ${l.pixels / 1_000_000}MP, max ${l.maxPixels / 1_000_000}MP)"
+        } + " kept=" + lenses.map { it.id } + " ratios=" + ratios.map { "%.2f".format(Locale.US, it.first) })
         ratios.filter { it.first > 1.5f }
     } catch (e: Exception) {
         Log.w(TAG, "Unable to read lens focal lengths: ${e.message}")

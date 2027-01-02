@@ -51,7 +51,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
+        tools:ignore="UnusedTranslation"
+        tools:targetApi="33"
         android:theme="@style/Theme.Camera">
         <activity
             android:name=".MainActivity"

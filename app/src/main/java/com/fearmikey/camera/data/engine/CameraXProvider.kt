@@ -84,6 +84,7 @@ import com.fearmikey.camera.domain.model.ZoomBurst
 import com.fearmikey.camera.domain.model.ZoomEnhance
 import com.fearmikey.camera.domain.model.ZoomEnhancePlan
 import com.fearmikey.camera.domain.model.ZoomTrace
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -3181,7 +3182,7 @@ class CameraXProvider(
             android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> "locked, not focused"
             else -> "state $state"
         }
-        Log.i(TAG, "Portrait lens: %.2f dpt (%.0f cm), autofocus %s".format(distance, if (distance > 0f) 100f / distance else 0f, name))
+        Log.i(TAG, "Portrait lens: %.2f dpt (%.0f cm), autofocus %s".format(Locale.US, distance, if (distance > 0f) 100f / distance else 0f, name))
     }
 
     /** Camera thread, every preview frame. */

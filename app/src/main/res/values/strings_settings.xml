@@ -186,6 +186,8 @@
     <string name="whats_new_note">What changed in version %1$s</string>
     <string name="report_issue">Report an issue</string>
     <string name="report_issue_note">Bugs and feature requests on GitHub</string>
+    <string name="help_translate">Help translate</string>
+    <string name="help_translate_description">Improve a translation on GitHub</string>
     <string name="license">License</string>
     <string name="license_note">GNU General Public License v3.0 or later</string>
     <string name="open_source_licenses">Open-source licenses</string>

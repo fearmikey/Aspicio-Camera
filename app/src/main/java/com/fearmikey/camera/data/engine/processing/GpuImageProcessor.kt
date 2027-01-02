@@ -11,6 +11,7 @@ import com.fearmikey.camera.domain.model.PixelBinning
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.Locale
 
 /**
  * Handles GPU-accelerated image processing using OpenGL ES 3.0.
@@ -122,7 +123,7 @@ class GpuImageProcessor {
         // The GPU only averages the stored values: the result keeps the frame's color space and
         // (Ultra HDR, same framing) its gain map.
         ImageTags.normalizeDecoded(input)
-        Log.i(TAG, "Input: ${ImageTags.describe(input)} of ${imageProxy.width}x${imageProxy.height}, factor ${"%.2f".format(binFactor)}, output ${outputWidth}x$outputHeight")
+        Log.i(TAG, "Input: ${ImageTags.describe(input)} of ${imageProxy.width}x${imageProxy.height}, factor ${"%.2f".format(Locale.US, binFactor)}, output ${outputWidth}x$outputHeight")
 
         if (binning2DProgramId > 0 && PixelBinning.fitsTexture(inputWidth, inputHeight, maxTextureSide)) {
             // Held on a 1x1 stand-in, so the big frame can go once it is on the graphics chip.

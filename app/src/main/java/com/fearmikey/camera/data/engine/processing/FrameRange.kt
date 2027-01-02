@@ -4,6 +4,7 @@ import android.media.Image
 import android.os.Build
 import android.util.Log
 import com.fearmikey.camera.domain.model.YuvRange
+import java.util.Locale
 
 private fun Image.dataSpaceOrNull(): Int? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) dataSpace else null
 
@@ -19,7 +20,7 @@ class FrameRange(private val label: String) {
         if (!logged) {
             logged = true
             val dataSpace = image.dataSpaceOrNull()
-            Log.i(TAG, "$label: YUV data space ${dataSpace?.let { "0x%x".format(it) } ?: "not reported"}, ${if (full) "full" else "limited"} range")
+            Log.i(TAG, "$label: YUV data space ${dataSpace?.let { "0x%x".format(Locale.US, it) } ?: "not reported"}, ${if (full) "full" else "limited"} range")
         }
         return full
     }

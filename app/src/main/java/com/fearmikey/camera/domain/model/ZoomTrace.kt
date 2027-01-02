@@ -1,5 +1,6 @@
 package com.fearmikey.camera.domain.model
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.log2
 
@@ -129,15 +130,14 @@ class ZoomTrace(private val startNanos: Long) {
         val lenses = if (switches.isEmpty()) "no lens switch (lens ${frames.first().lens ?: "not reported"})"
         else switches.take(MAX_LISTED).joinToString(prefix = "lens switches: ") { (a, b) ->
             "%.2f s %s->%s at %.2fx, exposure %s->%s ms".format(
-                java.util.Locale.US, (b.sensorNanos - startNanos) / 1e9, a.lens, b.lens, b.applied, ms(a.exposureNanos), ms(b.exposureNanos),
+                Locale.US, (b.sensorNanos - startNanos) / 1e9, a.lens, b.lens, b.applied, ms(a.exposureNanos), ms(b.exposureNanos),
             )
         }
         val gaps = if (s.gaps.isEmpty()) "none" else s.gaps.take(MAX_LISTED).joinToString { (at, ms) ->
             "%d ms at %.2f s".format(java.util.Locale.US, ms, at)
         }
-        return "$ending, " + "%.2fx -> %.2fx, %d frames: %d frozen (%d%%; %d still had the previous request), largest step %.3f doublings, "
-            .format(
-                java.util.Locale.US, frames.first().applied, frames.last().applied, s.frames,
+        return "$ending, " + "%.2fx -> %.2fx, %d frames: %d frozen (%d%%; %d still had the previous request), largest step %.3f doublings, ".format(
+                Locale.US, frames.first().applied, frames.last().applied, s.frames,
                 s.frozen, 100 * s.frozen / s.frames, s.frozenSameRequest, s.largestStep,
             ) +
             "${s.requests} requests (longest gap ${s.longestRequestGapMs} ms), latency $latency, " +

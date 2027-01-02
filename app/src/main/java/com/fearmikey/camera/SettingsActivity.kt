@@ -2,6 +2,7 @@ package com.fearmikey.camera
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -33,8 +34,14 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,11 +100,14 @@ import com.fearmikey.camera.domain.model.VolumeKeyAction
 import com.fearmikey.camera.domain.model.ZoomEnhance
 import com.fearmikey.camera.domain.model.ZoomEnhanceDenoise
 import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
+import com.fearmikey.camera.ui.settings.LanguageDialog
 import com.fearmikey.camera.ui.settings.MicLevelSlider
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
+import com.fearmikey.camera.ui.settings.currentLanguageName
 import com.fearmikey.camera.ui.settings.micLevelHint
 import com.fearmikey.camera.ui.settings.saveFoldersSummary
+import com.fearmikey.camera.ui.util.AppLanguage
 import com.fearmikey.camera.ui.util.Decimal
 import com.fearmikey.camera.ui.util.currentResources
 import com.fearmikey.camera.ui.util.decibelText
@@ -107,6 +117,7 @@ import com.fearmikey.camera.ui.util.micStatusText
 import com.fearmikey.camera.ui.util.numberLocale
 import com.fearmikey.camera.ui.util.text
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -120,6 +131,7 @@ object AppLinks {
     const val SOURCE_CODE = "https://github.com/fearmikey/Aspicio-Camera"
     const val ISSUES = "$SOURCE_CODE/issues"
     const val CHANGELOG = "$SOURCE_CODE/blob/master/CHANGELOG.md"
+    const val TRANSLATE = "$SOURCE_CODE/blob/master/CONTRIBUTING.md#translations"
     const val LICENSE = "$SOURCE_CODE/blob/master/LICENSE"
     const val APACHE_LICENSE = "https://www.apache.org/licenses/LICENSE-2.0"
     const val DONATE = "https://buymeacoffee.com/ximw7nxi1j"
@@ -135,7 +147,7 @@ enum class SettingToggle {
 
 /** Dialogs in [SettingsList]: choice dialogs plus the About section's license dialogs. */
 private enum class SettingsDialog {
-    GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
+    LANGUAGE, GRID, VOLUME, PHOTO_RESOLUTION, FILE_FORMAT, VIDEO_RESOLUTION, FRAME_RATE, STABILIZATION, ZOOM_DETAIL, ZOOM_DENOISE,
     APP_ICON, LICENSE, OPEN_SOURCE_LICENSES,
     VIDEO_CODEC, AUDIO_CODEC, MICROPHONE, SAVE_STORAGE, FOCUS_LIGHT,
 }
@@ -246,6 +258,8 @@ class SettingsActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
     }
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -434,6 +448,7 @@ fun SettingsList(
 
     val close = { dialog = null }
     when (dialog) {
+        SettingsDialog.LANGUAGE -> LanguageDialog(onDismiss = close)
         SettingsDialog.GRID -> ChoiceDialog(stringResource(R.string.grid), GridMode.entries, prefs.gridMode, { stringResource(it.labelRes) }, { actions.onGridMode(it); close() }, close)
         SettingsDialog.VOLUME -> ChoiceDialog(stringResource(R.string.volume_key_action), VolumeKeyAction.entries, prefs.volumeKeyAction, { stringResource(it.labelRes) }, { actions.onVolumeKeyAction(it); close() }, close)
         SettingsDialog.PHOTO_RESOLUTION -> ChoiceDialog(stringResource(R.string.photo_resolution), ResolutionMode.entries, prefs.resolution, { stringResource(it.labelRes) }, { actions.onPhotoResolution(it); close() }, close)
@@ -471,6 +486,7 @@ fun SettingsList(
         // Setting names match the in-camera quick-settings sheet (SettingsSheet.kt).
         item {
             SettingsGroup(stringResource(R.string.group_general)) {
+                SettingsItem(Icons.Outlined.Language, stringResource(R.string.language), currentLanguageName(), onClick = { dialog = SettingsDialog.LANGUAGE })
                 SettingsItem(Icons.Outlined.LocationOn, stringResource(R.string.save_location), stringResource(R.string.save_location_note), prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
                 SettingsItem(Icons.Outlined.MusicNote, stringResource(R.string.camera_sounds), stringResource(R.string.camera_sounds_note), prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
                 SettingsItem(Icons.Outlined.SdStorage, stringResource(R.string.device_storage), storageText(freeSpace, prefs.saveFolders.main, saveTarget))
@@ -573,6 +589,7 @@ fun SettingsList(
                 SettingsItem(Icons.Outlined.Code, stringResource(R.string.source_code), "github.com/fearmikey/Aspicio-Camera", external = true, onClick = { actions.onOpenUrl(AppLinks.SOURCE_CODE) })
                 SettingsItem(Icons.Outlined.NewReleases, stringResource(R.string.whats_new), stringResource(R.string.whats_new_note, versionName), onClick = actions.onOpenWhatsNew)
                 SettingsItem(Icons.Outlined.BugReport, stringResource(R.string.report_issue), stringResource(R.string.report_issue_note), external = true, onClick = { actions.onOpenUrl(AppLinks.ISSUES) })
+                SettingsItem(Icons.Outlined.Translate, stringResource(R.string.help_translate), stringResource(R.string.help_translate_description), external = true, onClick = { actions.onOpenUrl(AppLinks.TRANSLATE) })
                 SettingsItem(Icons.Outlined.Gavel, stringResource(R.string.license), stringResource(R.string.license_note), onClick = { dialog = SettingsDialog.LICENSE })
                 SettingsItem(Icons.Outlined.Description, stringResource(R.string.open_source_licenses), stringResource(R.string.open_source_licenses_note), onClick = { dialog = SettingsDialog.OPEN_SOURCE_LICENSES })
             }
@@ -894,7 +911,16 @@ fun <T> ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(modifier = Modifier.selectableGroup()) {
+            val scroll = rememberScrollState()
+            // A list longer than the screen opens where the choice is. Only once: its height changes
+            // with the lines around it, and jumping again would undo the user's scrolling.
+            LaunchedEffect(Unit) {
+                val end = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
+                scroll.scrollTo(end * options.indexOf(selected).coerceAtLeast(0) / (options.size - 1).coerceAtLeast(1))
+            }
+            Column {
+            if (scroll.canScrollBackward) HorizontalDivider()
+            Column(modifier = Modifier.weight(1f, fill = false).selectableGroup().verticalScroll(scroll)) {
                 options.forEach { option ->
                     Row(
                         modifier = Modifier
@@ -918,6 +944,15 @@ fun <T> ChoiceDialog(
                         }
                     }
                 }
+            }
+            // There is more below: a row that ends exactly at the edge looks like the last one.
+            if (scroll.canScrollForward) {
+                HorizontalDivider()
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },

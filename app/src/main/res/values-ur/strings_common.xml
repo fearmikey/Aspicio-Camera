@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_seconds">%1$s س</string>
+    <string name="unit_seconds_fraction">1/%1$d س</string>
+    <string name="unit_minutes">%1$d منٹ</string>
+    <string name="unit_minutes_seconds">%1$d منٹ %2$d س</string>
+    <string name="unit_duration_hours">%1$d گھنٹے %2$02d منٹ</string>
+    <string name="unit_duration_minutes">%1$d منٹ %2$02d س</string>
+    <string name="unit_meters">%1$s میٹر</string>
+    <string name="unit_decibels">\u200E%1$d dB</string>
+    <string name="unit_decibels_plus">\u200E+%1$d dB</string>
+    <string name="unit_decibels_minus">\u200E−%1$d dB</string>
+    <string name="whats_new">نیا کیا ہے</string>
+    <string name="language">زبان</string>
+    <string name="language_system">سسٹم کے مطابق</string>
+</resources>

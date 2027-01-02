@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 import java.util.zip.ZipEntry
@@ -33,16 +34,16 @@ class NightTestZip(
     fun addFrame(index: Int, i420: ByteArray, remaining: Int): String {
         val share = (maxFrameBytes - frameBytes).coerceAtLeast(0L) / remaining.coerceAtLeast(1)
         val lossless = encode(i420, width, height, share.toInt())
-        if (lossless != null) return entry("frame_%02d.i420d".format(index), lossless, "lossless")
+        if (lossless != null) return entry("frame_%02d.i420d".format(Locale.US, index), lossless, "lossless")
         val nv21 = toNv21(i420, width, height)
         var picture = ByteArray(0)
         for (quality in JPEG_QUALITIES) {
             picture = jpeg(nv21, quality)
-            if (picture.size <= share) return entry("frame_%02d.jpg".format(index), picture, "jpeg $quality")
+            if (picture.size <= share) return entry("frame_%02d.jpg".format(Locale.US, index), picture, "jpeg $quality")
         }
         // Better a frame less than a file too large to send.
         return if (frameBytes + picture.size <= maxFrameBytes) {
-            entry("frame_%02d.jpg".format(index), picture, "jpeg ${JPEG_QUALITIES.last()}")
+            entry("frame_%02d.jpg".format(Locale.US, index), picture, "jpeg ${JPEG_QUALITIES.last()}")
         } else {
             "left out, no room"
         }

@@ -32,6 +32,15 @@ Every pull request is built and unit-tested automatically (`.github/workflows/bu
 
 If `master` moves while your pull request is open, rebase your branch on it. Pull requests are squash-merged, so your change lands as one commit with you as its author.
 
+## Translations
+
+The app's texts are in `app/src/main/res/values/strings_*.xml` (US English), and each language has the same files in its own folder, like `values-de`. All translations were drafted by AI and nobody has checked them yet, so corrections from people who speak the language are very welcome.
+
+- **Improve a translation:** change the text in that language's folder and open a pull request. You can do it in the browser: open the file on GitHub and click the pencil. Or open an issue with the wrong text and a better one.
+- **Keep** the arguments (`%1$s`, `%2$d`), `\n`, and the backslash before an apostrophe or quote (`\'`, `\"`). Arguments can change places. `\u200E` in Arabic, Hebrew, Persian and Urdu keeps a number in front of its unit ("60 fps").
+- **Add a language:** copy the files without the entries marked `translatable="false"`, translate them, and add the language to `Language` in `ui/util/AppLanguage.kt`, to `res/xml/locales_config.xml` and its plural forms to `TranslationCompletenessTest`.
+- **Check it:** `./gradlew testDebugUnitTest` finds missing texts, wrong arguments and missing plural forms.
+
 ## Building
 
 Open the project in Android Studio with the NDK and CMake 3.22.1 installed, or build from the command line:

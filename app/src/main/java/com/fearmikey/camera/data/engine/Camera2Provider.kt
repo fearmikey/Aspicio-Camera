@@ -86,6 +86,7 @@ import com.fearmikey.camera.domain.model.VideoEncodingPolicy
 import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1444,7 +1445,7 @@ class Camera2Provider(
                                     val share = if (night && plan != null) NightExposure.shortfall(plan.sensorAmount, deliveredAmount(result, plan)) else 1.0
                                     if (share < 1.0) {
                                         maxMergeGain = (maxMergeGain / share).toFloat()
-                                        Log.w(TAG, "Night: the camera delivered ${"%.2f".format(share)} of the planned exposure")
+                                        Log.w(TAG, "Night: the camera delivered ${"%.2f".format(Locale.US, share)} of the planned exposure")
                                         testData?.event("the camera delivered $share of the planned exposure")
                                     }
                                     shotExif = exposureExif(result)
@@ -1518,7 +1519,7 @@ class Camera2Provider(
                         val again = !stopped && round < NIGHT_PROBE_ROUNDS && (wanted >= NightExposure.MAX_BRIGHTEN || lensMoves)
                         Log.i(
                             TAG, "Night: test frame $round (${check.exposureNs}ns ISO ${check.iso} boost ${check.boost}) " +
-                                "wants x${"%.2f".format(wanted)}, lens moves $lensMoves${if (again) " -> again" else ""}"
+                                "wants x${"%.2f".format(Locale.US, wanted)}, lens moves $lensMoves${if (again) " -> again" else ""}"
                         )
                         testData?.event("test frame $round with $check wants x$wanted, lens moves $lensMoves")
                         if (again) {
