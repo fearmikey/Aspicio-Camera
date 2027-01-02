@@ -34,10 +34,13 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -906,7 +909,16 @@ fun <T> ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(modifier = Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            // A list longer than the screen opens where the choice is.
+            LaunchedEffect(scroll.maxValue) {
+                if (scroll.maxValue in 1 until Int.MAX_VALUE) {
+                    scroll.scrollTo(scroll.maxValue * options.indexOf(selected).coerceAtLeast(0) / (options.size - 1).coerceAtLeast(1))
+                }
+            }
+            Column {
+            if (scroll.canScrollBackward) HorizontalDivider()
+            Column(modifier = Modifier.weight(1f, fill = false).selectableGroup().verticalScroll(scroll)) {
                 options.forEach { option ->
                     Row(
                         modifier = Modifier
@@ -930,6 +942,15 @@ fun <T> ChoiceDialog(
                         }
                     }
                 }
+            }
+            // There is more below: a row that ends exactly at the edge looks like the last one.
+            if (scroll.canScrollForward) {
+                HorizontalDivider()
+                Icon(
+                    Icons.Outlined.KeyboardArrowDown, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+            }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },

@@ -515,15 +515,19 @@ private fun SuggestionChip(icon: ImageVector, title: String, subtitle: String, o
     }
 }
 
-/** Zoom label: ".6", "1x", "2.5x", with [locale]'s digits and decimal sign (",6", "2,5x"). */
+/**
+ * Zoom label: ".6", "1x", "2.5x", with [locale]'s decimal sign (",6", "2,5x"). The digits are always
+ * 0-9, like on lenses and in the badges: Arabic digits next to the x are hard to read.
+ */
 fun formatZoom(zoom: Float, locale: Locale): String {
     val rounded = (zoom * 10f).roundToInt() / 10f
-    val zero = DecimalFormatSymbols.getInstance(locale).zeroDigit.toString()
+    val symbols = DecimalFormatSymbols.getInstance(locale)
+    val sign = if (symbols.zeroDigit == '0') symbols.decimalSeparator else '.'
     return when {
-        rounded < 1f -> String.format(locale, "%.1f", rounded).removePrefix(zero)
-        rounded == rounded.toInt().toFloat() -> String.format(locale, "%dx", rounded.toInt())
-        else -> String.format(locale, "%.1fx", rounded)
-    }
+        rounded < 1f -> rounded.toString().removePrefix("0")
+        rounded == rounded.toInt().toFloat() -> "${rounded.toInt()}x"
+        else -> "${rounded}x"
+    }.replace('.', sign)
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF444444)

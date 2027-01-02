@@ -26,5 +26,6 @@ class LanguageTest {
     fun zoomLabelsUseTheLanguagesNumbers() {
         assertEquals(listOf(".6", "1x", "2.5x"), listOf(0.6f, 1f, 2.5f).map { formatZoom(it, Locale.US) })
         assertEquals(listOf(",6", "1x", "2,5x"), listOf(0.6f, 1f, 2.5f).map { formatZoom(it, Locale.GERMANY) })
+        assertEquals("2.5x", formatZoom(2.5f, Locale.forLanguageTag("ar-EG")))
     }
 }
