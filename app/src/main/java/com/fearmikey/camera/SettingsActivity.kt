@@ -41,6 +41,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +117,7 @@ import com.fearmikey.camera.ui.util.micStatusText
 import com.fearmikey.camera.ui.util.numberLocale
 import com.fearmikey.camera.ui.util.text
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -910,11 +912,11 @@ fun <T> ChoiceDialog(
         title = { Text(title) },
         text = {
             val scroll = rememberScrollState()
-            // A list longer than the screen opens where the choice is.
-            LaunchedEffect(scroll.maxValue) {
-                if (scroll.maxValue in 1 until Int.MAX_VALUE) {
-                    scroll.scrollTo(scroll.maxValue * options.indexOf(selected).coerceAtLeast(0) / (options.size - 1).coerceAtLeast(1))
-                }
+            // A list longer than the screen opens where the choice is. Only once: its height changes
+            // with the lines around it, and jumping again would undo the user's scrolling.
+            LaunchedEffect(Unit) {
+                val end = snapshotFlow { scroll.maxValue }.first { it in 1 until Int.MAX_VALUE }
+                scroll.scrollTo(end * options.indexOf(selected).coerceAtLeast(0) / (options.size - 1).coerceAtLeast(1))
             }
             Column {
             if (scroll.canScrollBackward) HorizontalDivider()

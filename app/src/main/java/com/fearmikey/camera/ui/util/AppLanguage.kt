@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
+import android.view.ViewTreeObserver
 import androidx.core.content.edit
 import java.util.Locale
 
@@ -99,7 +100,7 @@ object AppLanguage {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit { putString(KEY_TAG, languageTag) }
         applyToApplication(context)
-        context.findActivity()?.recreate()
+        context.findActivity()?.let(::recreateOnceFocused)
     }
 
     /**
@@ -149,6 +150,25 @@ object AppLanguage {
         } catch (_: Throwable) {
             // Keep the system language rather than fail app start.
         }
+    }
+
+    /**
+     * Restarts [activity] when its own window has the focus. Restarted while the language dialog
+     * still closes, Android leaves the focus on the dialog: Back and screen readers then don't work.
+     */
+    private fun recreateOnceFocused(activity: Activity) {
+        val view = activity.window.decorView
+        if (view.hasWindowFocus()) {
+            activity.recreate()
+            return
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(object : ViewTreeObserver.OnWindowFocusChangeListener {
+            override fun onWindowFocusChanged(hasFocus: Boolean) {
+                if (!hasFocus) return
+                view.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                view.post { activity.recreate() }
+            }
+        })
     }
 
     private fun storedTag(context: Context): String = try {
