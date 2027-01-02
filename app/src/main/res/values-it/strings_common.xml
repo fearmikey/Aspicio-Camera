@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_seconds">%1$s s</string>
+    <string name="unit_seconds_fraction">1/%1$d s</string>
+    <string name="unit_minutes">%1$d min</string>
+    <string name="unit_minutes_seconds">%1$d min %2$d s</string>
+    <string name="unit_duration_hours">%1$d h %2$02d min</string>
+    <string name="unit_duration_minutes">%1$d min %2$02d s</string>
+    <string name="unit_meters">%1$s m</string>
+    <string name="unit_decibels">%1$d dB</string>
+    <string name="unit_decibels_plus">+%1$d dB</string>
+    <string name="unit_decibels_minus">−%1$d dB</string>
+    <string name="whats_new">Novità</string>
+    <string name="language">Lingua</string>
+    <string name="language_system">Segui il sistema</string>
+</resources>

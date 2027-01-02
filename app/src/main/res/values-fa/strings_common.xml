@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unit_seconds">%1$s ث</string>
+    <string name="unit_seconds_fraction">1/%1$d ث</string>
+    <string name="unit_minutes">%1$d دقیقه</string>
+    <string name="unit_minutes_seconds">%1$d دقیقه %2$d ث</string>
+    <string name="unit_duration_hours">%1$d ساعت %2$02d دقیقه</string>
+    <string name="unit_duration_minutes">%1$d دقیقه %2$02d ث</string>
+    <string name="unit_meters">%1$s متر</string>
+    <string name="unit_decibels">%1$d dB</string>
+    <string name="unit_decibels_plus">+%1$d dB</string>
+    <string name="unit_decibels_minus">−%1$d dB</string>
+    <string name="whats_new">تازه‌ها</string>
+    <string name="language">زبان</string>
+    <string name="language_system">مطابق سیستم</string>
+</resources>
