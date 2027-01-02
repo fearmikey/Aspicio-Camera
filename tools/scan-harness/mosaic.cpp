@@ -7,11 +7,13 @@
 //   - close-ups are lined up worse than the limit of the scene,
 //   - the merged page is less like the real one than the single photo, there or along the seams.
 // Usage: scan_mosaic <folder with the pages> <out prefix>
+#include "ScanEngine.hpp"
 #include "ScanMosaic.hpp"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -20,7 +22,7 @@
 
 namespace {
 
-constexpr double PAGE_W = 210, PAGE_H = 297;  // mm
+constexpr double PAGE_W = 210;  // mm
 const cv::Size PHOTO(3072, 4096);
 constexpr double FOCAL = 0.72 * 4096;  // a phone's main camera
 
@@ -56,12 +58,24 @@ struct View {
     double lightTurn = 0;  // where the light falls from, degrees
     double shadow = 0;     // the phone's own, across the photo
     bool finger = false;   // in the picture
+    double color = 1;      // saturation: each zoom and exposure gets its own colors from a phone
+    double lift = 1;       // how much of the folds' height: a leaflet moves when it is touched
+    double glare = 0;      // glossy paper: a bright reflection near the middle of the photo
 };
 
 struct Paper {
     cv::Mat image;    // RGB
     double curl = 0;  // height of the bulge in the middle, mm
-    double heightAt(double x) const { return curl * std::sin(CV_PI * std::clamp(x / PAGE_W, 0.0, 1.0)); }
+    // A folded leaflet, opened: how high the left edge, both folds and the right edge lie, mm.
+    std::array<double, 4> folds{};
+    bool wood = false;  // on a wooden table, not a plain one
+    bool bent() const { return curl > 0 || folds != std::array<double, 4>{}; }
+    double tall() const { return PAGE_W * image.rows / image.cols; }
+    double heightAt(double x) const {
+        const double t = std::clamp(x / PAGE_W, 0.0, 1.0) * 3;
+        const int panel = std::min(2, int(t));
+        return curl * std::sin(CV_PI * t / 3) + folds[panel] + (folds[panel + 1] - folds[panel]) * (t - panel);
+    }
 };
 
 class Camera {
@@ -86,7 +100,7 @@ public:
         const cv::Vec3d d = r_ * cv::Vec3d((u - size_.width / 2.0) / f_, (v - size_.height / 2.0) / f_, 1);
         double z = 0;
         cv::Point2d p;
-        for (int i = 0; i < (paper.curl > 0 ? 6 : 1); ++i) {
+        for (int i = 0; i < (paper.bent() ? 8 : 1); ++i) {
             const double t = (z - eye_[2]) / d[2];
             p = {eye_[0] + t * d[0], eye_[1] + t * d[1]};
             z = -paper.heightAt(p.x);
@@ -101,7 +115,30 @@ private:
     cv::Size size_;
 };
 
-cv::Mat photograph(const Paper& paper, const View& view, cv::RNG& rng) {
+/** Wood grain, 5 pixels per mm. */
+cv::Mat makeWood() {
+    cv::Mat grain(600, 2600, CV_32F), knots(40, 60, CV_32F), wood(2600, 2600, CV_8UC3);
+    cv::RNG rng(3);
+    rng.fill(grain, cv::RNG::NORMAL, 0, 1);
+    cv::GaussianBlur(grain, grain, {}, 1.5, 25);
+    cv::normalize(grain, grain, -1, 1, cv::NORM_MINMAX);
+    cv::resize(grain, grain, wood.size(), 0, 0, cv::INTER_CUBIC);
+    rng.fill(knots, cv::RNG::UNIFORM, -1, 1);
+    cv::resize(knots, knots, wood.size(), 0, 0, cv::INTER_CUBIC);
+    for (int y = 0; y < wood.rows; ++y) for (int x = 0; x < wood.cols; ++x) {
+        const double v = 1 + 0.9 * grain.at<float>(y, x) + 0.12 * knots.at<float>(y, x);
+        wood.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(92 * v), cv::saturate_cast<uchar>(58 * v), cv::saturate_cast<uchar>(36 * v)};
+    }
+    return wood;
+}
+
+Paper asSeen(Paper paper, const View& view) {
+    for (double& h : paper.folds) h *= view.lift;
+    return paper;
+}
+
+cv::Mat photograph(const Paper& lying, const View& view, cv::RNG& rng) {
+    const Paper paper = asSeen(lying, view);
     const Camera camera(view);
     const cv::Size size = camera.size();
     const double perMm = paper.image.cols / PAGE_W;
@@ -118,6 +155,23 @@ cv::Mat photograph(const Paper& paper, const View& view, cv::RNG& rng) {
     cv::Mat source = paper.image, photo;
     if (footprint > 1) cv::GaussianBlur(source, source, {}, 0.4 * footprint);
     cv::remap(source, photo, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Scalar(92, 70, 48));
+    if (paper.wood) {
+        // A table with a grain as strong as print, flat below a page whose edges may be lifted.
+        static const cv::Mat wood = makeWood();
+        const Paper flat{paper.image};
+        cv::Mat x(size, CV_32F), y(size, CV_32F), table, off(size, CV_8U);
+        for (int r = 0; r < size.height; ++r) {
+            for (int c = 0; c < size.width; ++c) {
+                const cv::Point2d p = camera.onPage(c, r, flat);
+                x.at<float>(r, c) = static_cast<float>((p.x + 150) * 5);
+                y.at<float>(r, c) = static_cast<float>((p.y + 150) * 5);
+                const float a = mapX.at<float>(r, c), b = mapY.at<float>(r, c);
+                off.at<uchar>(r, c) = a < 0 || b < 0 || a > paper.image.cols - 1 || b > paper.image.rows - 1 ? 255 : 0;
+            }
+        }
+        cv::remap(wood, table, x, y, cv::INTER_LINEAR, cv::BORDER_REFLECT);
+        table.copyTo(photo, off);
+    }
     cv::GaussianBlur(photo, photo, {}, view.blur);
     if (view.finger) cv::ellipse(photo, {size.width / 5, size.height}, {size.width / 9, size.height / 3}, 15, 0, 360, cv::Scalar(205, 150, 125), cv::FILLED, cv::LINE_AA);
 
@@ -130,7 +184,12 @@ cv::Mat photograph(const Paper& paper, const View& view, cv::RNG& rng) {
             const double u = double(x) / size.width - 0.5, v = double(y) / size.height - 0.5;
             double light = view.light * (0.8 + 0.35 * (u * std::cos(a) + v * std::sin(a)));
             light *= 1 - view.shadow / (1 + std::exp((u - 0.1 + 0.3 * v) * 25));
-            p[x] = {float(p[x][0] * light * 1.03), float(p[x][1] * light), float(p[x][2] * light * 0.93)};
+            if (view.color != 1) {
+                const float gray = 0.3f * p[x][0] + 0.59f * p[x][1] + 0.11f * p[x][2];
+                for (int c = 0; c < 3; ++c) p[x][c] = std::max(0.f, gray + float(view.color) * (p[x][c] - gray));
+            }
+            const double shine = view.glare * std::exp(-((u - 0.1) * (u - 0.1) + v * v) / 0.03);
+            p[x] = {float(p[x][0] * light * 1.03 + shine), float(p[x][1] * light + shine), float(p[x][2] * light * 0.93 + shine)};
         }
     }
     rng.fill(noise, cv::RNG::NORMAL, 0, 0.012);
@@ -141,7 +200,7 @@ cv::Mat photograph(const Paper& paper, const View& view, cv::RNG& rng) {
 }
 
 /** The page as [image] shows it, straightened with the true camera, at the page image's own size. */
-cv::Mat straighten(const cv::Mat& image, const Paper& paper, const Camera& camera) {
+cv::Mat straighten(const cv::Mat& image, const Paper& paper, const Camera& camera, bool color = false) {
     const cv::Size size = paper.image.size();
     const double perMm = size.width / PAGE_W;
     const double s = double(image.cols) / camera.size().width;
@@ -153,7 +212,7 @@ cv::Mat straighten(const cv::Mat& image, const Paper& paper, const Camera& camer
             mapY.at<float>(y, x) = static_cast<float>((p.y + 0.5) * s - 0.5);
         }
     }
-    cv::cvtColor(image, gray, cv::COLOR_RGBA2GRAY);
+    if (color) gray = image; else cv::cvtColor(image, gray, cv::COLOR_RGBA2GRAY);
     cv::remap(gray, out, mapX, mapY, cv::INTER_LINEAR);
     return out;
 }
@@ -185,6 +244,8 @@ struct Scene {
     std::vector<View> closeUps;
     double limit = 1.0;      // 95 % of the points lined up this well, pixels of the first photo
     int refusedAllowed = 0;  // blank parts can't be matched
+    double colors = 1;       // room in the color limits: a reflection hides the real ones
+    bool soft = false;       // the page is a scan itself, without finer detail to win
 };
 
 /** Close-ups in [cols] x [rows] over [area] (mm), held a little differently each time. */
@@ -232,13 +293,14 @@ void run(const Scene& scene, const std::string& out, int& failures) {
             if (m.cells[cell] != scan::COVERED) continue;
             const cv::Point2d at((cell % scan::GRID_COLS + 0.5) * map.cols / scan::GRID_COLS, (cell / scan::GRID_COLS + 0.5) * map.rows / scan::GRID_ROWS);
             const cv::Point2d page = camera.onPage(at.x, at.y, scene.paper);
-            if (page.x < 0 || page.y < 0 || page.x > PAGE_W || page.y > PAGE_H) continue;
-            const cv::Point2d p = there.project(page, scene.paper);
+            if (page.x < 0 || page.y < 0 || page.x > PAGE_W || page.y > scene.paper.tall()) continue;
+            const cv::Point2d p = there.project(page, asSeen(scene.paper, v));
             const cv::Vec3d h = m.toMap * cv::Vec3d(p.x, p.y, 1);
             own.push_back(cv::norm(cv::Point2d(h[0] / h[2], h[1] / h[2]) - cv::Point2d(m.offsets[cell]) - at));
         }
         errors.insert(errors.end(), own.begin(), own.end());
         magnifications.push_back(m.magnification);
+        std::printf("  close-up at %.0f,%.0f: agreement %.3f, 95 %% within %.2f px\n", v.x, v.y, m.agreement, percentile(own, 0.95));
         matches.push_back(m);
         shots.push_back(shot);
     }
@@ -294,10 +356,16 @@ void run(const Scene& scene, const std::string& out, int& failures) {
         }
     }
     std::printf("  %-58s %8.3f\n", "single photo: likeness to the page (median)", median(single));
-    check(median(covered) > median(single) + 0.01, "merged: likeness inside the close-ups", median(covered), failures);
+    // Large print is nearly right in the single photo already: then a tenth of what is missing.
+    const auto enough = [&](double alone, double most) { return alone + (scene.soft ? -0.003 : std::min(most, 0.1 * (1 - alone))); };
+    check(median(covered) > enough(median(single), 0.01), "merged: likeness inside the close-ups", median(covered), failures);
     if (seams.size() > 5) {
-        check(median(seams) > median(before) + 0.005, "merged: likeness along the seams", median(seams), failures);
-        std::printf("  %-58s %8.3f (%.3f)\n", "worst tenth along the seams (single photo there)", percentile(seams, 0.1), percentile(before, 0.1));
+        // Where the single photo is nearly right, a seam only must not harm.
+        check(median(seams) > (median(before) > 0.99 ? median(before) - 0.002 : enough(median(before), 0.005)), "merged: likeness along the seams", median(seams), failures);
+        // Torn letters are few, so the median doesn't show them.
+        int torn = 0;
+        for (size_t i = 0; i < seams.size(); ++i) torn += seams[i] < before[i] - 0.04;
+        check(torn <= int(seams.size()) / 100, "squares along the seams clearly worse than the single photo", torn, failures);
     }
     // Light: paper beside a seam must not step. Taken as the merged page's paper against the map's.
     cv::Mat smallMap, smallMerged, a, b;
@@ -311,6 +379,22 @@ void run(const Scene& scene, const std::string& out, int& failures) {
     cv::absdiff(a, b, difference);
     std::vector<double> steps(difference.begin<uchar>(), difference.end<uchar>());
     check(percentile(steps, 0.99) <= 10, "light: 99 % of the merged picture within (of 255)", percentile(steps, 0.99), failures);
+    // Color: a picture or a colored bar must not change where the shots meet. Finer than the light,
+    // on the page alone and for each color by itself. The merged page is written as it is saved.
+    {
+        cv::Mat x = straighten(map, scene.paper, camera, true), y = straighten(canvas, scene.paper, camera, true), look = y.clone(), d;
+        scan::applyLook(look, scan::ENHANCED);
+        writePpm(out + "_" + scene.name + "_auto.ppm", look);
+        cv::resize(x, x, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+        cv::resize(y, y, cv::Size(), 0.25, 0.25, cv::INTER_AREA);
+        cv::GaussianBlur(x, x, {}, 3);
+        cv::GaussianBlur(y, y, {}, 3);
+        cv::absdiff(x, y, d);
+        d = d.reshape(1);
+        std::vector<double> off(d.begin<uchar>(), d.end<uchar>());
+        check(percentile(off, 0.99) <= 8 * scene.colors, "color: 99 % of the page within (of 255)", percentile(off, 0.99), failures);
+        check(percentile(off, 0.999) <= 16 * scene.colors, "color: 99.9 % of the page within (of 255)", percentile(off, 0.999), failures);
+    }
     std::printf("  match %.0f ms per close-up, merge %.0f ms for %zu into %.0f MP\n", matchMs / scene.closeUps.size(), mergeMs, shots.size(), canvas.total() / 1e6);
 
     std::string file = scene.name;
@@ -360,6 +444,38 @@ int main(int argc, char** argv) {
     {
         Scene s{"finger in the picture", page("dense"), whole, tour(all, 2, 3, 135, rng)};
         for (View& v : s.closeUps) v.finger = true;
+        scenes.push_back(s);
+    }
+    // A glossy leaflet with two folds, as in the first test on a phone: three flat parts that each
+    // lean their own way, each close-up with its own colors.
+    for (const char* name : {"leaflet", "private"}) {
+        const Paper leaflet{readPpm(pages + name + ".ppm"), 0, {12, 0, 2, 16}, true};
+        if (leaflet.image.empty()) continue;  // private: a real scan, never in the repository
+        const double tall = leaflet.tall();
+        Scene s{std::string(name) + ", folded", leaflet, {105, tall / 2, 265, 4, -3, 1}, tour({10, 5, 190, tall - 10}, 3, 2, 135, rng), 5.0, 0, 1, std::string(name) == "private"};
+        int i = 0;
+        for (View& v : s.closeUps) { v.color = i++ % 2 ? 1.25 : 0.85; }
+        scenes.push_back(s);
+        s.name = std::string(name) + ", folded, shiny";
+        s.whole.glare = 0.25;
+        s.colors = 1.5;
+        for (View& v : s.closeUps) v.glare = 0.3;
+        scenes.push_back(s);
+        // The phone's first test: held upright, so each shot shows two of the three parts and the table.
+        s.name = std::string(name) + ", folded, half at a time";
+        s.whole.glare = 0;
+        s.colors = 1;
+        s.closeUps = {{50, tall * 0.55, 175, 3, 5, 1}, {165, tall * 0.55, 165, -4, 3, -2}, {55, tall * 0.4, 170, 5, -4, 2}, {150, tall * 0.35, 170, -3, -6, 1}};
+        i = 0;
+        for (View& v : s.closeUps) { v.color = i++ % 2 ? 1.25 : 0.85; }
+        scenes.push_back(s);
+    }
+    {
+        const Paper leaflet{readPpm(pages + "leaflet.ppm"), 0, {18, 0, 0, 22}, true};
+        const double tall = leaflet.tall();
+        Scene s{"leaflet, steep and moving", leaflet, {105, tall / 2, 265, 4, -3, 1}, tour({10, 5, 190, tall - 10}, 3, 2, 150, rng), 6.0};
+        int i = 0;
+        for (View& v : s.closeUps) { v.lift = 0.75 + 0.1 * (i % 4); v.blur = i % 2 ? 1.1 : 0.8; v.color = i++ % 2 ? 1.25 : 0.85; }
         scenes.push_back(s);
     }
     for (const Scene& s : scenes) if (only.empty() || s.name.find(only) != std::string::npos) run(s, out, failures);

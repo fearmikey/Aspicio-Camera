@@ -1,7 +1,7 @@
 // Page Scan's multi-shot mode, built only on OpenCV core/imgproc/features2d/calib3d so it can be
 // tested on a desktop host as well as in the app (tools/scan-harness, vision_jni.cpp). The first
 // photo shows the whole page and is the map; close-ups are each matched to it with one homography,
-// plus small local corrections for paper that isn't flat, and merged into a larger copy of it.
+// plus local corrections that follow folds and curls, and merged into a larger copy of it.
 #pragma once
 
 #include <opencv2/core.hpp>
@@ -20,7 +20,7 @@ enum Verdict {
 };
 
 // The map divided into cells, for the coverage shown on screen and for leaving parts out.
-constexpr int GRID_COLS = 24, GRID_ROWS = 32;
+constexpr int GRID_COLS = 48, GRID_ROWS = 64;
 enum Cell : unsigned char { UNCOVERED = 0, COVERED = 1, EXCLUDED = 2 };
 
 struct ShotMatch {
@@ -30,7 +30,7 @@ struct ShotMatch {
     double agreement = 0;                    // share of the compared places that look the same
     double residual = 0;                     // median distance left between them, map pixels
     // What is left over cell by cell, because paper is never quite flat: the map's point p is
-    // found in the close-up where [toMap] would put p + offset. Smooth, map pixels.
+    // found in the close-up where [toMap] would put p + offset. Map pixels; large across a fold.
     std::array<cv::Point2f, GRID_COLS * GRID_ROWS> offsets{};
     // Row by row. EXCLUDED: the close-up differs from the map there (a finger, a curled part).
     std::array<unsigned char, GRID_COLS * GRID_ROWS> cells{};

@@ -41,8 +41,8 @@ class ShotMatch private constructor(val packed: FloatArray) {
 
     companion object {
         /** Matches scan::GRID_COLS and GRID_ROWS. */
-        const val GRID_COLS = 24
-        const val GRID_ROWS = 32
+        const val GRID_COLS = 48
+        const val GRID_ROWS = 64
         const val CELLS = GRID_COLS * GRID_ROWS
 
         /** Verdict, magnification, agreement and the 9 numbers of the homography. */

@@ -13,7 +13,7 @@ target_include_directories(scan_synthetic PRIVATE "${APP_CPP}" ${OpenCV_INCLUDE_
 target_link_libraries(scan_synthetic PRIVATE ${OpenCV_LIBS})
 target_compile_options(scan_synthetic PRIVATE -Wall -Wextra)
 
-add_executable(scan_mosaic mosaic.cpp "${APP_CPP}/ScanMosaic.cpp")
+add_executable(scan_mosaic mosaic.cpp "${APP_CPP}/ScanMosaic.cpp" "${APP_CPP}/ScanEngine.cpp")
 target_include_directories(scan_mosaic PRIVATE "${APP_CPP}" ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(scan_mosaic PRIVATE ${OpenCV_LIBS})
 target_compile_options(scan_mosaic PRIVATE -Wall -Wextra)

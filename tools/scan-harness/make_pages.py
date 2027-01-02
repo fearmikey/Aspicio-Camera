@@ -84,10 +84,46 @@ def letter(seed):
     return page
 
 
+def leaflet(seed):
+    """A leaflet with two folds: three columns with colored bars, a picture and small drawings."""
+    rng = random.Random(seed)
+    page = Image.new("RGB", (W, round(163 * MM)), (250, 250, 250))
+    d = ImageDraw.Draw(page)
+    blue = (0, 78, 140)
+    d.polygon([(8 * MM, 6 * MM), (66 * MM, 6 * MM), (66 * MM, 66 * MM)], fill=(95, 85, 80))
+    for _ in range(140):  # something like a photo
+        x, y, r = rng.uniform(30, 62), rng.uniform(8, 50), rng.uniform(0.5, 4)
+        if x - 8 > y + 4:
+            d.ellipse([(x - r) * MM, (y - r) * MM, (x + r) * MM, (y + r) * MM], fill=tuple(rng.randint(20, 220) for _ in range(3)))
+    d.text((8 * MM, 40 * MM), "YOUR\nPARTNER", font=font(15), fill=(25, 25, 30))
+    paragraph(d, rng, (8, 70, 66, 92), 7)
+    d.rectangle([0, 94 * MM, 67 * MM, 106 * MM], fill=blue)
+    d.text((12 * MM, 97 * MM), "WHAT DO YOU NEED?", font=font(11), fill=(255, 255, 255))
+    paragraph(d, rng, (8, 110, 66, 158), 7)
+    d.text((77 * MM, 9 * MM), "MORE ABOUT US", font=font(14), fill=(25, 25, 30))
+    d.rectangle([77 * MM, 19 * MM, 132 * MM, 20 * MM], fill=(250, 190, 30))
+    paragraph(d, rng, (77, 25, 136, 108), 7, leading=1.9)
+    d.rectangle([75 * MM, 114 * MM, 137 * MM, 153 * MM], fill=(150, 150, 145))
+    for _ in range(160):
+        x, y = rng.uniform(76, 135), rng.uniform(132, 145)
+        d.rectangle([x * MM, y * MM, (x + 1.4) * MM, (y + 5) * MM], fill=tuple(rng.randint(10, 200) for _ in range(3)))
+    d.polygon([(70 * MM, 146 * MM), (74 * MM, 155 * MM), (210 * MM, 160 * MM), (210 * MM, 163 * MM), (66 * MM, 163 * MM)], fill=blue)
+    d.text((146 * MM, 9 * MM), "INDUSTRIES", font=font(14), fill=(25, 25, 30))
+    for r in range(8):
+        for c in range(4):
+            x, y = 146 + c * 15.5, 20 + r * 16.5
+            color = (25, 25, 30) if r < 4 else tuple(rng.randint(0, 200) for _ in range(3))
+            for _ in range(4):
+                a, b = sorted(rng.uniform(0, 9) for _ in range(2)), sorted(rng.uniform(0, 8) for _ in range(2))
+                d.rectangle([(x + a[0]) * MM, (y + b[0]) * MM, (x + a[1]) * MM, (y + b[1]) * MM], outline=color, width=9)
+            d.text((x * MM, (y + 9) * MM), rng.choice(WORDS).upper(), font=font(5), fill=(25, 25, 30))
+    return page
+
+
 if __name__ == "__main__":
     out = sys.argv[1]
     for name, page in {
         "dense": dense(1), "dense2": dense(2), "table": table(3), "table2": table(4),
-        "rows": table(5, True), "letter": letter(6),
+        "rows": table(5, True), "letter": letter(6), "leaflet": leaflet(7),
     }.items():
         page.save(f"{out}/{name}.ppm")

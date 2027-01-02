@@ -6,6 +6,8 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <cmath>
 #include <functional>
 
@@ -16,13 +18,17 @@ namespace {
 /** Canvas pixels per pixel of the coarse grid that decides which shot is used where. */
 constexpr int COARSE = 8;
 /** Rows of the canvas worked on at a time, which bounds the memory needed. */
-constexpr int STRIP = 128;
+constexpr int STRIP = 48;
+/** Strips worked on at once. Each needs about 15 MB at 50 MP. */
+constexpr int AT_ONCE = 4;
 /** Score of the map itself: any close-up beats it, except at its very edge. */
 constexpr float MAP_SCORE = 0.03f;
 /** Correlation from which two places show the same print; other words in the same table reach about 0.7. */
 constexpr double ALIKE = 0.8;
 /** Share of the compared places that must. A finger or a fold may hide some of them. */
 constexpr double AGREEMENT = 0.8;
+/** How much the offsets may change per pixel of the map: a page folded to 15 degrees stays below 0.15. */
+constexpr double STEEP = 0.25;
 /** From here on no other placement is tried. */
 constexpr double SURE = 0.95;
 
@@ -163,14 +169,71 @@ void coarseMatches(const Features& map, const cv::Mat& shot, cv::Size mapSize, c
     }
 }
 
-/** One place compared between the map and the close-up laid over it. */
+/** Middle of a grid cell, map pixels. */
+cv::Point2d middleOf(int cell, cv::Size map) {
+    return {(cell % GRID_COLS + 0.5) * map.width / GRID_COLS, (cell / GRID_COLS + 0.5) * map.height / GRID_ROWS};
+}
+
+/** One grid cell compared between the map and the close-up. */
 struct Place {
-    int cell;
-    cv::Point2d at;      // on the map
-    cv::Point2d offset;  // how far off the close-up is there
-    enum { BLANK, SAME, DIFFERENT, COVERED_UP } state;
-    double sharpness;    // of the close-up against the map
+    enum State : unsigned char {
+        OUTSIDE,     // not in the close-up
+        EDGE,        // in it, but too close to its edge to compare
+        BLANK,       // nothing there to tell a position by
+        SAME,
+        DIFFERENT,   // other print, the table, or not where it was looked for
+        COVERED_UP,  // blank on the map, something in the close-up
+    } state = OUTSIDE;
+    cv::Point2d offset;    // the map's point p is where toMap puts p + offset
+    double sharpness = 0;  // of the close-up against the map
+    bool line = false;     // BLANK because of a straight edge or line: right across it, unknown along it
 };
+using Places = std::array<Place, GRID_COLS * GRID_ROWS>;
+
+/** How far the paper around a cell lies off, and how that changes from there, as the cells around say. */
+struct Lean {
+    cv::Point2d offset;
+    cv::Matx22d slope = cv::Matx22d::zeros();
+    int from = 0;  // cells it is taken from
+};
+
+/**
+ * Fitted to the SAME cells at most [reach] cells away, the closer the more they count. A plane,
+ * because each part of a folded page leans its own way; the average when there are too few.
+ */
+Lean leanAt(const Places& places, int cell, int reach, double sigma, cv::Size map, bool withItself) {
+    const int c0 = cell % GRID_COLS, r0 = cell / GRID_COLS;
+    const double cw = double(map.width) / GRID_COLS, ch = double(map.height) / GRID_ROWS;
+    cv::Matx33d a = cv::Matx33d::zeros();
+    cv::Matx<double, 3, 2> b = cv::Matx<double, 3, 2>::zeros();
+    Lean lean;
+    for (int r = std::max(0, r0 - reach); r <= std::min(GRID_ROWS - 1, r0 + reach); ++r) {
+        for (int c = std::max(0, c0 - reach); c <= std::min(GRID_COLS - 1, c0 + reach); ++c) {
+            const Place& p = places[r * GRID_COLS + c];
+            if (p.state != Place::SAME || (!withItself && r == r0 && c == c0)) continue;
+            const double w = std::exp(-((c - c0) * (c - c0) + (r - r0) * (r - r0)) / (2 * sigma * sigma));
+            const cv::Vec3d v(1, c - c0, r - r0);
+            a += w * (v * v.t());
+            for (int i = 0; i < 3; ++i) { b(i, 0) += w * v[i] * p.offset.x; b(i, 1) += w * v[i] * p.offset.y; }
+            ++lean.from;
+        }
+    }
+    if (!lean.from) return lean;
+    // Pulls the slope gently to zero, which settles it when all cells are in one row.
+    const double settle = 0.05 * a(0, 0);
+    a(1, 1) += settle;
+    a(2, 2) += settle;
+    const cv::Matx<double, 3, 2> x = a.inv() * b;
+    lean.offset = {x(0, 0), x(0, 1)};
+    lean.slope = {x(1, 0) / cw, x(2, 0) / ch, x(1, 1) / cw, x(2, 1) / ch};
+    // Paper doesn't lean more than this between two views; a few wrong cells may say so.
+    const double most = cv::norm(lean.slope);
+    if (most > STEEP) {
+        lean.offset = {b(0, 0) / a(0, 0), b(0, 1) / a(0, 0)};
+        lean.slope = cv::Matx22d::zeros();
+    }
+    return lean;
+}
 
 double deviation(const cv::Mat& m) {
     cv::Scalar mean, dev;
@@ -178,71 +241,101 @@ double deviation(const cv::Mat& m) {
     return dev[0];
 }
 
-/** Compares the middle of every grid cell, looking for the close-up up to [reach] pixels around it. */
-std::vector<Place> compare(const cv::Mat& map, const cv::Mat& shot, const cv::Matx33d& toMap, int half, int reach) {
-    std::vector<Place> places;
-    const auto q = outline(toMap, shot.size());
-    const std::vector<cv::Point2f> poly(q.begin(), q.end());
-    cv::Rect box = cv::boundingRect(poly) & cv::Rect(0, 0, map.cols, map.rows);
-    if (box.empty()) return places;
-    cv::Mat laid, laplace;
-    const cv::Matx33d shift(1, 0, -box.x, 0, 1, -box.y, 0, 0, 1);
-    cv::warpPerspective(shot, laid, shift * toMap, box.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-    const int margin = half + reach + 2;
-    for (int r = 0; r < GRID_ROWS; ++r) {
-        for (int c = 0; c < GRID_COLS; ++c) {
-            const cv::Point2d at((c + 0.5) * map.cols / GRID_COLS, (r + 0.5) * map.rows / GRID_ROWS);
-            if (cv::pointPolygonTest(poly, cv::Point2f(at), true) < margin) continue;
-            const cv::Point p(cvRound(at.x), cvRound(at.y));
-            const cv::Rect outer(p.x - half - reach, p.y - half - reach, 2 * (half + reach), 2 * (half + reach));
-            const cv::Rect inner(p.x - half, p.y - half, 2 * half, 2 * half);
-            if ((inner & cv::Rect(0, 0, map.cols, map.rows)) != inner) continue;
-            if (((outer - box.tl()) & cv::Rect(0, 0, box.width, box.height)) != outer - box.tl()) continue;
-            Place place{r * GRID_COLS + c, at, {0, 0}, Place::BLANK, 0};
-            const cv::Mat wanted = map(inner), area = laid(outer - box.tl()), same = laid(inner - box.tl());
-            const double contrast = deviation(wanted), contrastShot = deviation(same);
-            if (contrast < 7) {
-                if (contrastShot > 20) place.state = Place::COVERED_UP;
-                places.push_back(place);
-                continue;
-            }
-            cv::Mat score;
-            cv::matchTemplate(area, wanted, score, cv::TM_CCOEFF_NORMED);
-            double best;
-            cv::Point top;
-            cv::minMaxLoc(score, nullptr, &best, nullptr, &top);
-            place.offset = cv::Point2d(top.x - reach, top.y - reach);
-            place.state = best > ALIKE ? Place::SAME : Place::DIFFERENT;
-            if (place.state == Place::SAME) {
-                // A ruled line fits anywhere along itself: it can't say how far off this place is.
-                bool unique = top.x > 0 && top.y > 0 && top.x < score.cols - 1 && top.y < score.rows - 1;
-                const int far = std::max(2, half / 10);
-                for (int k = 0; k < 8 && unique; ++k) {
-                    const double angle = k * CV_PI / 4;
-                    const cv::Point n(top.x + cvRound(far * std::cos(angle)), top.y + cvRound(far * std::sin(angle)));
-                    if (n.x < 0 || n.y < 0 || n.x >= score.cols || n.y >= score.rows) continue;
-                    unique = score.at<float>(n) < best - 0.03;
-                }
-                if (!unique) {
-                    place.state = Place::BLANK;
-                } else {
-                    const float mid = score.at<float>(top);
-                    const auto peak = [&](float a, float b) {
-                        const float d = a - 2 * mid + b;
-                        return d < -1e-6f ? std::clamp(0.5f * (a - b) / d, -0.5f, 0.5f) : 0.f;
-                    };
-                    place.offset.x += peak(score.at<float>(top.y, top.x - 1), score.at<float>(top.y, top.x + 1));
-                    place.offset.y += peak(score.at<float>(top.y - 1, top.x), score.at<float>(top.y + 1, top.x));
-                    cv::Mat a, b;
-                    cv::Laplacian(wanted, a, CV_16S);
-                    cv::Laplacian(area(cv::Rect(top, inner.size())), b, CV_16S);
-                    place.sharpness = deviation(b) / std::max(1e-3, contrastShot) / (deviation(a) / contrast);
-                }
-            }
-            places.push_back(place);
-        }
+/** The map and the close-up in gray at one scale, and how the close-up's pixels lie on the full map. */
+struct Level {
+    cv::Mat map, shot;
+    double scale;             // pixels here per pixel of the map
+    int half;                 // of the compared square
+    cv::Matx33d shotToMap;    // without the offsets
+};
+
+/** Looks for the map's [cell] in the close-up where [lean] says, and up to [reach] pixels around. */
+Place compare(const Level& l, cv::Size map, int cell, const Lean& lean, int reach) {
+    Place place;
+    const cv::Matx33d back = l.shotToMap.inv();
+    const cv::Point2d at = middleOf(cell, map), there = at + lean.offset;
+    const cv::Point2d p0 = apply(back, there);
+    if (p0.x < 0 || p0.y < 0 || p0.x > l.shot.cols - 1 || p0.y > l.shot.rows - 1) return place;
+    place.state = Place::EDGE;
+    place.offset = lean.offset;
+    const cv::Point here(cvRound((at.x + 0.5) * l.scale - 0.5), cvRound((at.y + 0.5) * l.scale - 0.5));
+    const cv::Rect inner(here.x - l.half, here.y - l.half, 2 * l.half, 2 * l.half);
+    if ((inner & cv::Rect(0, 0, l.map.cols, l.map.rows)) != inner) return place;
+    // The close-up around it, as the map would show it: so small a part is an affine view.
+    const double step = 8 / l.scale;
+    const cv::Point2d dx = (apply(back, there + cv::Point2d(step, 0)) - p0) * (1 / step), dy = (apply(back, there + cv::Point2d(0, step)) - p0) * (1 / step);
+    const cv::Matx22d j = cv::Matx22d(dx.x, dy.x, dx.y, dy.y) * (cv::Matx22d::eye() + lean.slope) * (1 / l.scale);
+    const int side = l.half + reach;
+    // Pixel (side, side) of the patch is the map's pixel [here], not quite the middle of the cell.
+    const cv::Point2d rest((here.x + 0.5) - (at.x + 0.5) * l.scale, (here.y + 0.5) - (at.y + 0.5) * l.scale);
+    const cv::Point2d o(p0.x + j(0, 0) * (rest.x - side) + j(0, 1) * (rest.y - side), p0.y + j(1, 0) * (rest.x - side) + j(1, 1) * (rest.y - side));
+    for (const int x : {0, 2 * side}) for (const int y : {0, 2 * side}) {
+        const double u = o.x + j(0, 0) * x + j(0, 1) * y, v = o.y + j(1, 0) * x + j(1, 1) * y;
+        if (u < 0 || v < 0 || u > l.shot.cols - 1 || v > l.shot.rows - 1) return place;
     }
-    return places;
+    cv::Mat area;
+    cv::warpAffine(l.shot, area, cv::Matx23d(j(0, 0), j(0, 1), o.x, j(1, 0), j(1, 1), o.y), {2 * side, 2 * side}, cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
+    const cv::Mat wanted = l.map(inner);
+    const double contrast = deviation(wanted), contrastShot = deviation(area(cv::Rect(reach, reach, 2 * l.half, 2 * l.half)));
+    if (contrast < 7) {
+        place.state = contrastShot > 20 ? Place::COVERED_UP : Place::BLANK;
+        return place;
+    }
+    cv::Mat score;
+    cv::matchTemplate(area, wanted, score, cv::TM_CCOEFF_NORMED);
+    double best;
+    cv::Point top;
+    cv::minMaxLoc(score, nullptr, &best, nullptr, &top);
+    if (best <= ALIKE) {
+        place.state = Place::DIFFERENT;
+        return place;
+    }
+    // A ruled line fits anywhere along itself: it can't say how far off this place is. It takes the
+    // spot nearest to where it was expected, which puts it right across the line at least.
+    place.state = Place::BLANK;
+    {
+        int nearest = INT_MAX;
+        cv::Point spot;
+        for (int y = 0; y < score.rows; ++y) for (int x = 0; x < score.cols; ++x) {
+            const int d = (x - reach) * (x - reach) + (y - reach) * (y - reach);
+            if (score.at<float>(y, x) >= best - 0.004 && d < nearest) { nearest = d; spot = {x, y}; }
+        }
+        place.line = spot.x > 0 && spot.y > 0 && spot.x < score.cols - 1 && spot.y < score.rows - 1;
+        const cv::Vec2d moved = (cv::Matx22d::eye() + lean.slope) * cv::Vec2d((spot.x - reach) / l.scale, (spot.y - reach) / l.scale);
+        if (place.line) place.offset += cv::Point2d(moved[0], moved[1]);
+    }
+    const cv::Point2d expected = lean.offset;
+    if (top.x == 0 || top.y == 0 || top.x == score.cols - 1 || top.y == score.rows - 1) return place;
+    const int far = std::min(reach, std::max(2, l.half / 10));
+    for (int k = 0; k < 8; ++k) {
+        const cv::Point n(top.x + cvRound(far * std::cos(k * CV_PI / 4)), top.y + cvRound(far * std::sin(k * CV_PI / 4)));
+        if (n.x < 0 || n.y < 0 || n.x >= score.cols || n.y >= score.rows) continue;
+        if (score.at<float>(n) >= best - 0.03) return place;
+    }
+    place.state = Place::SAME;
+    place.line = false;
+    place.offset = expected;
+    const float mid = score.at<float>(top);
+    const auto peak = [&](float a, float b) {
+        const float d = a - 2 * mid + b;
+        return d < -1e-6f ? std::clamp(0.5f * (a - b) / d, -0.5f, 0.5f) : 0.f;
+    };
+    const cv::Vec2d off((top.x - reach + peak(score.at<float>(top.y, top.x - 1), score.at<float>(top.y, top.x + 1))) / l.scale,
+                        (top.y - reach + peak(score.at<float>(top.y - 1, top.x), score.at<float>(top.y + 1, top.x))) / l.scale);
+    const cv::Vec2d moved = (cv::Matx22d::eye() + lean.slope) * off;
+    place.offset += cv::Point2d(moved[0], moved[1]);
+    cv::Mat a, b;
+    cv::Laplacian(wanted, a, CV_16S);
+    cv::Laplacian(area(cv::Rect(top, inner.size())), b, CV_16S);
+    place.sharpness = deviation(b) / std::max(1e-3, contrastShot) / (deviation(a) / contrast);
+    return place;
+}
+
+/** [work] for every cell, on all cores. */
+void forCells(const std::function<void(int)>& work) {
+    cv::parallel_for_(cv::Range(0, GRID_ROWS), [&](const cv::Range& rows) {
+        for (int cell = rows.start * GRID_COLS; cell < rows.end * GRID_COLS; ++cell) work(cell);
+    });
 }
 
 double median(std::vector<double> v) {
@@ -251,23 +344,23 @@ double median(std::vector<double> v) {
     return v[v.size() / 2];
 }
 
-/** Homography through the compared places; false when they are too few or too close together. */
-bool refit(const std::vector<Place>& places, cv::Size map, double scale, cv::Matx33d& toMap) {
+/** Homography through the SAME cells; false when they are too few or too close together. */
+bool refit(const Places& places, cv::Size map, cv::Matx33d& toMap) {
     std::vector<cv::Point2d> from, to;
     const cv::Matx33d back = toMap.inv();
-    for (const Place& p : places) {
-        if (p.state != Place::SAME) continue;
-        // What lies on the map at [at] was found at [at + offset] in the overlay.
-        from.push_back(apply(back, p.at + p.offset));
-        to.push_back(p.at);
+    for (int cell = 0; cell < GRID_COLS * GRID_ROWS; ++cell) {
+        if (places[cell].state != Place::SAME) continue;
+        to.push_back(middleOf(cell, map));
+        from.push_back(apply(back, to.back() + places[cell].offset));
     }
-    if (from.size() < 8) return false;
+    if (from.size() < 12) return false;
     cv::Rect2d spread(to[0], to[0]);
     for (const auto& p : to) spread |= cv::Rect2d(p.x, p.y, 1e-3, 1e-3);
     if (spread.width < 0.06 * map.width || spread.height < 0.06 * map.height) return false;
     cv::Mat used;
-    const cv::Mat m = cv::findHomography(from, to, cv::RANSAC, std::max(1.5, 0.001 * scale), used, 5000, 0.999);
-    if (m.empty() || cv::countNonZero(used) < std::max<int>(8, static_cast<int>(from.size() / 3))) return false;
+    // On a folded page this settles on one of its flat parts; the others are followed from there.
+    const cv::Mat m = cv::findHomography(from, to, cv::RANSAC, std::max(1.5, 0.001 * longSide(map)), used, 5000, 0.999);
+    if (m.empty() || cv::countNonZero(used) < std::max<int>(12, static_cast<int>(from.size() / 5))) return false;
     toMap = cv::Matx33d(m);
     return true;
 }
@@ -307,39 +400,75 @@ bool slideIntoPlace(const cv::Mat& map, const cv::Mat& shot, cv::Matx33d& toMap)
 }
 
 /**
- * The offsets measured in [places] as a smooth field over all cells. Paper bends smoothly: a place
- * more than [tolerance] off its surroundings was measured wrong and becomes DIFFERENT.
+ * Follows the paper from where the close-up fits already to where it leans another way: across
+ * folds and curls, each cell is looked for where its neighbors say it should be.
  */
-void smoothOffsets(std::vector<Place>& places, double tolerance, std::array<cv::Point2f, GRID_COLS * GRID_ROWS>& out) {
-    const auto around = [&](int cell, double sigma, const Place* without) {
-        cv::Point2d sum;
-        double weight = 1e-12;
-        for (const Place& p : places) {
-            if (p.state != Place::SAME || &p == without) continue;
-            const double dx = p.cell % GRID_COLS - cell % GRID_COLS, dy = p.cell / GRID_COLS - cell / GRID_COLS;
-            const double w = std::exp(-(dx * dx + dy * dy) / (2 * sigma * sigma)) + 1e-9;
-            sum += p.offset * w;
-            weight += w;
-        }
-        return sum / weight;
-    };
-    std::vector<Place*> wrong;
-    for (Place& p : places) {
-        if (p.state == Place::SAME && cv::norm(p.offset - around(p.cell, 1.0, &p)) > tolerance) wrong.push_back(&p);
+void follow(const Level& l, cv::Size map, Places& places) {
+    std::array<int, GRID_COLS * GRID_ROWS> lookedFrom{};
+    std::array<unsigned char, GRID_COLS * GRID_ROWS> tries{};
+    for (int round = 0; round < GRID_COLS + GRID_ROWS; ++round) {
+        const Places before = places;
+        std::atomic<int> found{0};
+        forCells([&](int cell) {
+            if (before[cell].state == Place::SAME || tries[cell] >= 4) return;
+            // From the cells next to it, or from farther when only blank paper is between.
+            for (const int reach : {1, 2, 4}) {
+                const Lean lean = leanAt(before, cell, std::max(2, reach), 1.2, map, false);
+                if (reach < 4 && leanAt(before, cell, reach, 1.2, map, false).from < 2) continue;
+                const Lean& use = reach < 4 ? lean : leanAt(before, cell, 4, 2, map, false);
+                if (use.from < 2 || use.from <= lookedFrom[cell]) return;
+                lookedFrom[cell] = use.from;
+                ++tries[cell];
+                places[cell] = compare(l, map, cell, use, 3 + 2 * reach);
+                if (places[cell].state == Place::SAME) ++found;
+                return;
+            }
+        });
+        if (!found) break;
     }
-    for (Place* p : wrong) p->state = Place::DIFFERENT;
-    for (int cell = 0; cell < GRID_COLS * GRID_ROWS; ++cell) out[cell] = around(cell, 0.7, nullptr);
+}
+
+/**
+ * Leaves out cells that jump against those around them, and ones by themselves: a letter would be
+ * torn there. Until nothing changes, as each one left out may have held up another.
+ */
+void dropStrays(ShotMatch& m, double tolerance) {
+    for (bool changed = true; changed;) {
+        changed = false;
+        const auto before = m.cells;
+        for (int cell = 0; cell < GRID_COLS * GRID_ROWS; ++cell) {
+            if (before[cell] != COVERED) continue;
+            const int c0 = cell % GRID_COLS, r0 = cell / GRID_COLS;
+            std::vector<double> x, y;
+            for (int r = std::max(0, r0 - 1); r <= std::min(GRID_ROWS - 1, r0 + 1); ++r) {
+                for (int c = std::max(0, c0 - 1); c <= std::min(GRID_COLS - 1, c0 + 1); ++c) {
+                    const int other = r * GRID_COLS + c;
+                    if (other == cell || before[other] != COVERED) continue;
+                    x.push_back(m.offsets[other].x);
+                    y.push_back(m.offsets[other].y);
+                }
+            }
+            if (x.size() >= 3 && std::hypot(median(x) - m.offsets[cell].x, median(y) - m.offsets[cell].y) <= tolerance) continue;
+            m.cells[cell] = EXCLUDED;
+            changed = true;
+        }
+    }
 }
 
 }  // namespace
 
 ShotMatch matchShot(const cv::Mat& map, const cv::Mat& shot) {
     ShotMatch best;
-    const cv::Mat mapGray = evened(grayAt(map, 2200)), slideMap = evened(grayAt(map, 1000)), fullMap = grayAt(map, 1e9);
+    // Of the best: cells that are the same less those that differ, and the share that is the same. Here
+    // all count, the table as well, so a place where the close-up fits as a whole always wins.
+    int bestBalance = 0;
+    double bestShare = 0;
+    const cv::Mat fullMap = grayAt(map, 1e9), mapGray = evened(grayAt(fullMap, 2200)), slideMap = evened(grayAt(fullMap, 1000));
+    const cv::Mat fullShot = grayAt(shot, 1e9);
     const Features mapFeatures = featuresOf(mapGray, 20000);
+    const cv::Size size = map.size();
     const double side = longSide(map);
-    const int half = std::max(14, cvRound(side / 100)), reach = std::max(6, half / 2);
-    const double tolerance = std::max(1.5, 0.0007 * side);
+    const double tolerance = std::max(2.0, 0.0009 * side);
     // From the pixels of [to] to those of [from], two sizes of the same picture.
     const auto between = [](const cv::Mat& to, const cv::Mat& from) {
         return resized(double(to.cols) / from.cols, double(to.rows) / from.rows);
@@ -347,49 +476,117 @@ ShotMatch matchShot(const cv::Mat& map, const cv::Mat& shot) {
     const auto magnificationOf = [&](const cv::Matx33d& toMap) {
         return std::sqrt(double(shot.cols) * shot.rows / std::max(1.0, areaOf(outline(toMap, shot.size()))));
     };
+    // Both pictures with [side] pixels along the map: the close-up at the map's scale has the same detail.
+    const auto levelAt = [&](double levelSide, const cv::Matx33d& shotToMap) {
+        Level l;
+        l.map = grayAt(fullMap, levelSide);
+        l.scale = longSide(l.map) / side;
+        l.half = std::max(12, cvRound(longSide(l.map) / 100));
+        l.shot = grayAt(fullShot, longSide(shot) * std::min(1.0, l.scale / magnificationOf(shotToMap)));
+        l.shotToMap = shotToMap * between(l.shot, shot);
+        return l;
+    };
 
     // Lines the close-up up from a first estimate and keeps the result if it is the best so far.
-    // [small] is the close-up at the map's scale, so that both have the same detail.
-    const auto tryFrom = [&](const cv::Mat& small, cv::Matx33d toMap) {
-        for (int round = 0; round < 2; ++round) {
-            if (!refit(compare(fullMap, small, toMap, half, reach), map.size(), side, toMap)) return;
+    const auto tryFrom = [&](cv::Matx33d toMap) {
+        Level l = levelAt(side / 2, toMap);
+        Places places;
+        const auto everywhere = [&](int reach) { forCells([&](int cell) { places[cell] = compare(l, size, cell, Lean{}, reach); }); };
+        for (const int reach : {10, 6}) {
+            everywhere(reach);
+            if (!refit(places, size, l.shotToMap)) return;
         }
-        if (!plausible(toMap, small.size(), map.size())) return;
+        toMap = l.shotToMap * between(l.shot, shot).inv();
+        if (!plausible(toMap, shot.size(), size)) return;
+        everywhere(3);
+        // Cells off by themselves may have matched other words.
+        for (Place& p : places) if (p.state == Place::SAME && cv::norm(p.offset) > 2 * tolerance) p.state = Place::DIFFERENT;
+        follow(l, size, places);
+
+        // To the fraction of a pixel, at full size.
+        l = levelAt(side, toMap);
+        Places rough = places;
+        forCells([&](int cell) {
+            if (rough[cell].state == Place::SAME) places[cell] = compare(l, size, cell, leanAt(rough, cell, 2, 1, size, true), 3);
+        });
+        // Paper bends smoothly and folds without a gap: a cell far off its surroundings was measured wrong.
+        rough = places;
+        forCells([&](int cell) {
+            if (rough[cell].state != Place::SAME) return;
+            const Lean lean = leanAt(rough, cell, 2, 1, size, false);
+            if (lean.from < 2 || cv::norm(rough[cell].offset - lean.offset) > tolerance) places[cell].state = Place::DIFFERENT;
+        });
+
+        // Everything with print on it, where it will be merged: the edges of bars and pictures, which
+        // can't be followed by themselves, are put right across, and what still doesn't fit is left out.
+        rough = places;
+        forCells([&](int cell) {
+            const Place& p = rough[cell];
+            if (p.state == Place::SAME || p.state == Place::OUTSIDE || p.state == Place::EDGE) return;
+            const Lean lean = leanAt(rough, cell, 2, 0.8, size, false);
+            if (lean.from >= 2) places[cell] = compare(l, size, cell, lean, 5);
+            if (places[cell].state == Place::SAME && cv::norm(places[cell].offset - lean.offset) > tolerance) places[cell].state = Place::DIFFERENT;
+        });
+
         ShotMatch m;
-        std::vector<Place> places = compare(fullMap, small, toMap, half, reach);
-        smoothOffsets(places, tolerance, m.offsets);
-        int same = 0, other = 0;
         std::vector<double> off, sharp;
-        for (const Place& p : places) {
-            m.cells[p.cell] = p.state == Place::BLANK || p.state == Place::SAME ? COVERED : EXCLUDED;
-            if (p.state == Place::BLANK) continue;
-            ++(p.state == Place::SAME ? same : other);
-            if (p.state != Place::SAME) continue;
-            off.push_back(cv::norm(p.offset));
-            sharp.push_back(p.sharpness);
+        std::vector<cv::Point2f> found;
+        for (int cell = 0; cell < GRID_COLS * GRID_ROWS; ++cell) {
+            if (places[cell].state != Place::SAME) continue;
+            found.push_back(cv::Point2f(static_cast<float>(cell % GRID_COLS), static_cast<float>(cell / GRID_COLS)));
+            off.push_back(cv::norm(places[cell].offset));
+            sharp.push_back(places[cell].sharpness);
         }
-        m.toMap = toMap * between(small, shot).inv();
-        m.magnification = magnificationOf(m.toMap);
-        m.agreement = same + other ? double(same) / (same + other) : 0;
+        const int same = static_cast<int>(found.size());
+        if (same < 24) return;
+        // What differs counts only amid what is the same: around it is the table.
+        std::vector<cv::Point2f> hull;
+        cv::convexHull(found, hull);
+        int other = 0;
+        int anywhere = 0;
+        for (int cell = 0; cell < GRID_COLS * GRID_ROWS; ++cell) {
+            const cv::Point2f at(static_cast<float>(cell % GRID_COLS), static_cast<float>(cell / GRID_COLS));
+            const Place& p = places[cell];
+            if (p.state == Place::DIFFERENT || p.state == Place::COVERED_UP) {
+                ++anywhere;
+                if (cv::pointPolygonTest(hull, at, false) > 0) ++other;
+            }
+            // Near print that was found, the offset is known well enough; blank paper needs none.
+            const Lean near = leanAt(places, cell, 2, 0.8, size, true);
+            const Lean lean = near.from >= 3 ? near : leanAt(places, cell, 6, 3, size, true);
+            if (p.state == Place::SAME || p.line) {
+                m.offsets[cell] = cv::Point2f(p.offset);
+                m.cells[cell] = COVERED;
+                continue;
+            }
+            m.offsets[cell] = cv::Point2f(near.from >= 3 || lean.from >= 8 ? lean.offset : cv::Point2d());
+            const bool known = (p.state == Place::BLANK && lean.from >= 3) || (p.state == Place::EDGE && near.from >= 3);
+            m.cells[cell] = known ? COVERED : p.state == Place::OUTSIDE ? UNCOVERED : EXCLUDED;
+        }
+        dropStrays(m, 2 * tolerance);
+        m.toMap = toMap;
+        m.magnification = magnificationOf(toMap);
+        m.agreement = double(same) / (same + other);
         m.residual = median(off);
         // Blur makes everything a little less alike; being refused anyway, it only needs the right hint.
         const bool blurred = median(sharp) < 0.6;
-        if (same < 8 || m.agreement < (blurred ? 0.65 : AGREEMENT) || m.agreement <= best.agreement) return;
+        if (m.agreement < (blurred ? 0.65 : AGREEMENT) || (best.agreement > 0 && same - anywhere <= bestBalance)) return;
         m.verdict = m.magnification < 1.15 ? TOO_FAR : blurred ? BLURRED : MATCHED;
         best = m;
+        bestBalance = same - anywhere;
+        bestShare = double(same) / (same + anywhere);
     };
 
     // The second size is for close-ups from very near, whose letters are huge in the first.
     for (const double shotSide : {1500.0, 800.0}) {
-        const cv::Mat shotGray = evened(grayAt(shot, shotSide));
+        const cv::Mat shotGray = evened(grayAt(fullShot, shotSide));
         coarseMatches(mapFeatures, shotGray, mapGray.size(), [&](const cv::Matx33d& h) {
             const cv::Matx33d toMap = between(mapGray, map) * h * between(shotGray, shot).inv();
-            const cv::Mat small = grayAt(shot, longSide(shot) * std::min(1.0, 1 / magnificationOf(toMap)));
-            const cv::Mat tiny = evened(grayAt(small, longSide(small) * longSide(slideMap) / side));
+            const cv::Mat tiny = evened(grayAt(fullShot, longSide(shot) * longSide(slideMap) / side * std::min(1.0, 1 / magnificationOf(toMap))));
             cv::Matx33d slid = between(slideMap, map).inv() * toMap * between(tiny, shot);
-            if (slideIntoPlace(slideMap, tiny, slid)) tryFrom(small, between(slideMap, map) * slid * between(tiny, small).inv());
-            if (best.agreement < SURE) tryFrom(small, toMap * between(small, shot));
-            return best.agreement >= SURE;
+            if (slideIntoPlace(slideMap, tiny, slid)) tryFrom(between(slideMap, map) * slid * between(tiny, shot).inv());
+            if (bestShare < SURE) tryFrom(toMap);
+            return bestShare >= SURE;
         });
         if (best.agreement > 0) return best;
     }
@@ -426,26 +623,36 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
     const cv::Rect box = cv::boundingRect(std::vector<cv::Point2f>(q.begin(), q.end())) & cv::Rect(0, 0, canvas.cols, canvas.rows);
     if (box.empty()) return;
 
-    // Light: the map's brightness and tint over the close-up's, both blurred over the same area.
-    const double lightScale = std::min(1.0, 320 / longSide(map));
+    // Light and color: the map's over the close-up's, both averaged over the same few millimeters of
+    // print. Lined up with the offsets, or a colored bar would be compared with the paper next to it.
+    const double lightScale = std::min(1.0, 640 / longSide(map));
+    const cv::Mat shifts(GRID_ROWS, GRID_COLS, CV_32FC2, const_cast<cv::Point2f*>(match.offsets.data()));
     cv::Mat mapLight, shotLight, inside;
     cv::resize(map, mapLight, cv::Size(), lightScale, lightScale, cv::INTER_AREA);
-    const cv::Matx33d toLight = resized(double(mapLight.cols) / map.cols, double(mapLight.rows) / map.rows).inv() * toMap;
     {
-        const double s = std::min(1.0, 1.2 * std::sqrt(std::abs(areaOf(outline(toLight, shot.size()))) / shot.total()));
-        cv::Mat tiny;
+        const cv::Matx33d lightToMap = resized(double(mapLight.cols) / map.cols, double(mapLight.rows) / map.rows);
+        const double s = std::min(1.0, lightScale / match.magnification * longSide(shotFull) / longSide(shot));
+        cv::Mat tiny, from, at(mapLight.size(), CV_32FC2);
         cv::resize(shot, tiny, cv::Size(), s, s, cv::INTER_AREA);
-        const cv::Matx33d m = toLight * resized(double(tiny.cols) / shot.cols, double(tiny.rows) / shot.rows);
-        cv::warpPerspective(tiny, shotLight, m, mapLight.size(), cv::INTER_LINEAR);
-        cv::warpPerspective(cv::Mat(tiny.size(), CV_8U, cv::Scalar(255)), inside, m, mapLight.size(), cv::INTER_LINEAR);
-        inside = inside == 255;
+        const cv::Matx33d back = (toMap * resized(double(tiny.cols) / shot.cols, double(tiny.rows) / shot.rows)).inv();
+        cv::resize(shifts, from, mapLight.size(), 0, 0, cv::INTER_LINEAR);
+        inside.create(mapLight.size(), CV_8U);
+        for (int y = 0; y < at.rows; ++y) {
+            for (int x = 0; x < at.cols; ++x) {
+                const cv::Point2f o = from.at<cv::Point2f>(y, x);
+                const cv::Point2d p = apply(back, apply(lightToMap, {double(x), double(y)}) + cv::Point2d(o));
+                at.at<cv::Point2f>(y, x) = p;
+                inside.at<uchar>(y, x) = p.x >= 0 && p.y >= 0 && p.x <= tiny.cols - 1 && p.y <= tiny.rows - 1 ? 255 : 0;
+            }
+        }
+        cv::remap(tiny, shotLight, at, cv::noArray(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
     }
     // Places that differ (a finger in the close-up) say nothing about the light.
     const cv::Mat cells(GRID_ROWS, GRID_COLS, CV_8U, const_cast<unsigned char*>(match.cells.data()));
     cv::Mat dropped;
     cv::resize(cells == EXCLUDED, dropped, mapLight.size(), 0, 0, cv::INTER_NEAREST);
     inside.setTo(0, dropped);
-    cv::Mat gain;
+    cv::Mat gain, unlike;
     {
         cv::Mat a, b, weight;
         mapLight.convertTo(a, CV_32F);
@@ -453,10 +660,21 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
         inside.convertTo(weight, CV_32F, 1 / 255.0);
         a.setTo(cv::Scalar::all(0), inside == 0);
         b.setTo(cv::Scalar::all(0), inside == 0);
-        const double sigma = 4;
-        cv::GaussianBlur(a, a, {}, sigma);
-        cv::GaussianBlur(b, b, {}, sigma);
-        cv::GaussianBlur(weight, weight, {}, sigma);
+        // Where little can be compared, next to parts left out, the light from farther away counts.
+        const auto spread = [](cv::Mat& m) {
+            cv::Mat sum, wide, small;
+            cv::GaussianBlur(m, sum, {}, 2.5);
+            cv::GaussianBlur(m, wide, {}, 10);
+            sum += 0.03 * wide;
+            cv::resize(m, small, cv::Size(), 0.125, 0.125, cv::INTER_AREA);
+            cv::GaussianBlur(small, small, {}, 8);
+            cv::resize(small, wide, m.size(), 0, 0, cv::INTER_LINEAR);
+            sum += 0.001 * wide;
+            m = sum;
+        };
+        spread(a);
+        spread(b);
+        spread(weight);
         gain.create(a.size(), CV_32FC3);
         for (int y = 0; y < a.rows; ++y) {
             const auto *pa = a.ptr<cv::Vec4f>(y), *pb = b.ptr<cv::Vec4f>(y);
@@ -464,22 +682,41 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
             auto* g = gain.ptr<cv::Vec3f>(y);
             for (int x = 0; x < a.cols; ++x) {
                 for (int c = 0; c < 3; ++c) {
-                    g[x][c] = w[x] < 0.02f ? 1.f : std::clamp((pa[x][c] + 2 * w[x]) / (pb[x][c] + 2 * w[x]), 0.25f, 4.f);
+                    g[x][c] = w[x] < 1e-7f ? 1.f : std::clamp((pa[x][c] + 2 * w[x]) / (pb[x][c] + 2 * w[x]), 0.25f, 4.f);
                 }
             }
         }
+        // What light doesn't explain: a reflection on glossy paper that burnt out the print, or
+        // print that is somewhere else after all.
+        unlike = cv::Mat::zeros(a.size(), CV_32F);
+        for (int y = 0; y < a.rows; ++y) {
+            const auto *pa = mapLight.ptr<cv::Vec4b>(y), *pb = shotLight.ptr<cv::Vec4b>(y);
+            const auto* g = gain.ptr<cv::Vec3f>(y);
+            const uchar* in = inside.ptr(y);
+            for (int x = 0; x < a.cols; ++x) {
+                if (!in[x]) continue;
+                float most = 0;
+                for (int c = 0; c < 3; ++c) most = std::max(most, std::abs(std::min(255.f, pb[x][c] * g[x][c]) - pa[x][c]));
+                unlike.at<float>(y, x) = most;
+            }
+        }
+        cv::GaussianBlur(unlike, unlike, {}, 2);
+        unlike = (unlike - 14) / 10;
+        cv::min(cv::max(unlike, 0), 1, unlike);
     }
 
     // Score on the coarse grid: closer shots win, and of two alike the one whose edge is farther.
     cv::Mat drop;
     {
-        cv::Mat excluded = cells == EXCLUDED, soft;
+        cv::Mat excluded = cells != COVERED, soft;
         excluded.convertTo(soft, CV_32F, 1 / 255.0);
         cv::resize(soft, drop, best_.size(), 0, 0, cv::INTER_LINEAR);
+        cv::resize(unlike, soft, best_.size(), 0, 0, cv::INTER_LINEAR);
+        cv::max(drop, soft, drop);
     }
     cv::Mat score(best_.size(), CV_32F), where(best_.size(), CV_32FC2);
     cv::Mat offsets;
-    cv::resize(cv::Mat(GRID_ROWS, GRID_COLS, CV_32FC2, const_cast<cv::Point2f*>(match.offsets.data())), offsets, best_.size(), 0, 0, cv::INTER_LINEAR);
+    cv::resize(shifts, offsets, best_.size(), 0, 0, cv::INTER_LINEAR);
     const double halfShort = std::min(shot.cols, shot.rows) / 2.0;
     const double edge = 1.5 * COARSE / halfShort;
     for (int y = 0; y < score.rows; ++y) {
@@ -491,13 +728,15 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
             where.at<cv::Point2f>(y, x) = p;
             const double border = std::min({p.x, p.y, shot.cols - 1 - p.x, shot.rows - 1 - p.y}) / halfShort - edge;
             const double ramp = std::min(1.0, border / 0.1);  // negative outside
-            s[x] = static_cast<float>(ramp * match.magnification * (0.7 + 0.3 * std::max(0.0, border)) * (1 - 2 * d[x]));
+            // Outside it stays negative, left out or not: there are only smeared edge pixels.
+            const double wanted = ramp > 0 ? 1 - 2 * d[x] : 1;
+            s[x] = static_cast<float>(ramp * match.magnification * (0.7 + 0.3 * std::max(0.0, border)) * wanted);
         }
     }
 
     // Strips overlap by [pad] rows, so that the soft seams don't show where they meet.
     const int pad = 6;
-    for (int top = box.y; top < box.y + box.height; top += STRIP) {
+    const auto lay = [&](int top) {
         const int bottom = std::min(top + STRIP, box.y + box.height);
         const int from = std::max(0, top - pad), to = std::min(canvas.rows, bottom + pad);
         const cv::Rect area(box.x, from, box.width, to - from);
@@ -507,7 +746,7 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
         cv::warpAffine(score, ours, coarse, area.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
         cv::warpAffine(best_, theirs, coarse, area.size(), cv::INTER_LINEAR | cv::WARP_INVERSE_MAP, cv::BORDER_REPLICATE);
         mask = ours > theirs;
-        if (!cv::countNonZero(mask)) continue;
+        if (!cv::countNonZero(mask)) return;
         cv::blur(mask, mask, {5, 5});
 
         cv::Mat laid, light, from8;
@@ -527,7 +766,11 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
                 for (int c = 0; c < 3; ++c) out[x][c] = cv::saturate_cast<uchar>(out[x][c] * (1 - k) + s[x][c] * l[x][c] * k);
             }
         }
-    }
+    };
+    const int strips = (box.height + STRIP - 1) / STRIP;
+    cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range& some) {
+        for (int i = some.start; i < some.end; ++i) lay(box.y + i * STRIP);
+    }, AT_ONCE);
     sources_.setTo(++added_, score > best_);
     cv::max(best_, score, best_);
 }
