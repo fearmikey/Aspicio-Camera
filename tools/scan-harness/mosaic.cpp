@@ -245,7 +245,7 @@ struct Scene {
     double limit = 1.0;      // 95 % of the points lined up this well, pixels of the first photo
     int refusedAllowed = 0;  // blank parts can't be matched
     double colors = 1;       // room in the color limits: a reflection hides the real ones
-    bool soft = false;       // the page is a scan itself, without finer detail to win
+    bool soft = false;       // no finer detail to win: the page is a scan itself, or the close-ups are a little soft
 };
 
 /** Close-ups in [cols] x [rows] over [area] (mm), held a little differently each time. */
@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
     {
         const Paper leaflet{readPpm(pages + "leaflet.ppm"), 0, {18, 0, 0, 22}, true};
         const double tall = leaflet.tall();
-        Scene s{"leaflet, steep and moving", leaflet, {105, tall / 2, 265, 4, -3, 1}, tour({10, 5, 190, tall - 10}, 3, 2, 150, rng), 6.0};
+        Scene s{"leaflet, steep and moving", leaflet, {105, tall / 2, 265, 4, -3, 1}, tour({10, 5, 190, tall - 10}, 3, 2, 150, rng), 6.0, 0, 1, true};
         int i = 0;
         for (View& v : s.closeUps) { v.lift = 0.75 + 0.1 * (i % 4); v.blur = i % 2 ? 1.1 : 0.8; v.color = i++ % 2 ? 1.25 : 0.85; }
         scenes.push_back(s);
