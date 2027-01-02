@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Improved
 
+- All text in the app now comes from resource files, so it can be translated. Counts are written correctly too ("1 frame" instead of "1 frames"). Nothing else looks different. (#117)
 - Video: with Stabilization "Standard", the viewfinder is now steadied a little too when the app's own stabilizer records (1080p at 30 fps). It takes out quick shake and still follows your movements. The picture isn't cropped any more than before, and the saved video doesn't change.
 - Timer: the shutter shows a stop square while the timer counts down, as a tap on it cancels the timer.
 - Square (1:1): the viewfinder sits in the middle, where the 4:3 one is, instead of right under the top bar.

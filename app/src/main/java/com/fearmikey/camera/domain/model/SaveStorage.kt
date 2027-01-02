@@ -1,8 +1,8 @@
 package com.fearmikey.camera.domain.model
 
 /** Where the save folders are (Settings > General > Save to). Persisted by name (string key save_storage). */
-enum class SaveStorage(val label: String) {
-    PHONE("Phone"), SD_CARD("SD card");
+enum class SaveStorage {
+    PHONE, SD_CARD;
 
     companion object {
         fun fromStored(stored: String?): SaveStorage = entries.firstOrNull { it.name == stored } ?: PHONE
@@ -35,16 +35,8 @@ data class SdCard(val volume: String, val writable: Boolean, val freeBytes: Long
     }
 }
 
-/** A recording reached [SdCard.videoSizeLimit] and stopped by itself; it is saved. */
-class VideoSizeLimitException : Exception("Stopped: the SD card can't take a longer video. It is saved")
-
-/** Why a file goes to the phone although the SD card is chosen; [message] is shown in the viewfinder. */
-enum class CardProblem(val message: String) {
-    MISSING("No SD card. Saving to the phone"),
-    READ_ONLY("The SD card is read-only. Saving to the phone"),
-    FULL("The SD card is full. Saving to the phone"),
-    FAILED("Couldn't write to the SD card. Saving to the phone"),
-}
+/** Why a file goes to the phone although the SD card is chosen; the viewfinder says so. */
+enum class CardProblem { MISSING, READ_ONLY, FULL, FAILED }
 
 /** Where one new file goes: the [card], or the phone (null), because of a [problem] or by choice. */
 data class SaveTarget(val card: SdCard?, val problem: CardProblem? = null) {

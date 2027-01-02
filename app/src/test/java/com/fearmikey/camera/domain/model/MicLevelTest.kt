@@ -2,8 +2,6 @@ package com.fearmikey.camera.domain.model
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -216,13 +214,7 @@ class MicLevelTest {
     }
 
     @Test
-    fun labelsAndHints() {
-        assertEquals("+10 dB", MicLevel.label(10))
-        assertEquals("0 dB", MicLevel.label(0))
-        assertEquals("\u221215 dB", MicLevel.label(-15))
-        assertNotNull(MicLevel.hint(1))
-        assertNull(MicLevel.hint(0))
-        assertNull(MicLevel.hint(-5))
+    fun clamped() {
         assertEquals(20, MicLevel.clamp(99))
         assertEquals(-15, MicLevel.clamp(-99))
     }

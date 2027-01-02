@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Short messages, errors and notifications -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="card_missing">No SD card. Saving to the phone</string>
+    <string name="card_read_only">The SD card is read-only. Saving to the phone</string>
+    <string name="card_full">The SD card is full. Saving to the phone</string>
+    <string name="card_failed">Couldn\'t write to the SD card. Saving to the phone</string>
+    <string name="problem_no_camera">No camera found</string>
+    <string name="problem_camera_not_opened">Camera open error: %1$d</string>
+    <string name="slow_motion_not_on_front">Slow motion isn\'t available on the front camera</string>
+    <string name="problem_slow_motion_unsupported">This device does not support high-speed video</string>
+    <string name="problem_video_not_created">Unable to create video entry</string>
+    <string name="problem_video_empty">No video saved: the camera sent no picture</string>
+    <string name="problem_video_too_short">Video too short</string>
+    <string name="problem_video_not_saved">The video could not be saved</string>
+    <string name="problem_video_size_limit">Stopped: the SD card can\'t take a longer video. It is saved</string>
+    <string name="problem_recording_failed_code">Recording failed (%1$d)</string>
+    <string name="problem_astro_camera_taken">The camera was taken by another app or the screen turned off</string>
+    <string name="problem_astro_camera_error">Camera error %1$d</string>
+    <string name="problem_astro_formats_refused">The camera refused the RAW/JPEG session</string>
+    <string name="problem_astro_long_exposure_refused">This camera doesn\'t accept Qualcomm long exposures</string>
+    <string name="problem_astro_frames_failed" tools:ignore="PluralsCandidate">The camera failed %1$d frames in a row (reason %2$d)</string>
+    <string name="problem_astro_frame_missing" tools:ignore="PluralsCandidate">Frame %1$d never arrived</string>
+    <string name="problem_astro_frame_not_saved">Couldn\'t save frame %1$d. Is the storage full?</string>
+    <string name="problem_panorama_too_short">Pan further to capture a panorama</string>
+    <string name="notification_channel_finishing">Finishing photos</string>
+    <string name="notification_finishing">Finishing photo</string>
+    <string name="whats_new_title">What\'s new in Aspicio Camera %1$s</string>
+    <string name="whats_new_channel_description">What changed, once after each update</string>
+    <string name="whats_new_fallback">Tap to see what changed</string>
+    <string name="no_app_to_open_url">No app found to open %1$s</string>
+    <string name="front_no_hdr_raw">HDR and RAW aren\'t available on the front camera</string>
+    <string name="front_no_hdr">HDR isn\'t available on the front camera</string>
+    <string name="front_no_raw">RAW isn\'t available on the front camera</string>
+    <string name="astro_stopped">Stopped: %1$s. %2$s</string>
+    <string name="astro_failed">Astro session failed</string>
+    <string name="capture_failed_shots_kept">Capture failed. Your other shots are kept</string>
+    <string name="capture_failed">Capture failed</string>
+    <string name="panorama_stitching">Stitching panorama…</string>
+    <string name="panorama_failed">Stitching failed</string>
+    <string name="recording_failed">Recording failed</string>
+    <string name="manual_controls_not_in_mode">Manual controls aren\'t available in %1$s</string>
+    <plurals name="astro_saved_in">
+        <item quantity="one">%1$d frame saved in %2$s</item>
+        <item quantity="other">%1$d frames saved in %2$s</item>
+    </plurals>
+    <!-- The plural follows the second number -->
+    <plurals name="scan_not_merged">
+        <item quantity="one">%1$d of %2$d close-up couldn\'t be merged</item>
+        <item quantity="other">%1$d of %2$d close-ups couldn\'t be merged</item>
+    </plurals>
+    <plurals name="burst_partly_saved">
+        <item quantity="one">%1$d photo saved, %2$d failed</item>
+        <item quantity="other">%1$d photos saved, %2$d failed</item>
+    </plurals>
+    <string name="no_raw_here">The camera gave no RAW here. Saved as JPEG only</string>
+    <string name="no_code_found">No QR code or barcode found</string>
+    <string name="slow_motion_unsupported">This device does not support slow motion</string>
+    <string name="camera_not_ready">Camera not ready yet</string>
+    <string name="no_manual_exposure">This camera doesn\'t allow manual exposure</string>
+    <string name="scan_check_corners">Not sure about the page. Check the corners</string>
+    <string name="scan_no_document">No document found. Drag the corners into place</string>
+    <string name="scan_no_memory_multi">This phone doesn\'t have enough memory for Multi-shot</string>
+    <string name="scan_full">That\'s the most shots one scan can have. Tap Done</string>
+    <string name="scan_placing">Placing the close-up…</string>
+    <string name="scan_no_memory">Not enough memory for this scan</string>
+    <string name="scan_move_closer">Now move closer and photograph each part</string>
+    <string name="scan_added">Added. Take the next part, or tap Done</string>
+    <string name="scan_removed">Last shot removed</string>
+    <string name="scan_merge_failed">Couldn\'t merge the shots. This is the first photo</string>
+    <string name="scan_process_failed">Couldn\'t process the scan</string>
+    <string name="scan_saved">Scan saved</string>
+    <string name="scan_save_failed">Couldn\'t save the scan</string>
+    <string name="panorama_still_stitching">Still stitching the last panorama</string>
+    <string name="panorama_unavailable">Panorama unavailable</string>
+    <string name="panorama_saved">Panorama saved</string>
+    <string name="snapshot_unavailable">Snapshot not available</string>
+    <string name="burst_failed">Burst failed</string>
+    <string name="manual_controls_turn_off_hdr">Turn off HDR to use manual controls</string>
+</resources>

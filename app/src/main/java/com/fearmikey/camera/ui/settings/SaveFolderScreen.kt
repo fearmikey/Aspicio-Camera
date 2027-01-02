@@ -19,11 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.SettingsGroup
 import com.fearmikey.camera.SettingsItem
 import com.fearmikey.camera.domain.model.MediaKind
@@ -31,12 +34,14 @@ import com.fearmikey.camera.domain.model.SaveFolder
 import com.fearmikey.camera.domain.model.SaveFolders
 import com.fearmikey.camera.domain.model.SaveParent
 import com.fearmikey.camera.ui.theme.CameraAppTheme
+import com.fearmikey.camera.ui.util.labelRes
 
 /** The Save folder row's text: the default folder and how many types go elsewhere. */
-fun saveFoldersSummary(folders: SaveFolders): String = folders.main.relativePath + when (val own = folders.own.size) {
-    0 -> ""
-    1 -> " · 1 type in its own folder"
-    else -> " · $own types in their own folders"
+@Composable
+fun saveFoldersSummary(folders: SaveFolders): String {
+    val main = folders.main.relativePath
+    val own = folders.own.size
+    return if (own == 0) main else pluralStringResource(R.plurals.save_folder_own, own, main, own)
 }
 
 /** The page open in [SaveFolderScreen] for the default folder; a type's page is its [MediaKind] name. */
@@ -61,26 +66,26 @@ fun SaveFolderScreen(
     val kind = MediaKind.withOwnFolder.firstOrNull { it.name == page }
     when {
         page == DEFAULT_PAGE -> FolderPage(
-            title = "Default folder",
-            note = "For photos, and for every type that has no folder of its own.",
+            title = stringResource(R.string.default_folder),
+            note = stringResource(R.string.default_folder_note),
             folders = folders, current = folders.main, offerDefault = false,
             onSelect = { folder -> folder?.let(onDefault); close() }, onBack = close,
         )
         kind != null -> FolderPage(
-            title = "${kind.label} folder", note = kindNote(kind),
+            title = stringResource(R.string.kind_folder, stringResource(kind.mode.labelRes)), note = kindNote(kind),
             folders = folders, current = folders.own[kind], offerDefault = true,
             onSelect = { onKind(kind, it); close() }, onBack = close,
         )
-        else -> SettingsPage("Save folder", onBack, listScroll) {
-            SettingsGroup("Photos and everything else") {
-                SettingsItem(Icons.Outlined.Folder, "Default folder", folders.main.relativePath, onClick = { page = DEFAULT_PAGE })
+        else -> SettingsPage(stringResource(R.string.save_folder), onBack, listScroll) {
+            SettingsGroup(stringResource(R.string.folders_photos)) {
+                SettingsItem(Icons.Outlined.Folder, stringResource(R.string.default_folder), folders.main.relativePath, onClick = { page = DEFAULT_PAGE })
             }
-            SettingsGroup("Use a different folder for") {
+            SettingsGroup(stringResource(R.string.folders_different)) {
                 MediaKind.withOwnFolder.forEach { entry ->
-                    SettingsItem(kindIcon(entry), entry.label, folders.own[entry]?.relativePath ?: "Default folder", onClick = { page = entry.name })
+                    SettingsItem(kindIcon(entry), stringResource(entry.mode.labelRes), folders.own[entry]?.relativePath ?: stringResource(R.string.default_folder), onClick = { page = entry.name })
                 }
             }
-            PageNote("Changes apply to new photos and videos. The ones you already have are not moved. Astro always saves to DCIM/Astro.")
+            PageNote(stringResource(R.string.folders_note))
         }
     }
 }
@@ -111,7 +116,7 @@ private fun FolderPage(
         SettingsCard {
             Column(Modifier.selectableGroup()) {
                 if (offerDefault) {
-                    FolderChoice("Default folder", "Now ${folders.main.relativePath}", selected = current == null) { onSelect(null) }
+                    FolderChoice(stringResource(R.string.default_folder), stringResource(R.string.folder_now, folders.main.relativePath), selected = current == null) { onSelect(null) }
                 }
                 folders.choices.forEach { folder ->
                     FolderChoice(folder.relativePath, presetNote(folder), selected = current == folder) { onSelect(folder) }
@@ -119,7 +124,7 @@ private fun FolderPage(
             }
         }
         Spacer(Modifier.height(12.dp))
-        SettingsCard { SettingsItem(Icons.Outlined.CreateNewFolder, "New folder", "Choose a name of your own", onClick = { adding = true }) }
+        SettingsCard { SettingsItem(Icons.Outlined.CreateNewFolder, stringResource(R.string.new_folder), stringResource(R.string.new_folder_note), onClick = { adding = true }) }
     }
 }
 
@@ -140,21 +145,21 @@ private fun NewFolderPage(onCreate: (SaveFolder) -> Unit, onBack: () -> Unit) {
         Unit
     }
 
-    SettingsPage("New folder", onBack, rememberScrollState()) {
+    SettingsPage(stringResource(R.string.new_folder), onBack, rememberScrollState()) {
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("Folder name") },
+            label = { Text(stringResource(R.string.folder_name)) },
             singleLine = true,
             isError = problem != null,
-            supportingText = { Text(problem?.message ?: "Saves to ${parent.directory}/${name.trim().ifEmpty { "…" }}") },
+            supportingText = { Text(problem?.text ?: stringResource(R.string.folder_saves_to, "${parent.directory}/${name.trim().ifEmpty { "…" }}")) },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { save() }),
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Inside", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.folder_inside), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
                 // Pictures first: it is the usual place for an app's own folder.
@@ -167,21 +172,33 @@ private fun NewFolderPage(onCreate: (SaveFolder) -> Unit, onBack: () -> Unit) {
                 }
             }
         }
-        Button(onClick = save, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Use this folder") }
+        Button(onClick = save, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(stringResource(R.string.folder_use)) }
     }
 }
 
+private val SaveFolder.NameProblem.text: String
+    @Composable get() = when (this) {
+        SaveFolder.NameProblem.EMPTY -> stringResource(R.string.folder_name_empty)
+        SaveFolder.NameProblem.SLASH -> stringResource(R.string.folder_name_slash)
+        SaveFolder.NameProblem.DOT -> stringResource(R.string.folder_name_dot)
+        SaveFolder.NameProblem.CHARACTER -> stringResource(R.string.folder_name_character)
+        SaveFolder.NameProblem.TOO_LONG ->
+            pluralStringResource(R.plurals.folder_name_too_long, SaveFolder.MAX_NAME_LENGTH, SaveFolder.MAX_NAME_LENGTH)
+    }
+
 /** What the folder of [kind] is for, where the mode's name doesn't say it all. */
+@Composable
 private fun kindNote(kind: MediaKind): String = when (kind) {
-    MediaKind.NIGHT -> "For Night photos, also those Photo mode takes with Auto Night."
-    MediaKind.PORTRAIT -> "For portraits, with the originals if you keep them."
-    MediaKind.VIDEO -> "For videos. Photos taken while recording go to the default folder."
-    else -> "For everything taken in ${kind.label}."
+    MediaKind.NIGHT -> stringResource(R.string.folder_note_night)
+    MediaKind.PORTRAIT -> stringResource(R.string.folder_note_portrait)
+    MediaKind.VIDEO -> stringResource(R.string.folder_note_video)
+    else -> stringResource(R.string.folder_note_mode, stringResource(kind.mode.labelRes))
 }
 
+@Composable
 private fun presetNote(folder: SaveFolder): String? = when (folder) {
-    SaveFolder.CAMERA -> "The usual folder for camera apps"
-    SaveFolder.ASPICIO -> "Apart from other camera apps"
+    SaveFolder.CAMERA -> stringResource(R.string.folder_note_camera)
+    SaveFolder.ASPICIO -> stringResource(R.string.folder_note_aspicio)
     else -> null
 }
 
@@ -212,7 +229,7 @@ private fun SettingsPage(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, scrolledContainerColor = barColor),
             )

@@ -12,16 +12,15 @@ package com.fearmikey.camera.domain.model
 enum class AppIcon(
     /** `android:name` of the alias, relative to the package (keep in step with the manifest). */
     val alias: String,
-    val label: String,
 ) {
-    ORIGINAL(".IconOriginal", "Original"),
-    NIGHT(".IconNight", "Night"),
-    AMBER(".IconAmber", "Amber"),
-    PAPER(".IconPaper", "Paper"),
-    LENS_BARREL(".IconLensBarrel", "Lens barrel"),
-    GLASS_GLOW(".IconGlassGlow", "Glass glow"),
-    COATED(".IconCoated", "Coated"),
-    SOFT(".IconSoft", "Soft");
+    ORIGINAL(".IconOriginal"),
+    NIGHT(".IconNight"),
+    AMBER(".IconAmber"),
+    PAPER(".IconPaper"),
+    LENS_BARREL(".IconLensBarrel"),
+    GLASS_GLOW(".IconGlassGlow"),
+    COATED(".IconCoated"),
+    SOFT(".IconSoft");
 
     /** Whether the manifest declares this alias enabled (the state of a fresh install). */
     val enabledByDefault: Boolean get() = this == DEFAULT

@@ -31,6 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -64,7 +65,7 @@ class WhatsNewActivity : ComponentActivity() {
         try {
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No app found to open ${AppLinks.CHANGELOG}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.no_app_to_open_url, AppLinks.CHANGELOG), Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -77,10 +78,10 @@ fun WhatsNewScreen(versionName: String, notes: String?, onBack: () -> Unit, onFu
         containerColor = barColor,
         topBar = {
             TopAppBar(
-                title = { Text("What's new") },
+                title = { Text(stringResource(R.string.whats_new)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor),
@@ -101,13 +102,13 @@ fun WhatsNewScreen(versionName: String, notes: String?, onBack: () -> Unit, onFu
             ) {
                 Column(Modifier.padding(20.dp)) {
                     Text(
-                        "Aspicio Camera $versionName",
+                        stringResource(R.string.whats_new_version, versionName),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        notes ?: "No release notes are included in this build.",
+                        notes ?: stringResource(R.string.whats_new_no_notes),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -118,7 +119,7 @@ fun WhatsNewScreen(versionName: String, notes: String?, onBack: () -> Unit, onFu
                 onClick = onFullChangelog,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Full changelog (opens in browser)") }
+            ) { Text(stringResource(R.string.whats_new_full_changelog)) }
         }
     }
 }

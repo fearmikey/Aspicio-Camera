@@ -3,14 +3,14 @@ package com.fearmikey.camera.domain.model
 import android.graphics.Bitmap
 
 /** What the user should do next during a panorama sweep (only warnings are shown as text). */
-enum class PanoramaHint(val message: String) {
-    START("Tap shutter and pause briefly on dots"),
-    KEEP_GOING("Pause briefly on the dot"),
-    SLOW_DOWN("Slow down"),
-    TILT_UP("Move the dot into the circle"),
-    TILT_DOWN("Move the dot into the circle"),
-    LOST("Move back slowly"),
-    COMPLETE("Full circle captured"),
+enum class PanoramaHint {
+    START,
+    KEEP_GOING,
+    SLOW_DOWN,
+    TILT_UP,
+    TILT_DOWN,
+    LOST,
+    COMPLETE,
 }
 
 /**

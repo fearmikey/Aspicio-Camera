@@ -16,6 +16,8 @@ import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.ScannedCode
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.geometry.Offset
+import com.fearmikey.camera.ui.util.StatusMessage
+import com.fearmikey.camera.ui.util.UiText
 
 /** Outcome of the autofocus scan a tap or long-press started. */
 enum class FocusStatus {
@@ -94,7 +96,7 @@ data class CameraUiState(
     val isProcessing: Boolean = false,
     /** Photos captured but still being finished in the background (Portrait); the shutter is free. */
     val pendingSaves: Int = 0,
-    val backgroundTaskMessage: String? = null,
+    val backgroundTaskMessage: StatusMessage? = null,
     val isPanoramaCapturing: Boolean = false,
     val timerCountdown: Int? = null,
     /** 0..1 progress of the running multi-frame capture (CaptureEngine.setOnCaptureProgressListener). */
@@ -222,7 +224,7 @@ data class MultiShotUiState(
     val corners: FloatArray?,
     val certain: Boolean,
     val thumbnail: android.graphics.Bitmap,
-    val hint: String,
+    val hint: UiText,
     /** Close-ups merged so far; null while not merging. */
     val merged: Int? = null,
     /** "Discard this scan?" is open. */

@@ -59,16 +59,6 @@ class AstroTest {
     }
 
     @Test
-    fun formatting() {
-        assertEquals("20s", AstroStops.formatShutter(20_000_000_000L))
-        assertEquals("1.5s", AstroStops.formatShutter(1_500_000_000L))
-        assertEquals("1/4s", AstroStops.formatShutter(250_000_000L))
-        assertEquals("2m", AstroStops.formatShutter(120_000_000_000L))
-        assertEquals("1h 05m", AstroStops.formatDuration(65 * 60_000L))
-        assertEquals("∞", AstroStops.formatFocus(0f))
-    }
-
-    @Test
     fun nearestStopIsRatioBased() {
         val stops = listOf(100, 200, 400, 800)
         assertEquals(2, AstroStops.nearestIndex(stops, 300)) // 300 is closer to 400 than 200 in stops
@@ -236,7 +226,6 @@ class AstroTest {
     @Test
     fun astroIsItsOwnPhotoMode() {
         assertTrue(CameraMode.ASTRO in CameraModes.photo)
-        assertEquals("Astro", CameraModes.label(CameraMode.ASTRO))
         val caps = ModeCapabilities.forMode(CameraMode.ASTRO, isFrontCamera = false, prefs = UserPreferences())
         assertEquals(CapturePipeline.ASTRO, caps.pipeline)
         assertTrue(caps.pipeline.usesCamera2)

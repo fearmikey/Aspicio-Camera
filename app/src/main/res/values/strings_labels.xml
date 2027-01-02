@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Names and descriptions of modes and choices (ui/util/Labels.kt) -->
+<resources>
+    <string name="app_icon_original">Original</string>
+    <string name="app_icon_night">Night</string>
+    <string name="app_icon_amber">Amber</string>
+    <string name="app_icon_paper">Paper</string>
+    <string name="app_icon_lens_barrel">Lens barrel</string>
+    <string name="app_icon_glass_glow">Glass glow</string>
+    <string name="app_icon_coated">Coated</string>
+    <string name="app_icon_soft">Soft</string>
+    <string name="mode_photo">Photo</string>
+    <string name="mode_video">Video</string>
+    <string name="mode_night">Night</string>
+    <string name="mode_slow_motion">Slow motion</string>
+    <string name="mode_portrait">Portrait</string>
+    <string name="mode_panorama">Panorama</string>
+    <string name="mode_page_scan">Page Scan</string>
+    <string name="mode_long_exposure">Long exposure</string>
+    <string name="mode_time_lapse">Time lapse</string>
+    <string name="mode_astro">Astro</string>
+    <string name="mic_auto">Automatic</string>
+    <string name="mic_phone">Phone</string>
+    <string name="mic_bluetooth">Bluetooth</string>
+    <string name="mic_auto_description">A USB or wired mic while one is plugged in, otherwise the phone\'s</string>
+    <string name="mic_phone_description">Always the phone\'s own microphones</string>
+    <string name="mic_bluetooth_description">A connected Bluetooth mic or headset. Most record in call quality, and music on them stops while you record</string>
+    <string name="mic_status_bluetooth">Bluetooth · connected</string>
+    <string name="mic_status_bluetooth_missing_wired">Bluetooth · not connected, using the plugged-in mic</string>
+    <string name="mic_status_bluetooth_missing_phone">Bluetooth · not connected, using the phone\'s</string>
+    <string name="mic_status_auto_wired">Automatic · using the plugged-in mic</string>
+    <string name="mic_status_auto_phone">Automatic · using the phone\'s. Choose Bluetooth to use the connected Bluetooth mic</string>
+    <string name="scan_shots_single">Single</string>
+    <string name="scan_shots_multi">Multi-shot</string>
+    <string name="option_on">On</string>
+    <string name="option_off">Off</string>
+    <string name="focus_light_with_flash">With flash</string>
+    <string name="focus_light_always">Always</string>
+    <string name="focus_light_off_description">The light never comes on to focus</string>
+    <string name="focus_light_with_flash_description">When the flash is set to Auto flash or On</string>
+    <string name="focus_light_always_description">Whatever the flash is set to</string>
+    <string name="storage_phone">Phone</string>
+    <string name="storage_sd_card">SD card</string>
+    <string name="option_auto">Auto</string>
+    <string name="scan_filter_grayscale">Grayscale</string>
+    <string name="scan_filter_black_white">B&amp;W</string>
+    <string name="scan_filter_original">Original</string>
+    <string name="code_format_ean_13" translatable="false">EAN-13</string>
+    <string name="code_format_ean_8" translatable="false">EAN-8</string>
+    <string name="code_format_upc_a" translatable="false">UPC-A</string>
+    <string name="code_format_upc_e" translatable="false">UPC-E</string>
+    <string name="code_format_qr">QR code</string>
+    <string name="code_format_barcode">Barcode</string>
+    <string name="wifi_security_open">Open</string>
+    <string name="wifi_security_enterprise">Enterprise</string>
+    <string name="wifi_security_wep" translatable="false">WEP</string>
+    <string name="wifi_security_wpa" translatable="false">WPA/WPA2</string>
+    <string name="wifi_security_wpa3" translatable="false">WPA3</string>
+    <string name="frame_rate_30">30 fps</string>
+    <string name="frame_rate_60">60 fps</string>
+    <string name="stabilization_standard">Standard</string>
+    <string name="stabilization_strong">Strong</string>
+    <string name="stabilization_off_description">No stabilization: the widest view, every movement shows</string>
+    <string name="stabilization_standard_description">Follows your movements smoothly, also when you pan while zoomed in. The viewfinder can look shakier than the video</string>
+    <string name="stabilization_strong_description">The camera\'s strongest stabilization: smoothest, but crops more and can lag behind quick pans</string>
+    <string name="volume_key_shutter">Shutter</string>
+    <string name="volume_key_zoom">Zoom</string>
+    <string name="volume_key_volume">Volume</string>
+    <string name="light_auto_night">Auto Night</string>
+    <string name="light_auto_flash">Auto flash</string>
+    <string name="light_torch">Torch</string>
+    <string name="resolution_12mp">12 MP (binned)</string>
+    <string name="resolution_full">Full resolution</string>
+    <string name="format_jpeg" translatable="false">JPEG</string>
+    <string name="format_raw_jpeg" translatable="false">RAW + JPEG</string>
+    <string name="grid_3x3" translatable="false">3 x 3</string>
+    <string name="grid_4x4" translatable="false">4 x 4</string>
+    <string name="grid_off">No grid</string>
+    <string name="grid_golden_ratio">Golden ratio</string>
+    <string name="video_codec_h264" translatable="false">H.264</string>
+    <string name="video_codec_hevc" translatable="false">H.265 (HEVC)</string>
+    <string name="video_codec_av1" translatable="false">AV1</string>
+    <string name="audio_codec_aac" translatable="false">AAC</string>
+    <string name="audio_codec_opus" translatable="false">Opus</string>
+    <string name="video_codec_h264_description">Bigger files that play everywhere</string>
+    <string name="video_codec_hevc_description" formatted="false">About 40% smaller files at the same quality; some older players and editors can\'t open them. Phones without H.265 hardware record H.264 instead</string>
+    <string name="video_codec_av1_description">Open, royalty-free format with the smallest files; many older players and editors can\'t open it</string>
+    <string name="audio_codec_aac_description">Plays everywhere</string>
+    <string name="audio_codec_opus_description">Open, royalty-free format; some players and editors open the video without sound. Extra lenses that are separate cameras keep AAC</string>
+    <string name="detail_fast">Fast</string>
+    <string name="detail_balanced">Balanced</string>
+    <string name="detail_max">Max detail</string>
+</resources>

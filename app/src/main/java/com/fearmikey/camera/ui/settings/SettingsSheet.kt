@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -31,9 +33,13 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.*
 import com.fearmikey.camera.ui.camera.TextBadge
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
+import com.fearmikey.camera.ui.util.decibelText
+import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.text
 
 /** Translucent near-black sheet: the viewfinder stays faintly visible behind it. */
 private val SheetColor = Color(0xFF0B0B0C).copy(alpha = 0.92f)
@@ -114,6 +120,7 @@ fun SettingsSheetContent(
     videoResolutions: Set<VideoResolution>? = null,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    val allSettings = stringResource(R.string.all_settings)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -127,7 +134,7 @@ fun SettingsSheetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "${CameraModes.label(modeCaps.mode)} settings",
+                stringResource(R.string.sheet_title, stringResource(modeCaps.mode.labelRes)),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Normal,
                 modifier = Modifier.weight(1f, fill = false),
@@ -138,7 +145,7 @@ fun SettingsSheetContent(
                     .size(width = 52.dp, height = 40.dp)
                     .clip(CircleShape)
                     .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                    .semantics { contentDescription = "All settings"; role = Role.Button }
+                    .semantics { contentDescription = allSettings; role = Role.Button }
                     .clickable(onClick = onFullSettingsClick),
                 contentAlignment = Alignment.Center
             ) {
@@ -172,14 +179,14 @@ fun SettingsSheetContent(
                     onLocationTaggingToggle = onLocationTaggingToggle,
                 )
                 Text(
-                    "${CameraModes.label(modeCaps.mode)} records without sound.",
+                    stringResource(R.string.sheet_no_sound, stringResource(modeCaps.mode.labelRes)),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.6f),
                 )
             }
         } else {
         Spacer(modifier = Modifier.height(20.dp))
-        TabSwitcher(selectedTab, listOf("General", "More")) { selectedTab = it }
+        TabSwitcher(selectedTab, listOf(stringResource(R.string.group_general), stringResource(R.string.sheet_more))) { selectedTab = it }
         Spacer(modifier = Modifier.height(24.dp))
 
         when {
@@ -265,17 +272,17 @@ fun PhotoSettings(
         val lightMode = modeCaps.effectiveLightMode
         if (lightMode != null) {
             SettingRowWithIcons(
-                label = "Flash",
-                value = lightMode.label,
+                label = stringResource(R.string.flash),
+                value = stringResource(lightMode.labelRes),
                 caption = when (lightMode) {
-                    LightMode.AUTO_NIGHT_SIGHT -> "No flash, Night shot when it's dark"
-                    LightMode.TORCH -> "The light stays on"
+                    LightMode.AUTO_NIGHT_SIGHT -> stringResource(R.string.flash_auto_night_note)
+                    LightMode.TORCH -> stringResource(R.string.flash_torch_note)
                     else -> null
                 },
                 currentValue = lightMode,
                 options = modeCaps.lightModes,
                 onOptionSelected = onLightModeChange,
-                optionDescription = { it.label },
+                optionDescription = { stringResource(it.labelRes) },
                 iconProvider = { mode, tint, _ ->
                     val icon = when (mode) {
                         LightMode.NONE -> Icons.Default.FlashOff
@@ -290,12 +297,12 @@ fun PhotoSettings(
         }
         if (modeCaps.supportsTimer) {
             SettingRowWithIcons(
-                label = "Timer",
-                value = if (userPreferences.timer == TimerMode.OFF) "Off" else "${userPreferences.timer.seconds} seconds",
+                label = stringResource(R.string.timer),
+                value = if (userPreferences.timer == TimerMode.OFF) stringResource(R.string.option_off) else pluralStringResource(R.plurals.seconds, userPreferences.timer.seconds, userPreferences.timer.seconds),
                 currentValue = userPreferences.timer,
                 options = TimerMode.selectable,
                 onOptionSelected = onTimerChange,
-                optionDescription = { if (it == TimerMode.OFF) "Timer off" else "${it.seconds} second timer" },
+                optionDescription = { if (it == TimerMode.OFF) stringResource(R.string.timer_off) else pluralStringResource(R.plurals.timer_option, it.seconds, it.seconds) },
                 iconProvider = { mode, tint, _ ->
                     when (mode) {
                         TimerMode.OFF -> OptionIcon(Icons.Default.TimerOff, tint)
@@ -308,33 +315,33 @@ fun PhotoSettings(
         }
         if (modeCaps.showsMacro) {
             SettingRowWithIcons(
-                label = "Macro focus",
-                value = if (userPreferences.macroFocus == MacroMode.ON) "On" else "Off",
-                caption = if (userPreferences.macroFocus == MacroMode.ON) "Focuses very close" else null,
+                label = stringResource(R.string.macro_focus),
+                value = if (userPreferences.macroFocus == MacroMode.ON) stringResource(R.string.option_on) else stringResource(R.string.option_off),
+                caption = if (userPreferences.macroFocus == MacroMode.ON) stringResource(R.string.macro_note) else null,
                 currentValue = userPreferences.macroFocus,
                 options = MacroMode.entries,
                 onOptionSelected = onMacroFocusChange,
-                optionDescription = { if (it == MacroMode.ON) "Macro on" else "Macro off" },
+                optionDescription = { if (it == MacroMode.ON) stringResource(R.string.macro_on) else stringResource(R.string.macro_off) },
                 iconProvider = { mode, tint, _ ->
                     OptionIcon(if (mode == MacroMode.ON) Icons.Default.LocalFlorist else Icons.Default.Block, tint)
                 }
             )
         }
         SettingRowWithIcons(
-            label = "Ratio",
+            label = stringResource(R.string.ratio),
             value = when (userPreferences.aspectRatio) {
-                AspectRatio.RATIO_4_3 -> "Full image (4:3)"
-                AspectRatio.RATIO_16_9 -> "Wide (16:9)"
-                AspectRatio.RATIO_FULL -> "Full screen"
-                AspectRatio.RATIO_1_1 -> "Square (1:1)"
+                AspectRatio.RATIO_4_3 -> stringResource(R.string.ratio_4_3)
+                AspectRatio.RATIO_16_9 -> stringResource(R.string.ratio_16_9)
+                AspectRatio.RATIO_FULL -> stringResource(R.string.ratio_full)
+                AspectRatio.RATIO_1_1 -> stringResource(R.string.ratio_1_1)
             },
             currentValue = userPreferences.aspectRatio,
             options = AspectRatio.entries,
             onOptionSelected = onAspectRatioChange,
             optionDescription = {
                 when (it) {
-                    AspectRatio.RATIO_FULL -> "Full screen"
-                    AspectRatio.RATIO_1_1 -> "Square (1:1)"
+                    AspectRatio.RATIO_FULL -> stringResource(R.string.ratio_full)
+                    AspectRatio.RATIO_1_1 -> stringResource(R.string.ratio_1_1)
                     else -> it.value
                 }
             },
@@ -349,16 +356,16 @@ fun PhotoSettings(
         )
         if (modeCaps.showsZoomEnhance) {
             ToggleIconRow(
-                label = "Zoom Enhance",
+                label = stringResource(R.string.zoom_enhance),
                 checked = userPreferences.zoomEnhance,
                 offIcon = Icons.Default.Block,
                 onIcon = Icons.Default.AutoAwesome,
                 caption = when {
                     !userPreferences.zoomEnhance -> null
-                    userPreferences.resolution != ResolutionMode.MP_12 -> "Only for 12 MP photos"
-                    userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> "Not used with RAW + JPEG"
-                    !modeCaps.zoomEnhanceApplies -> "Not used with HDR"
-                    else -> "Adds an AI-enhanced copy of far zoom shots"
+                    userPreferences.resolution != ResolutionMode.MP_12 -> stringResource(R.string.zoom_enhance_only_12mp)
+                    userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> stringResource(R.string.not_with_raw)
+                    !modeCaps.zoomEnhanceApplies -> stringResource(R.string.not_with_hdr)
+                    else -> stringResource(R.string.zoom_enhance_note)
                 },
                 onCheckedChange = onZoomEnhanceToggle,
             )
@@ -381,7 +388,7 @@ fun VideoSettings(
         if (modeCaps.effectiveLightMode != null) {
             val torchOn = modeCaps.effectiveLightMode == LightMode.FLASH
             ToggleIconRow(
-                label = "Flash",
+                label = stringResource(R.string.flash),
                 checked = torchOn,
                 offIcon = Icons.Default.FlashOff,
                 onIcon = Icons.Default.FlashOn,
@@ -391,9 +398,9 @@ fun VideoSettings(
         if (modeCaps.showsVideoQualitySettings) {
             val resolution = VideoStreamPolicy.recordedResolution(videoResolutions, userPreferences.videoResolution)
             SettingRowWithIcons(
-                label = "Resolution",
-                value = if (resolution == VideoResolution.RES_4K) "4K (Ultra HD)" else "1080p (Full HD)",
-                caption = if (videoResolutions != null && VideoResolution.RES_4K !in videoResolutions) "This camera doesn't offer 4K" else null,
+                label = stringResource(R.string.resolution),
+                value = if (resolution == VideoResolution.RES_4K) stringResource(R.string.resolution_4k) else stringResource(R.string.resolution_1080p),
+                caption = if (videoResolutions != null && VideoResolution.RES_4K !in videoResolutions) stringResource(R.string.no_4k) else null,
                 currentValue = resolution,
                 options = VideoResolution.entries.filter { videoResolutions == null || it in videoResolutions },
                 onOptionSelected = onVideoResolutionChange,
@@ -405,17 +412,17 @@ fun VideoSettings(
             val offers60 = VideoStreamPolicy.offers60(fps60Resolutions, resolution)
             val shownRate = VideoStreamPolicy.shownFrameRate(userPreferences.videoFrameRate, offers60)
             SettingRowWithIcons(
-                label = "Frame rate",
-                value = shownRate.fps?.toString() ?: "Auto",
+                label = stringResource(R.string.frame_rate),
+                value = shownRate.fps?.toString() ?: stringResource(R.string.option_auto),
                 caption = when {
                     offers60 -> null
-                    fps60Resolutions.isNullOrEmpty() -> "This camera doesn't offer 60 fps"
-                    else -> "This camera offers 60 fps only at ${fps60Resolutions.first().value}"
+                    fps60Resolutions.isNullOrEmpty() -> stringResource(R.string.no_60fps)
+                    else -> stringResource(R.string.only_60fps_at, fps60Resolutions.first().value)
                 },
                 currentValue = shownRate,
                 options = VideoStreamPolicy.frameRates(offers60),
                 onOptionSelected = onVideoFrameRateChange,
-                optionDescription = { it.label },
+                optionDescription = { stringResource(it.labelRes) },
                 iconProvider = { rate, tint, _ ->
                     if (rate.fps == null) {
                         OptionIcon(Icons.Default.HdrAuto, tint)
@@ -425,12 +432,12 @@ fun VideoSettings(
                 }
             )
             SettingRowWithIcons(
-                label = "Stabilization",
-                value = userPreferences.videoStabilization.label,
+                label = stringResource(R.string.stabilization),
+                value = stringResource(userPreferences.videoStabilization.labelRes),
                 currentValue = userPreferences.videoStabilization,
                 options = VideoStabilization.entries,
                 onOptionSelected = onVideoStabilizationChange,
-                optionDescription = { it.label },
+                optionDescription = { stringResource(it.labelRes) },
                 iconProvider = { mode, tint, _ ->
                     when (mode) {
                         VideoStabilization.OFF -> OptionIcon(Icons.Default.Block, tint)
@@ -461,13 +468,13 @@ fun MoreSettings(
         }
         if (modeCaps.showsPhotoOutputSettings) {
             SettingRowWithIcons(
-                label = "Resolution",
+                label = stringResource(R.string.resolution),
                 // Same badges as the top-bar chip.
-                value = if (userPreferences.resolution == ResolutionMode.MP_12) "12MP" else "Full resolution",
+                value = if (userPreferences.resolution == ResolutionMode.MP_12) stringResource(R.string.resolution_12mp_short) else stringResource(R.string.resolution_full),
                 currentValue = userPreferences.resolution,
                 options = ResolutionMode.entries,
                 onOptionSelected = onResolutionChange,
-                optionDescription = { it.label },
+                optionDescription = { stringResource(it.labelRes) },
                 iconProvider = { res, tint, container ->
                     TextBadge(
                         if (res == ResolutionMode.MP_12) listOf("12", "MP") else listOf("MAX"),
@@ -476,41 +483,41 @@ fun MoreSettings(
                 }
             )
             SettingRowWithIcons(
-                label = "File format",
-                value = if (userPreferences.saveMode == ImageSaveMode.JPEG) "JPEG only" else "RAW + JPEG",
+                label = stringResource(R.string.file_format),
+                value = if (userPreferences.saveMode == ImageSaveMode.JPEG) stringResource(R.string.format_jpeg_only) else stringResource(R.string.format_raw_jpeg),
                 currentValue = userPreferences.saveMode,
                 options = ImageSaveMode.entries,
                 onOptionSelected = onSaveModeChange,
-                optionDescription = { it.label },
+                optionDescription = { stringResource(it.labelRes) },
                 iconProvider = { mode, tint, container ->
                     TextBadge(listOf(if (mode == ImageSaveMode.JPEG) "JPG" else "RAW"), color = tint, contentColor = container)
                 }
             )
             ToggleIconRow(
-                label = "HDR",
+                label = stringResource(R.string.hdr),
                 checked = userPreferences.hdrPhotoActive,
                 enabled = userPreferences.limits.hdr != FeatureLevel.OFF,
                 offIcon = Icons.Default.HdrOff,
                 onIcon = Icons.Default.HdrOn,
                 caption = when {
-                    userPreferences.limits.hdr == FeatureLevel.OFF -> "Needs more memory than this phone has"
+                    userPreferences.limits.hdr == FeatureLevel.OFF -> stringResource(R.string.hdr_needs_memory)
                     !userPreferences.hdrPhoto -> null
-                    userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> "Not used with RAW + JPEG"
+                    userPreferences.saveMode == ImageSaveMode.RAW_JPEG -> stringResource(R.string.not_with_raw)
                     modeCaps.hdrPausedByFlash ->
-                        if (modeCaps.torchOn) "Not used while the torch is on" else "Not used while the flash is on"
-                    userPreferences.limits.hdr == FeatureLevel.LIGHT -> "4 MP photos, to save memory"
+                        if (modeCaps.torchOn) stringResource(R.string.not_with_torch) else stringResource(R.string.not_with_flash)
+                    userPreferences.limits.hdr == FeatureLevel.LIGHT -> stringResource(R.string.hdr_4mp)
                     else -> null
                 },
                 onCheckedChange = onHdrToggle,
             )
         }
         SettingRowWithIcons(
-            label = "Grid",
-            value = userPreferences.gridMode.label,
+            label = stringResource(R.string.grid),
+            value = stringResource(userPreferences.gridMode.labelRes),
             currentValue = userPreferences.gridMode,
             options = GridMode.entries,
             onOptionSelected = onGridModeChange,
-            optionDescription = { it.label },
+            optionDescription = { stringResource(it.labelRes) },
             iconProvider = { mode, tint, _ ->
                 when (mode) {
                     GridMode.OFF -> OptionIcon(Icons.Default.GridOff, tint)
@@ -521,15 +528,15 @@ fun MoreSettings(
             }
         )
         ToggleIconRow(
-            label = "Framing hints",
+            label = stringResource(R.string.framing_hints),
             checked = userPreferences.showLeveler,
             offIcon = Icons.Default.Block,
             onIcon = Icons.Default.Straighten,
-            caption = "Level in landscape and when shooting straight down",
+            caption = stringResource(R.string.framing_hints_note),
             onCheckedChange = { onLevelerToggle() },
         )
         ToggleIconRow(
-            label = "Save location",
+            label = stringResource(R.string.save_location),
             checked = userPreferences.locationTagging,
             offIcon = Icons.Default.LocationOff,
             onIcon = Icons.Default.LocationOn,
@@ -553,7 +560,7 @@ fun <T> SettingRowWithIcons(
     currentValue: T,
     options: List<T>,
     onOptionSelected: (T) -> Unit,
-    optionDescription: (T) -> String,
+    optionDescription: @Composable (T) -> String,
     caption: String? = null,
     enabled: Boolean = true,
     iconProvider: @Composable (T, Color, Color) -> Unit,
@@ -596,12 +603,12 @@ private fun ToggleIconRow(
 ) {
     SettingRowWithIcons(
         label = label,
-        value = if (checked) "On" else "Off",
+        value = if (checked) stringResource(R.string.option_on) else stringResource(R.string.option_off),
         caption = caption,
         currentValue = checked,
         options = listOf(false, true),
         onOptionSelected = onCheckedChange,
-        optionDescription = { if (it) "$label on" else "$label off" },
+        optionDescription = { if (it) stringResource(R.string.toggle_on, label) else stringResource(R.string.toggle_off, label) },
         enabled = enabled,
         iconProvider = { on, tint, _ -> OptionIcon(if (on) onIcon else offIcon, tint) },
     )
@@ -619,13 +626,13 @@ private fun MicLevelRow(db: Int, applies: Boolean, onChange: (Int) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Mic level", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                Text(stringResource(R.string.mic_level), style = MaterialTheme.typography.bodyMedium, color = Color.White)
                 Text(
-                    MicLevel.label(shown),
+                    decibelText(shown).text(),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = if (applies) 1f else 0.4f),
                 )
-                val caption = if (applies) MicLevel.hint(shown) else "Can't be changed on this lens, which is a separate camera"
+                val caption = if (applies) micLevelHint(shown) else stringResource(R.string.mic_level_not_on_lens)
                 caption?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
                 }
@@ -634,7 +641,7 @@ private fun MicLevelRow(db: Int, applies: Boolean, onChange: (Int) -> Unit) {
                 TextButton(onClick = {
                     shown = MicLevel.DEFAULT_DB
                     onChange(MicLevel.DEFAULT_DB)
-                }) { Text("Reset") }
+                }) { Text(stringResource(R.string.reset)) }
             }
         }
         MicLevelSlider(shown, onMove = { shown = it }, onDone = { onChange(shown) }, enabled = applies)

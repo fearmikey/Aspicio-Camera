@@ -30,12 +30,14 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.PanoramaHint
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import kotlin.math.abs
@@ -169,9 +171,10 @@ fun PanoramaViewfinderGuide(
         }
 
         val message = when {
-            !capturing && showIdleHint -> PanoramaHint.START.message
-            sweep?.hint == PanoramaHint.SLOW_DOWN || sweep?.hint == PanoramaHint.LOST -> sweep.hint.message
-            passedDot -> "Go back to the dot"
+            !capturing && showIdleHint -> stringResource(R.string.panorama_start)
+            sweep?.hint == PanoramaHint.SLOW_DOWN -> stringResource(R.string.panorama_slow_down)
+            sweep?.hint == PanoramaHint.LOST -> stringResource(R.string.panorama_lost)
+            passedDot -> stringResource(R.string.panorama_passed_dot)
             else -> null
         }
         if (message != null) {

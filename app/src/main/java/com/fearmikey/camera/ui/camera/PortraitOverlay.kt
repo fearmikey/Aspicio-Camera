@@ -57,12 +57,14 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame
 import com.fearmikey.camera.data.engine.analysis.SensorFaces
 import com.fearmikey.camera.domain.model.FaceBoxShape
@@ -73,6 +75,9 @@ import com.fearmikey.camera.domain.model.TrackedBox
 import com.fearmikey.camera.domain.model.ViewfinderMapping
 import com.fearmikey.camera.domain.model.PortraitAperture
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
+import com.fearmikey.camera.ui.util.apertureText
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.time.Duration.Companion.milliseconds
@@ -196,8 +201,8 @@ fun PortraitFaceOverlay(
             MIN_FACE_WIDTH * minOf(frame.frameWidth, frame.frameHeight)
     } == true
     val hint = when {
-        noFace -> "No face found · blur centers on the subject"
-        tooFar -> "Move closer for a stronger effect"
+        noFace -> stringResource(R.string.portrait_no_face)
+        tooFar -> stringResource(R.string.portrait_too_far)
         else -> null
     }
 
@@ -290,6 +295,8 @@ fun PortraitApertureControl(
     val stops = PortraitAperture.stops
     // Slider position 0 = least blur (largest f-number).
     val position = stops.size - 1 - stops.indexOf(PortraitAperture.nearest(aperture))
+    val shown = apertureText(aperture).text()
+    val resources = currentResources()
 
     LaunchedEffect(expanded, aperture) {
         if (expanded && !initiallyExpanded) {
@@ -308,13 +315,13 @@ fun PortraitApertureControl(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clickable { expanded = true }
-                    .semantics { contentDescription = "Background blur ${PortraitAperture.label(aperture)}" }
+                    .semantics { contentDescription = resources.getString(R.string.background_blur_value, shown) }
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Icon(Icons.Default.Camera, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    PortraitAperture.label(aperture),
+                    shown,
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
@@ -332,7 +339,7 @@ fun PortraitApertureControl(
                     Icon(Icons.Default.Camera, contentDescription = null, tint = CameraAccent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "Blur ${PortraitAperture.label(aperture)}",
+                        stringResource(R.string.blur_value, shown),
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
@@ -357,12 +364,12 @@ fun PortraitApertureControl(
                         activeTickColor = OnCameraAccent.copy(alpha = 0.6f),
                         inactiveTickColor = Color.White.copy(alpha = 0.5f),
                     ),
-                    modifier = Modifier.semantics { contentDescription = "Background blur" }
+                    modifier = Modifier.semantics { contentDescription = resources.getString(R.string.background_blur) }
                 )
                 Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(PortraitAperture.label(stops.last()), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                    Text(apertureText(stops.last()).text(), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                     Spacer(Modifier.weight(1f))
-                    Text(PortraitAperture.label(stops.first()), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                    Text(apertureText(stops.first()).text(), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -463,7 +470,7 @@ private fun PortraitFaceGuidePreview() {
 @Composable
 private fun PortraitHintPreview() {
     ViewfinderTheme {
-        PortraitFaceGuide(faces = emptyList(), hint = "No face found · blur centers on the subject", modifier = Modifier.fillMaxSize())
+        PortraitFaceGuide(faces = emptyList(), hint = stringResource(R.string.portrait_no_face), modifier = Modifier.fillMaxSize())
     }
 }
 

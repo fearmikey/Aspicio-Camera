@@ -31,9 +31,7 @@ sealed interface CodePayload {
             }
     }
 
-    enum class WifiSecurity(val label: String) {
-        OPEN("Open"), WEP("WEP"), WPA("WPA/WPA2"), SAE("WPA3"), ENTERPRISE("Enterprise")
-    }
+    enum class WifiSecurity { OPEN, WEP, WPA, SAE, ENTERPRISE }
 
     data class Wifi(
         override val raw: String,

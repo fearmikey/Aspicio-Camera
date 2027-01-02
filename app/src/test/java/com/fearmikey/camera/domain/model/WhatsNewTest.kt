@@ -80,7 +80,6 @@ class WhatsNewTest {
         val notes = WhatsNew.notes("• HDR video\r\n• Ultra HDR photos\n")
         assertEquals("• HDR video\n• Ultra HDR photos", notes)
         assertEquals("HDR video", WhatsNew.summary(notes))
-        assertEquals(WhatsNew.FALLBACK_BODY, WhatsNew.summary(null))
-        assertEquals("What's new in Aspicio Camera 1.4.0", WhatsNew.title("1.4.0"))
+        assertNull(WhatsNew.summary(null))
     }
 }

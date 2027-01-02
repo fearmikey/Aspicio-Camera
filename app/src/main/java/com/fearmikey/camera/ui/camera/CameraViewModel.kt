@@ -13,6 +13,7 @@ import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import android.content.ContentResolver
 import android.net.Uri
+import com.fearmikey.camera.R
 import com.fearmikey.camera.data.engine.CaptureEngine
 import com.fearmikey.camera.data.engine.DeviceChecker
 import com.fearmikey.camera.data.engine.MeteringPointProvider
@@ -20,10 +21,17 @@ import com.fearmikey.camera.data.engine.RecordingPreviewTarget
 import com.fearmikey.camera.data.engine.analysis.CodeDecoder
 import com.fearmikey.camera.data.engine.analysis.CodeScanFrame
 import com.fearmikey.camera.data.engine.analysis.PortraitFaceFrame
-import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
 import com.fearmikey.camera.data.repository.MediaRepository
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.domain.model.*
+import com.fearmikey.camera.domain.model.CaptureProblem
+import com.fearmikey.camera.domain.model.CaptureProblemException
+import com.fearmikey.camera.ui.util.StatusMessage
+import com.fearmikey.camera.ui.util.UiText
+import com.fearmikey.camera.ui.util.errorText
+import com.fearmikey.camera.ui.util.hintRes
+import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.messageRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -223,7 +231,7 @@ class CameraViewModel(
         captureEngine.setOnPortraitFacesListener { frame -> _portraitFaces.value = frame }
         captureEngine.setOnSensorFacesListener { faces -> _sensorFaces.value = faces }
         captureEngine.setOnDocumentListener { frame -> _documentFrame.value = frame }
-        captureEngine.setOnRawSkippedListener { showMessage("The camera gave no RAW here. Saved as JPEG only", 5000) }
+        captureEngine.setOnRawSkippedListener { showMessage(UiText.of(R.string.no_raw_here), 5000) }
         viewModelScope.launch(Dispatchers.IO) { multiShotScanner?.clearOld() }
         captureEngine.setOnCaptureHandedOffListener {
             // The frame is captured and its photo is finished in the background (Portrait): the
@@ -278,7 +286,7 @@ class CameraViewModel(
         viewModelScope.launch {
             val codes = withContext(Dispatchers.Default) { CodeDecoder.decodeImage(resolver, uri) }
             _uiState.update { it.copy(isScanningImage = false, codeSheet = codes.ifEmpty { null }) }
-            if (codes.isEmpty()) showMessage("No QR code or barcode found")
+            if (codes.isEmpty()) showMessage(UiText.of(R.string.no_code_found))
         }
     }
 
@@ -340,8 +348,8 @@ class CameraViewModel(
         val state = _uiState.value
         if (state.currentMode == CameraMode.SLOW_MO && state.slowMotionRates.isEmpty()) {
             showMessage(
-                if (state.isFrontCamera) "Slow motion isn't available on the front camera"
-                else "This device does not support slow motion"
+                if (state.isFrontCamera) UiText.of(R.string.slow_motion_not_on_front)
+                else UiText.of(R.string.slow_motion_unsupported)
             )
         }
     }
@@ -454,8 +462,9 @@ class CameraViewModel(
     fun resetProConfig() = updateProConfig(ProConfig())
 
     /** Shows a short status message in the top pill. */
-    private fun showMessage(message: String, durationMs: Long = 2500) {
+    private fun showMessage(text: UiText, durationMs: Long = 2500) {
         messageJob?.cancel()
+        val message = StatusMessage(text)
         _uiState.update { it.copy(backgroundTaskMessage = message) }
         messageJob = viewModelScope.launch {
             delay(durationMs)
@@ -466,7 +475,7 @@ class CameraViewModel(
     }
 
     /** A photo or video went to the phone although the SD card is chosen. */
-    fun onCardProblem(problem: CardProblem) = showMessage(problem.message, 5000)
+    fun onCardProblem(problem: CardProblem) = showMessage(UiText.of(problem.messageRes), 5000)
 
     /** Device rotation from an OrientationEventListener (Surface.ROTATION_*). */
     fun setDeviceRotation(rotation: Int) {
@@ -897,13 +906,13 @@ class CameraViewModel(
         val prefs = state.userPreferences
         val raw = prefs.saveMode == ImageSaveMode.RAW_JPEG
         val unavailable = when {
-            prefs.hdrPhotoActive && raw -> "HDR and RAW aren't"
-            prefs.hdrPhotoActive -> "HDR isn't"
-            raw -> "RAW isn't"
+            prefs.hdrPhotoActive && raw -> R.string.front_no_hdr_raw
+            prefs.hdrPhotoActive -> R.string.front_no_hdr
+            raw -> R.string.front_no_raw
             else -> return
         }
         frontHintShown = true
-        showMessage("$unavailable available on the front camera")
+        showMessage(UiText.of(unavailable))
     }
 
     /** Drops the palm-timer hand/face boxes (they otherwise stay on screen once analysis stops). */
@@ -1087,7 +1096,7 @@ class CameraViewModel(
                         it.copy(pendingSaves = (it.pendingSaves - 1).coerceAtLeast(0))
                     }
                 }
-                showMessage("Capture failed")
+                showMessage(UiText.of(R.string.capture_failed))
             }
         )
     }
@@ -1110,11 +1119,11 @@ class CameraViewModel(
         if (state.astroSession != null || state.isProcessing) return
         val caps = state.astroCapabilities
         if (caps == null) {
-            showMessage("Camera not ready yet")
+            showMessage(UiText.of(R.string.camera_not_ready))
             return
         }
         if (!caps.manualSensor) {
-            showMessage("This camera doesn't allow manual exposure", durationMs = 4000)
+            showMessage(UiText.of(R.string.no_manual_exposure), durationMs = 4000)
             return
         }
         val config = state.userPreferences.astro.clampedTo(caps)
@@ -1144,12 +1153,12 @@ class CameraViewModel(
         if (event is AstroEvent.Finished) {
             _uiState.update { it.copy(astroSession = null) }
             val n = event.framesSaved
-            val frames = if (n == 1) "1 frame" else "$n frames"
+            val frames = UiText.plural(R.plurals.astro_saved_in, n, n, event.folder.orEmpty())
             val error = event.error
             when {
-                error != null && n > 0 -> showMessage("Stopped: ${error.message}. $frames saved in ${event.folder}", 6000)
-                error != null -> showMessage(error.message ?: "Astro session failed", 5000)
-                n > 0 -> showMessage("$frames saved in ${event.folder}", 4000)
+                error != null && n > 0 -> showMessage(UiText.of(R.string.astro_stopped, errorText(error, R.string.astro_failed), frames), 6000)
+                error != null -> showMessage(errorText(error, R.string.astro_failed), 5000)
+                n > 0 -> showMessage(frames, 4000)
             }
             if (n > 0) viewModelScope.launch {
                 delay(500.milliseconds)
@@ -1191,7 +1200,7 @@ class CameraViewModel(
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Scan capture failed", error)
                 _uiState.update { it.copy(isProcessing = false, capturePipeline = null) }
-                showMessage("Capture failed")
+                showMessage(UiText.of(R.string.capture_failed))
             },
         )
     }
@@ -1212,8 +1221,8 @@ class CameraViewModel(
         }
         when {
             certain -> renderScanPreview()
-            corners != null -> showMessage("Not sure about the page. Check the corners", 3500)
-            else -> showMessage("No document found. Drag the corners into place", 3500)
+            corners != null -> showMessage(UiText.of(R.string.scan_check_corners), 3500)
+            else -> showMessage(UiText.of(R.string.scan_no_document), 3500)
         }
     }
 
@@ -1227,7 +1236,7 @@ class CameraViewModel(
         val state = _uiState.value
         if (state.multiShot != null || state.isProcessing || state.timerCountdown != null) return
         if (shots == ScanShots.MULTI && multiShotScanner?.isSupported != true) {
-            showMessage("This phone doesn't have enough memory for Multi-shot")
+            showMessage(UiText.of(R.string.scan_no_memory_multi))
             return
         }
         _uiState.update { it.copy(scanShots = shots) }
@@ -1236,7 +1245,7 @@ class CameraViewModel(
     private fun captureMultiShot() {
         val scanner = multiShotScanner ?: return
         if (_uiState.value.multiShot?.session?.isFull == true) {
-            showMessage("That's the most shots one scan can have. Tap Done")
+            showMessage(UiText.of(R.string.scan_full))
             return
         }
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
@@ -1247,20 +1256,20 @@ class CameraViewModel(
                 shutterSound.onSuccess()
                 viewModelScope.launch {
                     val current = _uiState.value.multiShot
-                    if (current != null) _uiState.update { it.copy(multiShot = current.copy(hint = "Placing the close-up...")) }
+                    if (current != null) _uiState.update { it.copy(multiShot = current.copy(hint = UiText.of(R.string.scan_placing))) }
                     val next = withContext(Dispatchers.Default) {
                         if (current == null) startMultiShot(scanner, photo, document) else addCloseUp(scanner, current, photo)
                     }
                     // The first shot doesn't hold the mode: the user may have left Page Scan meanwhile.
                     val left = _uiState.value.currentMode != CameraMode.SCAN
-                    if (next == null) showMessage("Not enough memory for this scan")
+                    if (next == null) showMessage(UiText.of(R.string.scan_no_memory))
                     _uiState.update { it.copy(isProcessing = false, capturePipeline = null, multiShot = next.takeUnless { left }) }
                 }
             },
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Multi-shot capture failed", error)
                 _uiState.update { it.copy(isProcessing = false, capturePipeline = null) }
-                showMessage(if (_uiState.value.multiShot == null) "Capture failed" else "Capture failed. Your other shots are kept")
+                showMessage(UiText.of(if (_uiState.value.multiShot == null) R.string.capture_failed else R.string.capture_failed_shots_kept))
             },
         )
     }
@@ -1280,7 +1289,7 @@ class CameraViewModel(
         }
         return MultiShotUiState(
             session = MultiShotSession(photo), corners = document?.corners, certain = document?.certain == true,
-            thumbnail = thumbnail, hint = "Now move closer and photograph each part",
+            thumbnail = thumbnail, hint = UiText.of(R.string.scan_move_closer),
         )
     }
 
@@ -1292,9 +1301,9 @@ class CameraViewModel(
         val verdict = match?.verdict ?: ShotVerdict.FAILED
         val kept = if (match != null && verdict == ShotVerdict.MATCHED) scanner.keep(photo) else null
         photo.recycle()
-        if (match == null || verdict != ShotVerdict.MATCHED) return current.copy(hint = verdict.hint.orEmpty())
-        if (kept == null) return current.copy(hint = ShotVerdict.FAILED.hint.orEmpty())
-        return current.copy(session = current.session.offer(kept, match), hint = "Added. Take the next part, or tap Done")
+        if (match == null || verdict != ShotVerdict.MATCHED) return current.copy(hint = UiText.of(verdict.hintRes))
+        if (kept == null) return current.copy(hint = UiText.of(ShotVerdict.FAILED.hintRes))
+        return current.copy(session = current.session.offer(kept, match), hint = UiText.of(R.string.scan_added))
     }
 
     /** Takes back the last shot; the photo of the page is the last to go. */
@@ -1306,7 +1315,7 @@ class CameraViewModel(
         val session = current.session.undo()
         if (session == null) return endMultiShot()
         last?.photo?.delete()
-        _uiState.update { it.copy(multiShot = current.copy(session = session, hint = "Last shot removed")) }
+        _uiState.update { it.copy(multiShot = current.copy(session = session, hint = UiText.of(R.string.scan_removed))) }
     }
 
     /** Asks before the shots are thrown away; [then] runs once they are. */
@@ -1354,9 +1363,9 @@ class CameraViewModel(
             _uiState.update { it.copy(isProcessing = false, capturePipeline = null, multiShot = it.multiShot?.copy(merged = null)) }
             reviewScan(result?.picture ?: session.page, scan.corners, scan.certain, fromMultiShot = true)
             if (result == null) {
-                showMessage("Couldn't merge the shots. This is the first photo", 4500)
+                showMessage(UiText.of(R.string.scan_merge_failed), 4500)
             } else if (result.used < session.closeUps.size) {
-                showMessage("${session.closeUps.size - result.used} of ${session.closeUps.size} close-ups couldn't be merged", 4500)
+                showMessage(UiText.plural(R.plurals.scan_not_merged, session.closeUps.size, session.closeUps.size - result.used, session.closeUps.size), 4500)
             }
         }
     }
@@ -1411,7 +1420,7 @@ class CameraViewModel(
             }
             if (page == null) {
                 _uiState.update { s -> s.copy(scanReview = s.scanReview?.copy(saving = false)) }
-                showMessage("Couldn't process the scan")
+                showMessage(UiText.of(R.string.scan_process_failed))
                 return@launch
             }
             captureEngine.saveDocument(
@@ -1420,7 +1429,7 @@ class CameraViewModel(
                     page.recycle()
                     _uiState.update { it.copy(scanReview = null, lastCapturedUri = uri.toUri()) }
                     if (review.fromMultiShot) endMultiShot()
-                    showMessage("Scan saved")
+                    showMessage(UiText.of(R.string.scan_saved))
                     viewModelScope.launch {
                         delay(500.milliseconds)
                         refreshThumbnail()
@@ -1430,7 +1439,7 @@ class CameraViewModel(
                     page.recycle()
                     android.util.Log.e("CameraViewModel", "Saving the scan failed", error)
                     _uiState.update { s -> s.copy(scanReview = s.scanReview?.copy(saving = false)) }
-                    showMessage("Couldn't save the scan")
+                    showMessage(UiText.of(R.string.scan_save_failed))
                 },
             )
         }
@@ -1453,7 +1462,7 @@ class CameraViewModel(
                     current.corners === review.corners && current.filter == review.filter
                 ) s.copy(scanReview = current.copy(preview = page)) else s
             }
-            if (page == null && _uiState.value.scanReview?.source === review.source) showMessage("Couldn't process the scan")
+            if (page == null && _uiState.value.scanReview?.source === review.source) showMessage(UiText.of(R.string.scan_process_failed))
         }
     }
 
@@ -1463,7 +1472,7 @@ class CameraViewModel(
             return
         }
         if (panoramaStitching) {
-            showMessage("Still stitching the last panorama")
+            showMessage(UiText.of(R.string.panorama_still_stitching))
             return
         }
         _uiState.update { it.copy(isPanoramaCapturing = true) }
@@ -1475,7 +1484,7 @@ class CameraViewModel(
                 android.util.Log.e("CameraViewModel", "Panorama start failed", error)
                 _uiState.update { it.copy(isPanoramaCapturing = false) }
                 _panoramaProgress.value = null
-                showMessage("Panorama unavailable")
+                showMessage(UiText.of(R.string.panorama_unavailable))
             }
         )
     }
@@ -1485,14 +1494,14 @@ class CameraViewModel(
         panoramaStitching = true
         captureEngine.playStopRecordingSound()
         _uiState.update {
-            it.copy(isPanoramaCapturing = false, backgroundTaskMessage = "Stitching panorama...")
+            it.copy(isPanoramaCapturing = false, backgroundTaskMessage = StatusMessage(UiText.of(R.string.panorama_stitching), busy = true))
         }
         _panoramaProgress.value = null
         captureEngine.stopPanorama(
             onSuccess = { uriString ->
                 panoramaStitching = false
                 _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) }
-                setPanoramaMessage("Panorama saved", 2500)
+                setPanoramaMessage(UiText.of(R.string.panorama_saved), 2500)
                 viewModelScope.launch {
                     delay(500.milliseconds)
                     refreshThumbnail()
@@ -1501,18 +1510,20 @@ class CameraViewModel(
             onError = { error ->
                 panoramaStitching = false
                 android.util.Log.e("CameraViewModel", "Panorama failed", error)
-                val text = if (error is PanoramaTooShortException) error.message!! else "Stitching failed"
+                val tooShort = (error as? CaptureProblemException)?.problem == CaptureProblem.PANORAMA_TOO_SHORT
+                val text = UiText.of(if (tooShort) CaptureProblem.PANORAMA_TOO_SHORT.messageRes else R.string.panorama_failed)
                 setPanoramaMessage(text, 3000)
             }
         )
     }
 
-    private fun setPanoramaMessage(text: String, durationMs: Long) {
+    private fun setPanoramaMessage(text: UiText, durationMs: Long) {
         panoramaMessageJob?.cancel()
-        _uiState.update { it.copy(backgroundTaskMessage = text) }
+        val message = StatusMessage(text)
+        _uiState.update { it.copy(backgroundTaskMessage = message) }
         panoramaMessageJob = viewModelScope.launch {
             delay(durationMs)
-            if (_uiState.value.backgroundTaskMessage == text) {
+            if (_uiState.value.backgroundTaskMessage == message) {
                 _uiState.update { it.copy(backgroundTaskMessage = null) }
             }
         }
@@ -1558,7 +1569,7 @@ class CameraViewModel(
                 stopRecordingTimer()
                 _uiState.update { it.copy(isRecording = false, isPaused = false) }
                 endQuickTake()
-                showMessage(error.message ?: "Recording failed")
+                showMessage(errorText(error, R.string.recording_failed))
             }
         )
     }
@@ -1580,7 +1591,7 @@ class CameraViewModel(
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Stopping the recording failed", error)
                 endQuickTake()
-                showMessage(error.message ?: "Recording failed")
+                showMessage(errorText(error, R.string.recording_failed))
             },
         )
         // After stopping, so the chime can't end up in the clip.
@@ -1620,7 +1631,7 @@ class CameraViewModel(
                 shutterSound.onSuccess()
                 _uiState.update { it.copy(lastCapturedUri = uriString.toUri()) }
             },
-            onError = { showMessage("Snapshot not available") },
+            onError = { showMessage(UiText.of(R.string.snapshot_unavailable)) },
         )
     }
 
@@ -1678,8 +1689,8 @@ class CameraViewModel(
                 }
                 when {
                     burstLeft -> Unit
-                    saved == 0 -> showMessage("Burst failed")
-                    failed > 0 -> showMessage("$saved photos saved, $failed failed")
+                    saved == 0 -> showMessage(UiText.of(R.string.burst_failed))
+                    failed > 0 -> showMessage(UiText.plural(R.plurals.burst_partly_saved, saved, saved, failed))
                 }
                 viewModelScope.launch {
                     delay(500.milliseconds)
@@ -1927,8 +1938,8 @@ class CameraViewModel(
         if (!state.isProMode && !state.modeCaps.offersAdjustments) {
             // In Photo the only path that ignores them is HDR.
             showMessage(
-                if (state.currentMode == CameraMode.PHOTO) "Turn off HDR to use manual controls"
-                else "Manual controls aren't available in ${CameraModes.label(state.currentMode)}"
+                if (state.currentMode == CameraMode.PHOTO) UiText.of(R.string.manual_controls_turn_off_hdr)
+                else UiText.of(R.string.manual_controls_not_in_mode, UiText.of(state.currentMode.labelRes))
             )
             return
         }

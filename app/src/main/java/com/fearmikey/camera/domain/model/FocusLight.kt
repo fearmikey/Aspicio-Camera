@@ -1,11 +1,7 @@
 package com.fearmikey.camera.domain.model
 
 /** "Focus light" (Settings > Photo): when the rear light may help a tap or long-press to focus. Persisted by name. */
-enum class FocusLightMode(val label: String, val description: String) {
-    OFF("Off", "The light never comes on to focus"),
-    WITH_FLASH("With flash", "When the flash is set to Auto flash or On"),
-    ALWAYS("Always", "Whatever the flash is set to"),
-}
+enum class FocusLightMode { OFF, WITH_FLASH, ALWAYS }
 
 /** The rules of the focus light; pure so they can be unit-tested. [FocusLightSequence] runs it. */
 object FocusLight {

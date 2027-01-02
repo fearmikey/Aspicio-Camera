@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.AppIcon
+import com.fearmikey.camera.ui.util.labelRes
 
 /** Background and foreground layers of [icon]'s adaptive icon (tools/app-icons/generate.py). */
 @DrawableRes
@@ -67,7 +69,7 @@ fun AppIconImage(icon: AppIcon, size: Dp, modifier: Modifier = Modifier) {
 fun AppIconDialog(current: AppIcon, onSelect: (AppIcon) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("App icon") },
+        title = { Text(stringResource(R.string.app_icon)) },
         text = {
             Column {
                 Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -79,13 +81,13 @@ fun AppIconDialog(current: AppIcon, onSelect: (AppIcon) -> Unit, onDismiss: () -
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    "The new icon appears when you leave the app. Some launchers remove the app's home-screen shortcut when the icon changes: add it again from the app list.",
+                    stringResource(R.string.app_icon_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) } },
     )
 }
 
@@ -105,7 +107,7 @@ private fun AppIconChoice(icon: AppIcon, selected: Boolean, onClick: () -> Unit)
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            icon.label,
+            stringResource(icon.labelRes),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

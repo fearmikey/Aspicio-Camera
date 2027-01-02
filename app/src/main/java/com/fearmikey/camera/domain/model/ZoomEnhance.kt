@@ -10,12 +10,12 @@ import kotlin.math.sqrt
  * with that: estimated at about 19 s per megapixel on a Pixel 10 Pro XL's CPU, less where its
  * GPU or NPU takes over, see ZoomEnhanceBackends). Persisted by name.
  */
-enum class ZoomEnhanceDetail(val label: String, val inputPixels: Long) {
+enum class ZoomEnhanceDetail(val inputPixels: Long) {
     /** Picked from the phone's memory, cores and media performance class ([ZoomEnhance.autoDetail]). */
-    AUTO("Auto", 0L),
-    FAST("Fast", 250_000L),
-    BALANCED("Balanced", 500_000L),
-    MAX("Max detail", 1_000_000L);
+    AUTO(0L),
+    FAST(250_000L),
+    BALANCED(500_000L),
+    MAX(1_000_000L);
 
     companion object {
         val manual = listOf(FAST, BALANCED, MAX)
@@ -31,12 +31,12 @@ enum class ZoomEnhanceDetail(val label: String, val inputPixels: Long) {
  * input, 0.25 for moderate noise and 0.5 for heavy noise, and above 0.5 was worse at every
  * noise level tested, so High stops at 0.5.
  */
-enum class ZoomEnhanceDenoise(val label: String, val strength: Float) {
+enum class ZoomEnhanceDenoise(val strength: Float) {
     /** Follows the shot's ISO ([ZoomEnhance.autoDenoise]). */
-    AUTO("Auto", Float.NaN),
-    LOW("Low", 0f),
-    MEDIUM("Medium", 0.25f),
-    HIGH("High", 0.5f),
+    AUTO(Float.NaN),
+    LOW(0f),
+    MEDIUM(0.25f),
+    HIGH(0.5f),
 }
 
 /** What [ZoomEnhance.autoDetail] and [DeviceLimits.of] look at; read from the system by the data layer. */

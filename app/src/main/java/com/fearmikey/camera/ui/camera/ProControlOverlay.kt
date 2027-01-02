@@ -2,6 +2,7 @@ package com.fearmikey.camera.ui.camera
 
 import android.util.Range
 import android.view.HapticFeedbackConstants
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -56,10 +58,18 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.ProConfig
 import com.fearmikey.camera.domain.model.ModeCapabilities
 import com.fearmikey.camera.domain.model.SlowMotion
+import com.fearmikey.camera.ui.util.UiText
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.exposureText
+import com.fearmikey.camera.ui.util.focusText
+import com.fearmikey.camera.ui.util.numberLocale
+import com.fearmikey.camera.ui.util.shutterText
+import com.fearmikey.camera.ui.util.text
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
@@ -73,13 +83,13 @@ import kotlin.math.roundToInt
  */
 
 /** One manual control. Which ones show depends on the camera (see [availableProTools]). */
-enum class ProTool(val label: String, val icon: ImageVector) {
-    SPEED("Speed", Icons.Default.SlowMotionVideo),
-    EXPOSURE("Exposure", Icons.Default.Brightness6),
-    ISO("ISO", Icons.Default.Iso),
-    SHUTTER("Shutter speed", Icons.Default.ShutterSpeed),
-    FOCUS("Focus", Icons.Default.CenterFocusWeak),
-    WHITE_BALANCE("White balance", Icons.Default.Thermostat),
+enum class ProTool(@param:StringRes val label: Int, val icon: ImageVector) {
+    SPEED(R.string.tool_speed, Icons.Default.SlowMotionVideo),
+    EXPOSURE(R.string.tool_exposure, Icons.Default.Brightness6),
+    ISO(R.string.tool_iso, Icons.Default.Iso),
+    SHUTTER(R.string.tool_shutter_speed, Icons.Default.ShutterSpeed),
+    FOCUS(R.string.tool_focus, Icons.Default.CenterFocusWeak),
+    WHITE_BALANCE(R.string.tool_white_balance, Icons.Default.Thermostat),
 }
 
 /**
@@ -119,28 +129,15 @@ private fun ProTool.isManual(config: ProConfig, exposureIndex: Int): Boolean = w
 }
 
 /** White balance presets (Kelvin, mapped to CONTROL_AWB_MODE presets by the engines). */
-private val WhiteBalancePresets: List<Triple<Int?, String, ImageVector>> = listOf(
-    Triple(null, "Auto", Icons.Default.WbAuto),
-    Triple(2850, "Tungsten", Icons.Default.WbIncandescent),
-    Triple(4000, "Fluorescent", Icons.Default.WbIridescent),
-    Triple(5500, "Daylight", Icons.Default.WbSunny),
-    Triple(6500, "Cloudy", Icons.Default.WbCloudy),
+private val WhiteBalancePresets: List<Triple<Int?, Int, ImageVector>> = listOf(
+    Triple(null, R.string.option_auto, Icons.Default.WbAuto),
+    Triple(2850, R.string.wb_tungsten, Icons.Default.WbIncandescent),
+    Triple(4000, R.string.wb_fluorescent, Icons.Default.WbIridescent),
+    Triple(5500, R.string.wb_daylight, Icons.Default.WbSunny),
+    Triple(6500, R.string.wb_cloudy, Icons.Default.WbCloudy),
 )
 
-fun formatShutter(ns: Double): String {
-    val seconds = ns / 1e9
-    return if (seconds >= 0.3) {
-        String.format(Locale.US, "%.1fs", seconds)
-    } else {
-        "1/${(1.0 / seconds).roundToInt()}s"
-    }
-}
-
-private fun formatFocus(diopters: Float): String =
-    if (diopters < 0.05f) "∞" else String.format(Locale.US, "%.2fm", 1f / diopters)
-
-private fun formatEv(index: Int, step: Float): String =
-    if (index == 0) "0" else String.format(Locale.US, "%+.1f", index * step).replace(".0", "")
+private fun manualFocusText(diopters: Float): UiText = focusText(diopters, digits = 2, infinityBelow = 0.05f)
 
 /**
  * Tool row shown instead of the mode row and the bottom buttons while manual controls are
@@ -161,13 +158,14 @@ fun ProToolBar(
     orientation: Int = 0,
 ) {
     val glyphRotation by animateIconRotation(orientation)
+    val closeLabel = stringResource(R.string.close_manual_controls)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(28.dp)
-                .semantics { contentDescription = "Close manual controls" }
+                .semantics { contentDescription = closeLabel }
                 .clickable(onClick = onClose)
                 .pointerInput(Unit) {
                     var total = 0f
@@ -194,7 +192,7 @@ fun ProToolBar(
         ) {
             ToolButton(
                 icon = Icons.Default.RestartAlt,
-                label = "Reset All",
+                label = stringResource(R.string.reset_all),
                 selected = false,
                 modified = false,
                 labelColor = Color.White.copy(alpha = 0.7f),
@@ -211,7 +209,7 @@ fun ProToolBar(
             tools.forEach { tool ->
                 ToolButton(
                     icon = tool.icon,
-                    label = tool.label,
+                    label = stringResource(tool.label),
                     selected = tool == selected,
                     modified = tool.isManual(config, exposureIndex),
                     onClick = { onSelect(tool) },
@@ -292,6 +290,7 @@ fun ProToolControl(
     slowMotionFps: Int = SlowMotion.DEFAULT_FPS,
     onSlowMotionFpsChange: (Int) -> Unit = {},
 ) {
+    val resources = currentResources()
     when (tool) {
         ProTool.SPEED -> SlowMotionSpeedControl(
             rates = slowMotionRates,
@@ -304,13 +303,14 @@ fun ProToolControl(
             val hi = capabilities.exposureRange.upper
             val step = capabilities.exposureStep.takeIf { it > 0f } ?: 1f
             val ticks = hi - lo + 1
+            val numbers = numberLocale(resources)
             val perEv = (1f / step).roundToInt().coerceAtLeast(1)
             ProDial(
-                valueText = formatEv(exposureIndex, step),
+                valueText = exposureText(exposureIndex, step, trimmed = true).format(numbers),
                 position = (exposureIndex - lo).toFloat() / (ticks - 1),
                 tickCount = ticks,
                 isMajor = { (lo + it) % perEv == 0 },
-                tickLabel = { i -> formatEv(lo + i, step).takeIf { (lo + i) % perEv == 0 } },
+                tickLabel = { i -> exposureText(lo + i, step, trimmed = true).format(numbers).takeIf { (lo + i) % perEv == 0 } },
                 snapToTicks = true,
                 onPosition = { f -> onExposureIndexChange(lo + (f * (ticks - 1)).roundToInt()) },
                 leading = { DialIcon(Icons.Default.BrightnessLow) },
@@ -321,8 +321,8 @@ fun ProToolControl(
         ProTool.ISO -> LogDial(
             value = config.iso?.toDouble(),
             range = capabilities.isoRange.let { Range(it.lower.toDouble(), it.upper.toDouble()) },
-            autoText = "Auto ISO",
-            format = { "ISO ${it.roundToInt()}" },
+            autoText = stringResource(R.string.auto_iso),
+            format = { resources.getString(R.string.iso_value, it.roundToInt()) },
             onValue = { onConfigChange(config.copy(iso = it?.roundToInt())) },
             trailingIcon = Icons.Default.Iso,
             modifier = modifier,
@@ -330,8 +330,8 @@ fun ProToolControl(
         ProTool.SHUTTER -> LogDial(
             value = config.shutterSpeedNs?.toDouble(),
             range = capabilities.shutterSpeedRange.let { Range(it.lower.toDouble(), it.upper.toDouble()) },
-            autoText = "Auto shutter",
-            format = ::formatShutter,
+            autoText = stringResource(R.string.auto_shutter),
+            format = { shutterText(it).resolve(resources) },
             onValue = { onConfigChange(config.copy(shutterSpeedNs = it?.toLong())) },
             trailingIcon = Icons.Default.ShutterSpeed,
             modifier = modifier,
@@ -341,7 +341,7 @@ fun ProToolControl(
             val ticks = 41
             val current = config.focusDistance
             ProDial(
-                valueText = current?.let(::formatFocus) ?: "Auto focus",
+                valueText = current?.let { manualFocusText(it).text() } ?: stringResource(R.string.auto_focus),
                 position = ((current ?: 0f) / max).coerceIn(0f, 1f),
                 tickCount = ticks,
                 isMajor = { it % 10 == 0 },
@@ -552,13 +552,14 @@ internal fun DialIcon(icon: ImageVector) {
 /** Circled "A": returns the control to automatic. */
 @Composable
 internal fun AutoButton(selected: Boolean, onClick: () -> Unit) {
+    val autoLabel = stringResource(R.string.option_auto)
     Box(
         Modifier
             .size(30.dp)
             .clip(CircleShape)
             .background(if (selected) CameraAccent else Color.Transparent)
             .border(1.5.dp, if (selected) CameraAccent else Color.White.copy(alpha = 0.8f), CircleShape)
-            .semantics { contentDescription = "Auto" }
+            .semantics { contentDescription = autoLabel }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -574,6 +575,7 @@ internal fun AutoButton(selected: Boolean, onClick: () -> Unit) {
 /** Segmented preset row; the selected preset shows its name next to the icon. */
 @Composable
 private fun WhiteBalancePill(kelvin: Int?, onKelvin: (Int?) -> Unit, modifier: Modifier = Modifier) {
+    val resources = currentResources()
     Row(
         modifier
             .height(52.dp)
@@ -582,6 +584,7 @@ private fun WhiteBalancePill(kelvin: Int?, onKelvin: (Int?) -> Unit, modifier: M
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WhiteBalancePresets.forEach { (k, name, icon) ->
+            val title = stringResource(name)
             val selected = k == kelvin
             val bg by animateColorAsState(if (selected) CameraHighlight else Color.Transparent, tween(180), label = "wbBg")
             val fg by animateColorAsState(if (selected) OnCameraHighlight else Color.White, tween(180), label = "wbFg")
@@ -590,7 +593,7 @@ private fun WhiteBalancePill(kelvin: Int?, onKelvin: (Int?) -> Unit, modifier: M
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(bg)
-                    .semantics { contentDescription = "White balance $name" }
+                    .semantics { contentDescription = resources.getString(R.string.white_balance_value, title) }
                     .clickable { onKelvin(k) }
                     .padding(horizontal = if (selected) 14.dp else 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -598,7 +601,7 @@ private fun WhiteBalancePill(kelvin: Int?, onKelvin: (Int?) -> Unit, modifier: M
                 Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
                 if (selected) {
                     Spacer(Modifier.width(6.dp))
-                    Text(name, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(title, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
         }
@@ -628,19 +631,19 @@ fun ProInfoStrip(
     ) {
         items.forEach { tool ->
             val manualText: String? = when (tool) {
-                ProTool.ISO -> config.iso?.let { "ISO $it" }
-                ProTool.SHUTTER -> config.shutterSpeedNs?.let { formatShutter(it.toDouble()) }
-                ProTool.FOCUS -> config.focusDistance?.let(::formatFocus)
+                ProTool.ISO -> config.iso?.let { stringResource(R.string.iso_value, it) }
+                ProTool.SHUTTER -> config.shutterSpeedNs?.let { shutterText(it.toDouble()).text() }
+                ProTool.FOCUS -> config.focusDistance?.let { manualFocusText(it).text() }
                 ProTool.WHITE_BALANCE -> config.whiteBalanceKelvin?.let { k ->
-                    WhiteBalancePresets.firstOrNull { it.first == k }?.second ?: "${k}K"
+                    WhiteBalancePresets.firstOrNull { it.first == k }?.let { stringResource(it.second) } ?: "${k}K"
                 }
                 ProTool.EXPOSURE, ProTool.SPEED -> null
             }
             val autoText = when (tool) {
-                ProTool.ISO -> "ISO"
-                ProTool.SHUTTER -> "Shutter"
-                ProTool.FOCUS -> "Auto Focus"
-                ProTool.WHITE_BALANCE -> "WB"
+                ProTool.ISO -> stringResource(R.string.tool_iso)
+                ProTool.SHUTTER -> stringResource(R.string.shutter_short)
+                ProTool.FOCUS -> stringResource(R.string.auto_focus_short)
+                ProTool.WHITE_BALANCE -> stringResource(R.string.wb_short)
                 ProTool.EXPOSURE, ProTool.SPEED -> ""
             }
             Row(

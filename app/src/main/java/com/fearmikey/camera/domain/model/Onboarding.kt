@@ -48,10 +48,7 @@ data class DeviceReport(
 )
 
 /** The steps of the device check, in the order they run. */
-enum class DeviceCheckStep(val label: String) {
-    CAMERA("Reading the camera's abilities"),
-    ZOOM_ENHANCE("Testing AI upscaling"),
-}
+enum class DeviceCheckStep { CAMERA, ZOOM_ENHANCE }
 
 /**
  * Turns the device check's measurements into verdicts. Pure Kotlin so OnboardingTest runs on

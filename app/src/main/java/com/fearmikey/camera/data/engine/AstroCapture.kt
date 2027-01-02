@@ -31,6 +31,8 @@ import com.fearmikey.camera.domain.model.AstroConfig
 import com.fearmikey.camera.domain.model.AstroEvent
 import com.fearmikey.camera.domain.model.AstroStops
 import com.fearmikey.camera.domain.model.AstroWbPreset
+import com.fearmikey.camera.domain.model.CaptureProblem
+import com.fearmikey.camera.domain.model.CaptureProblemException
 import com.fearmikey.camera.domain.model.KelvinWhiteBalance
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -102,7 +104,7 @@ class AstroCapture(
         var result: TotalCaptureResult? = null
     }
 
-    private val frameTimeout = Runnable { fail(java.util.concurrent.TimeoutException("Frame $frameIndex never arrived")) }
+    private val frameTimeout = Runnable { fail(CaptureProblemException(CaptureProblem.ASTRO_FRAME_MISSING, frameIndex)) }
     private val nextFrame = Runnable { captureNext() }
 
     fun start() = handler.post { open() }
@@ -138,13 +140,13 @@ class AstroCapture(
                     // Another app (or the system, when this one went to the background) took the camera.
                     camera.close()
                     device = null
-                    fail(IllegalStateException("The camera was taken by another app or the screen turned off"))
+                    fail(CaptureProblemException(CaptureProblem.ASTRO_CAMERA_TAKEN))
                 }
 
                 override fun onError(camera: CameraDevice, code: Int) {
                     camera.close()
                     device = null
-                    fail(IllegalStateException("Camera error $code"))
+                    fail(CaptureProblemException(CaptureProblem.ASTRO_CAMERA_ERROR, code))
                 }
             }, handler)
         } catch (e: Exception) {
@@ -213,7 +215,7 @@ class AstroCapture(
                     }
 
                     override fun onConfigureFailed(s: CameraCaptureSession) =
-                        fail(IllegalStateException("The camera refused the RAW/JPEG session"))
+                        fail(CaptureProblemException(CaptureProblem.ASTRO_FORMATS_REFUSED))
                 },
             ))
         } catch (e: Exception) {
@@ -281,7 +283,7 @@ class AstroCapture(
             builder.get(QC_SELECT_PRIORITY)
             builder.get(QC_ISO_EXP)
         } catch (e: IllegalArgumentException) {
-            throw IllegalStateException("This camera doesn't accept Qualcomm long exposures", e)
+            throw CaptureProblemException(CaptureProblem.ASTRO_LONG_EXPOSURE_REFUSED, cause = e)
         }
         builder[CaptureRequest.CONTROL_AE_MODE] = CaptureRequest.CONTROL_AE_MODE_ON
         builder[CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION] = 0
@@ -392,7 +394,7 @@ class AstroCapture(
                     inFlight = null
                     // An occasional dropped frame (e.g. a buffer hiccup) is retried; a broken camera is not.
                     if (++consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-                        fail(IllegalStateException("The camera failed $consecutiveFailures frames in a row (reason ${failure.reason})"))
+                        fail(CaptureProblemException(CaptureProblem.ASTRO_FRAMES_FAILED, consecutiveFailures, failure.reason))
                     } else {
                         frameIndex--
                         handler.postDelayed(nextFrame, RETRY_DELAY_MS)
@@ -476,7 +478,7 @@ class AstroCapture(
             Log.i(TAG, "Frame ${frame.index}: requested ${config.shutterNs} ns, got $exposureNs ns at ISO $iso")
             handler.post {
                 if (uri != null) onEvent(AstroEvent.Saved(frame.index, uri.toString(), exposureNs, iso))
-                else if (!stopping) fail(IllegalStateException("Couldn't save frame ${frame.index}. Is the storage full?"))
+                else if (!stopping) fail(CaptureProblemException(CaptureProblem.ASTRO_FRAME_NOT_SAVED, frame.index))
                 if (waitingForStorage && !stopping) {
                     waitingForStorage = false
                     captureNext()

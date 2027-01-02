@@ -125,12 +125,6 @@ object PortraitAperture {
 
     /** Native blur strength: 1.0 at f/2.8, 2.0 at f/1.4, ~0.18 at f/16. */
     fun blurStrength(fNumber: Float): Float = DEFAULT / nearest(fNumber)
-
-    fun label(fNumber: Float): String {
-        val f = nearest(fNumber)
-        val number = if (f % 1f == 0f) f.toInt().toString() else String.format(java.util.Locale.US, "%.1f", f)
-        return "ƒ/$number"
-    }
 }
 
 enum class TimerMode(val seconds: Int) {
@@ -142,8 +136,8 @@ enum class TimerMode(val seconds: Int) {
     }
 }
 
-enum class VideoFrameRate(val label: String, val fps: Int?) {
-    AUTO("Auto", null), FPS_30("30 fps", 30), FPS_60("60 fps", 60)
+enum class VideoFrameRate(val fps: Int?) {
+    AUTO(null), FPS_30(30), FPS_60(60)
 }
 
 /**
@@ -152,13 +146,8 @@ enum class VideoFrameRate(val label: String, val fps: Int?) {
  * which [fromStored] still reads: on (or never set) -> STANDARD, off -> OFF.
  * [VideoStabilizationPolicy] turns it into the Camera2 mode each camera supports.
  */
-enum class VideoStabilization(val label: String, val description: String) {
-    OFF("Off", "No stabilization: the widest view, every movement shows"),
-    STANDARD(
-        "Standard",
-        "Follows your movements smoothly, also when you pan while zoomed in. The viewfinder can look shakier than the video",
-    ),
-    STRONG("Strong", "The camera's strongest stabilization: smoothest, but crops more and can lag behind quick pans");
+enum class VideoStabilization {
+    OFF, STANDARD, STRONG;
 
     companion object {
         /** The stored value, or the migrated legacy boolean when only that exists. */
@@ -170,22 +159,20 @@ enum class VideoStabilization(val label: String, val description: String) {
     }
 }
 
-enum class VolumeKeyAction(val label: String) {
-    SHUTTER("Shutter"), ZOOM("Zoom"), VOLUME("Volume")
-}
+enum class VolumeKeyAction { SHUTTER, ZOOM, VOLUME }
 
 /**
  * Flash setting (Photo). Names are persisted. In 1.1.0 and earlier AUTO_NIGHT_SIGHT meant auto
  * flash; UserPreferencesRepository migrates such stored values to AUTO_FLASH once.
  */
-enum class LightMode(val label: String) {
-    NONE("Off"),
+enum class LightMode {
+    NONE,
     /** No flash; dark scenes are shot with the Night pipeline automatically. */
-    AUTO_NIGHT_SIGHT("Auto Night"),
-    AUTO_FLASH("Auto flash"),
-    FLASH("On"),
+    AUTO_NIGHT_SIGHT,
+    AUTO_FLASH,
+    FLASH,
     /** The light stays on in the viewfinder and through the shot; the flash doesn't fire. Never stored ([stored]). */
-    TORCH("Torch");
+    TORCH;
 
     /** What the settings may keep: never Torch, so opening the camera doesn't turn the light on. [TorchReturn] picks what is stored instead. */
     val stored: LightMode get() = if (this == TORCH) NONE else this
@@ -196,26 +183,17 @@ enum class MacroMode {
     OFF, ON
 }
 
-/** Persisted by name; [label] is shared by the quick-settings sheet and SettingsActivity. */
-enum class ResolutionMode(val label: String) {
-    MP_12("12 MP (binned)"), MP_50("Full resolution")
-}
+/** Persisted by name. */
+enum class ResolutionMode { MP_12, MP_50 }
 
-/** Persisted by name; [label] is shared by the quick-settings sheet and SettingsActivity. */
-enum class ImageSaveMode(val label: String) {
-    JPEG("JPEG"), RAW_JPEG("RAW + JPEG")
-}
+/** Persisted by name. */
+enum class ImageSaveMode { JPEG, RAW_JPEG }
 
 enum class FlashMode {
     OFF, ON, AUTO
 }
 
-enum class GridMode(val label: String) {
-    OFF("No grid"),
-    GRID_3X3("3 x 3"),
-    GRID_4X4("4 x 4"),
-    GOLDEN_RATIO("Golden ratio")
-}
+enum class GridMode { OFF, GRID_3X3, GRID_4X4, GOLDEN_RATIO }
 
 enum class AspectRatio(val value: String) {
     RATIO_4_3("4:3"),

@@ -60,6 +60,7 @@ import com.fearmikey.camera.data.engine.PhotoColorSupport
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.stabilizer.AppStabilizerCheck
 import com.fearmikey.camera.data.engine.stabilizer.CalibrationOffer
+import com.fearmikey.camera.data.engine.stabilizer.ClipTrace
 import com.fearmikey.camera.data.engine.stabilizer.GyroDelays
 import com.fearmikey.camera.data.repository.UserPreferencesRepository
 import com.fearmikey.camera.data.repository.SdCards
@@ -95,7 +96,16 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceDetail
 import com.fearmikey.camera.ui.settings.MicLevelSlider
 import com.fearmikey.camera.ui.settings.AppIconDialog
 import com.fearmikey.camera.ui.settings.AppIconImage
+import com.fearmikey.camera.ui.settings.micLevelHint
 import com.fearmikey.camera.ui.settings.saveFoldersSummary
+import com.fearmikey.camera.ui.util.Decimal
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.decibelText
+import com.fearmikey.camera.ui.util.descriptionRes
+import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.micStatusText
+import com.fearmikey.camera.ui.util.numberLocale
+import com.fearmikey.camera.ui.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -323,10 +333,10 @@ class SettingsActivity : ComponentActivity() {
                     containerColor = barColor,
                     topBar = {
                         LargeTopAppBar(
-                            title = { Text("Settings") },
+                            title = { Text(stringResource(R.string.settings)) },
                             navigationIcon = {
                                 IconButton(onClick = { finish() }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                                 }
                             },
                             colors = TopAppBarDefaults.largeTopAppBarColors(
@@ -352,7 +362,7 @@ class SettingsActivity : ComponentActivity() {
         try {
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No app found to open $url", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.no_app_to_open_url, url), Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -375,12 +385,13 @@ private fun rememberSdCard(): SdCard? {
     return card
 }
 
+@Composable
 private fun storageText(freeSpace: String, folder: SaveFolder, target: SaveTarget): String = when {
-    target.card != null -> "$freeSpace on the phone · Saved to ${folder.relativePath} on the SD card"
-    target.problem == CardProblem.MISSING -> "$freeSpace · No SD card: saved to ${folder.relativePath} on the phone"
-    target.problem == CardProblem.FULL -> "$freeSpace · The SD card is full: saved to ${folder.relativePath} on the phone"
-    target.problem != null -> "$freeSpace · The SD card is read-only: saved to ${folder.relativePath} on the phone"
-    else -> "$freeSpace · Saved to ${folder.relativePath}"
+    target.card != null -> stringResource(R.string.storage_saved_on_card, freeSpace, folder.relativePath)
+    target.problem == CardProblem.MISSING -> stringResource(R.string.storage_no_card, freeSpace, folder.relativePath)
+    target.problem == CardProblem.FULL -> stringResource(R.string.storage_card_full, freeSpace, folder.relativePath)
+    target.problem != null -> stringResource(R.string.storage_card_read_only, freeSpace, folder.relativePath)
+    else -> stringResource(R.string.storage_saved, freeSpace, folder.relativePath)
 }
 
 @Composable
@@ -400,9 +411,9 @@ fun SettingsList(
     val freeSpace = remember {
         runCatching {
             val stat = StatFs(Environment.getExternalStorageDirectory().path)
-            Formatter.formatShortFileSize(context, stat.availableBytes) + " available"
-        }.getOrDefault("Unknown")
-    }
+            Formatter.formatShortFileSize(context, stat.availableBytes)
+        }.getOrNull()
+    }?.let { stringResource(R.string.storage_available, it) } ?: stringResource(R.string.storage_unknown)
     val sdCard = rememberSdCard()
     // Where the next photo goes, and why it isn't the chosen card.
     val saveTarget = SaveTarget.choose(prefs.saveFolders.storage, sdCard)
@@ -423,23 +434,23 @@ fun SettingsList(
 
     val close = { dialog = null }
     when (dialog) {
-        SettingsDialog.GRID -> ChoiceDialog("Grid", GridMode.entries, prefs.gridMode, { it.label }, { actions.onGridMode(it); close() }, close)
-        SettingsDialog.VOLUME -> ChoiceDialog("Volume key action", VolumeKeyAction.entries, prefs.volumeKeyAction, { it.label }, { actions.onVolumeKeyAction(it); close() }, close)
-        SettingsDialog.PHOTO_RESOLUTION -> ChoiceDialog("Photo resolution", ResolutionMode.entries, prefs.resolution, { it.label }, { actions.onPhotoResolution(it); close() }, close)
-        SettingsDialog.FILE_FORMAT -> ChoiceDialog("File format", ImageSaveMode.entries, prefs.saveMode, { it.label }, { actions.onSaveMode(it); close() }, close)
-        SettingsDialog.FOCUS_LIGHT -> ChoiceDialog("Focus light", FocusLightMode.entries, prefs.focusLight, { it.label }, { actions.onFocusLight(it); close() }, close, description = { it.description })
-        SettingsDialog.VIDEO_RESOLUTION -> ChoiceDialog("Video resolution", VideoResolution.entries.filter { videoSizes.any == null || it in videoSizes.any }, videoResolution, { it.value }, { actions.onVideoResolution(it); close() }, close)
-        SettingsDialog.FRAME_RATE -> ChoiceDialog("Frame rate", VideoStreamPolicy.frameRates(offers60), shownRate, { it.label }, { actions.onVideoFrameRate(it); close() }, close)
-        SettingsDialog.STABILIZATION -> ChoiceDialog("Stabilization", VideoStabilization.entries, prefs.videoStabilization, { it.label }, { actions.onVideoStabilization(it); close() }, close, description = { it.description })
-        SettingsDialog.ZOOM_DETAIL -> ChoiceDialog("Zoom Enhance detail", ZoomEnhanceDetail.entries, prefs.zoomEnhanceDetail, { zoomDetailDescription(it, autoDetail) }, { actions.onZoomEnhanceDetail(it); close() }, close)
-        SettingsDialog.ZOOM_DENOISE -> ChoiceDialog("Zoom Enhance noise reduction", ZoomEnhanceDenoise.entries, prefs.zoomEnhanceDenoise, ::zoomDenoiseDescription, { actions.onZoomEnhanceDenoise(it); close() }, close)
+        SettingsDialog.GRID -> ChoiceDialog(stringResource(R.string.grid), GridMode.entries, prefs.gridMode, { stringResource(it.labelRes) }, { actions.onGridMode(it); close() }, close)
+        SettingsDialog.VOLUME -> ChoiceDialog(stringResource(R.string.volume_key_action), VolumeKeyAction.entries, prefs.volumeKeyAction, { stringResource(it.labelRes) }, { actions.onVolumeKeyAction(it); close() }, close)
+        SettingsDialog.PHOTO_RESOLUTION -> ChoiceDialog(stringResource(R.string.photo_resolution), ResolutionMode.entries, prefs.resolution, { stringResource(it.labelRes) }, { actions.onPhotoResolution(it); close() }, close)
+        SettingsDialog.FILE_FORMAT -> ChoiceDialog(stringResource(R.string.file_format), ImageSaveMode.entries, prefs.saveMode, { stringResource(it.labelRes) }, { actions.onSaveMode(it); close() }, close)
+        SettingsDialog.FOCUS_LIGHT -> ChoiceDialog(stringResource(R.string.focus_light), FocusLightMode.entries, prefs.focusLight, { stringResource(it.labelRes) }, { actions.onFocusLight(it); close() }, close, description = { stringResource(it.descriptionRes) })
+        SettingsDialog.VIDEO_RESOLUTION -> ChoiceDialog(stringResource(R.string.video_resolution), VideoResolution.entries.filter { videoSizes.any == null || it in videoSizes.any }, videoResolution, { it.value }, { actions.onVideoResolution(it); close() }, close)
+        SettingsDialog.FRAME_RATE -> ChoiceDialog(stringResource(R.string.frame_rate), VideoStreamPolicy.frameRates(offers60), shownRate, { stringResource(it.labelRes) }, { actions.onVideoFrameRate(it); close() }, close)
+        SettingsDialog.STABILIZATION -> ChoiceDialog(stringResource(R.string.stabilization), VideoStabilization.entries, prefs.videoStabilization, { stringResource(it.labelRes) }, { actions.onVideoStabilization(it); close() }, close, description = { stringResource(it.descriptionRes) })
+        SettingsDialog.ZOOM_DETAIL -> ChoiceDialog(stringResource(R.string.zoom_enhance_detail), ZoomEnhanceDetail.entries, prefs.zoomEnhanceDetail, { zoomDetailDescription(it, autoDetail) }, { actions.onZoomEnhanceDetail(it); close() }, close)
+        SettingsDialog.ZOOM_DENOISE -> ChoiceDialog(stringResource(R.string.zoom_enhance_denoise), ZoomEnhanceDenoise.entries, prefs.zoomEnhanceDenoise, { zoomDenoiseDescription(it) }, { actions.onZoomEnhanceDenoise(it); close() }, close)
         SettingsDialog.APP_ICON -> AppIconDialog(current = appIcon, onSelect = actions.onAppIcon, onDismiss = close)
         SettingsDialog.LICENSE -> LicenseDialog(onViewFull = { actions.onOpenUrl(AppLinks.LICENSE); close() }, onDismiss = close)
         SettingsDialog.OPEN_SOURCE_LICENSES -> OpenSourceLicensesDialog(onViewApache = { actions.onOpenUrl(AppLinks.APACHE_LICENSE); close() }, onDismiss = close)
-        SettingsDialog.MICROPHONE -> ChoiceDialog("Microphone", MicChoice.entries, prefs.microphone, { it.label }, { actions.onMicrophone(it); close() }, close, description = { it.description })
-        SettingsDialog.VIDEO_CODEC -> ChoiceDialog("Video format", remember { VideoEncoders.offered() }, prefs.videoCodec, { it.label }, { actions.onVideoCodec(it); close() }, close, description = { it.description })
-        SettingsDialog.AUDIO_CODEC -> ChoiceDialog("Audio format", AudioCodec.entries, prefs.audioCodec, { it.label }, { actions.onAudioCodec(it); close() }, close, description = { it.description })
-        SettingsDialog.SAVE_STORAGE -> ChoiceDialog("Save to", SaveStorage.entries, prefs.saveFolders.storage, { it.label }, { actions.onSaveStorage(it); close() }, close)
+        SettingsDialog.MICROPHONE -> ChoiceDialog(stringResource(R.string.microphone), MicChoice.entries, prefs.microphone, { stringResource(it.labelRes) }, { actions.onMicrophone(it); close() }, close, description = { stringResource(it.descriptionRes) })
+        SettingsDialog.VIDEO_CODEC -> ChoiceDialog(stringResource(R.string.video_format), remember { VideoEncoders.offered() }, prefs.videoCodec, { stringResource(it.labelRes) }, { actions.onVideoCodec(it); close() }, close, description = { stringResource(it.descriptionRes) })
+        SettingsDialog.AUDIO_CODEC -> ChoiceDialog(stringResource(R.string.audio_format), AudioCodec.entries, prefs.audioCodec, { stringResource(it.labelRes) }, { actions.onAudioCodec(it); close() }, close, description = { stringResource(it.descriptionRes) })
+        SettingsDialog.SAVE_STORAGE -> ChoiceDialog(stringResource(R.string.save_to), SaveStorage.entries, prefs.saveFolders.storage, { stringResource(it.labelRes) }, { actions.onSaveStorage(it); close() }, close)
         null -> Unit
     }
 
@@ -459,98 +470,98 @@ fun SettingsList(
     ) {
         // Setting names match the in-camera quick-settings sheet (SettingsSheet.kt).
         item {
-            SettingsGroup("General") {
-                SettingsItem(Icons.Outlined.LocationOn, "Save location", "Add GPS coordinates to photos and videos. Other apps may be able to view this information.", prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
-                SettingsItem(Icons.Outlined.MusicNote, "Camera sounds", "Shutter, timer and recording sounds", prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
-                SettingsItem(Icons.Outlined.SdStorage, "Device storage", storageText(freeSpace, prefs.saveFolders.main, saveTarget))
+            SettingsGroup(stringResource(R.string.group_general)) {
+                SettingsItem(Icons.Outlined.LocationOn, stringResource(R.string.save_location), stringResource(R.string.save_location_note), prefs.locationTagging, onCheckedChange = { toggle(SettingToggle.LOCATION, it) })
+                SettingsItem(Icons.Outlined.MusicNote, stringResource(R.string.camera_sounds), stringResource(R.string.camera_sounds_note), prefs.cameraSounds, onCheckedChange = { toggle(SettingToggle.CAMERA_SOUNDS, it) })
+                SettingsItem(Icons.Outlined.SdStorage, stringResource(R.string.device_storage), storageText(freeSpace, prefs.saveFolders.main, saveTarget))
                 // Only with a card in the phone. Without it the row above says where files go.
                 if (sdCard != null) {
                     val free = Formatter.formatShortFileSize(context, sdCard.freeBytes)
                     SettingsItem(
-                        Icons.Outlined.SdCard, "Save to",
-                        "${prefs.saveFolders.storage.label} · $free free on the SD card. If the card is missing, full or can't be written to, photos and videos go to the phone.",
+                        Icons.Outlined.SdCard, stringResource(R.string.save_to),
+                        stringResource(R.string.save_to_note, stringResource(prefs.saveFolders.storage.labelRes), free),
                         onClick = { dialog = SettingsDialog.SAVE_STORAGE },
                     )
                 }
-                SettingsItem(Icons.Outlined.Folder, "Save folder", saveFoldersSummary(prefs.saveFolders), onClick = actions.onOpenSaveFolder)
-                SettingsItem(Icons.Outlined.QrCodeScanner, "Scan QR codes & barcodes", "Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.", prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
+                SettingsItem(Icons.Outlined.Folder, stringResource(R.string.save_folder), saveFoldersSummary(prefs.saveFolders), onClick = actions.onOpenSaveFolder)
+                SettingsItem(Icons.Outlined.QrCodeScanner, stringResource(R.string.scan_codes), stringResource(R.string.scan_codes_note), prefs.scanQrCodes, onCheckedChange = { toggle(SettingToggle.SCAN_CODES, it) })
             }
         }
         item {
-            SettingsGroup("Composition") {
-                SettingsItem(Icons.Outlined.Straighten, "Framing hints", "Level in landscape and when shooting straight down", prefs.showLeveler, onCheckedChange = { toggle(SettingToggle.LEVELER, it) })
-                SettingsItem(Icons.Outlined.GridOn, "Grid", prefs.gridMode.label, onClick = { dialog = SettingsDialog.GRID })
-                SettingsItem(Icons.Outlined.Flip, "Keep selfies as seen", "Save selfies and front-camera videos mirrored, as they appear on screen", prefs.mirrorSelfies, onCheckedChange = { toggle(SettingToggle.MIRROR_SELFIES, it) })
+            SettingsGroup(stringResource(R.string.group_composition)) {
+                SettingsItem(Icons.Outlined.Straighten, stringResource(R.string.framing_hints), stringResource(R.string.framing_hints_note), prefs.showLeveler, onCheckedChange = { toggle(SettingToggle.LEVELER, it) })
+                SettingsItem(Icons.Outlined.GridOn, stringResource(R.string.grid), stringResource(prefs.gridMode.labelRes), onClick = { dialog = SettingsDialog.GRID })
+                SettingsItem(Icons.Outlined.Flip, stringResource(R.string.mirror_selfies), stringResource(R.string.mirror_selfies_note), prefs.mirrorSelfies, onCheckedChange = { toggle(SettingToggle.MIRROR_SELFIES, it) })
             }
         }
         item {
-            SettingsGroup("Fast access") {
-                SettingsItem(Icons.AutoMirrored.Outlined.VolumeUp, "Volume key action", prefs.volumeKeyAction.label, onClick = { dialog = SettingsDialog.VOLUME })
-                SettingsItem(Icons.Outlined.Cameraswitch, "Double-tap to switch camera", "Double-tap the viewfinder to flip between front and back", prefs.doubleTapSwitch, onCheckedChange = { toggle(SettingToggle.DOUBLE_TAP, it) })
-                SettingsItem(Icons.Outlined.PanTool, "Palm timer", "Hold up an open hand, palm toward the camera, for half a second to start a 3-second timer", prefs.gestureTrigger, onCheckedChange = { toggle(SettingToggle.PALM_TIMER, it) })
+            SettingsGroup(stringResource(R.string.group_fast_access)) {
+                SettingsItem(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.volume_key_action), stringResource(prefs.volumeKeyAction.labelRes), onClick = { dialog = SettingsDialog.VOLUME })
+                SettingsItem(Icons.Outlined.Cameraswitch, stringResource(R.string.double_tap), stringResource(R.string.double_tap_note), prefs.doubleTapSwitch, onCheckedChange = { toggle(SettingToggle.DOUBLE_TAP, it) })
+                SettingsItem(Icons.Outlined.PanTool, stringResource(R.string.palm_timer), stringResource(R.string.palm_timer_note), prefs.gestureTrigger, onCheckedChange = { toggle(SettingToggle.PALM_TIMER, it) })
             }
         }
         item {
-            SettingsGroup("Photo") {
-                SettingsItem(Icons.Outlined.HdrOn, "HDR", if (prefs.limits.hdr == FeatureLevel.OFF) "Not available: merging HDR photos needs more memory than this phone has." else "Capture an exposure bracket and merge it for more detail in highlights and shadows (slower). Rear camera, not with the flash or RAW + JPEG." + (if (prefs.limits.hdr == FeatureLevel.LIGHT) " On this phone HDR photos are about 4 MP, to save memory." else ""), prefs.hdrPhotoActive, enabled = prefs.limits.hdr != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.HDR, it) })
-                SettingsItem(Icons.Outlined.PhotoSizeSelectLarge, "Resolution", "${prefs.resolution.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.PHOTO_RESOLUTION })
-                SettingsItem(Icons.Outlined.Photo, "File format", "${prefs.saveMode.label} · rear camera, Photo mode", onClick = { dialog = SettingsDialog.FILE_FORMAT })
-                SettingsItem(Icons.Outlined.HdrAuto, "Ultra HDR", if (photoColor.ultraHdr) "Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard." else "Not available: this camera doesn't offer Ultra HDR photos (needs Android 14 or newer).", prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
-                SettingsItem(Icons.Outlined.ColorLens, "Rich color", if (photoColor.richColor) "Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB." else "Not available: this camera doesn't offer Display P3 photos (needs Android 14 or newer).", prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
-                SettingsItem(Icons.Outlined.MotionPhotosOn, "Motion photo", "Photo mode pictures also carry a clip of about 3 seconds from around the shutter, which gallery apps like Google Photos can play. Each file gets a few MB bigger, and the camera uses more battery. HDR, RAW + JPEG, Night, burst and Zoom Enhance photos are saved without a clip.", prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO, it) })
-                SettingsItem(Icons.Outlined.Mic, "Record sound", "For motion photos. The microphone then runs the whole time Photo mode is open.", prefs.motionPhoto && prefs.motionPhotoSound && microphoneAllowed, enabled = prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO_SOUND, it) })
-                SettingsItem(Icons.Outlined.NightsStay, "Low-light suggestions", "Offer Night mode when the scene is dark", prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
+            SettingsGroup(stringResource(R.string.mode_photo)) {
+                SettingsItem(Icons.Outlined.HdrOn, stringResource(R.string.hdr), if (prefs.limits.hdr == FeatureLevel.OFF) stringResource(R.string.hdr_unavailable) else stringResource(R.string.hdr_note) + (if (prefs.limits.hdr == FeatureLevel.LIGHT) " " + stringResource(R.string.hdr_note_4mp) else ""), prefs.hdrPhotoActive, enabled = prefs.limits.hdr != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.HDR, it) })
+                SettingsItem(Icons.Outlined.PhotoSizeSelectLarge, stringResource(R.string.resolution), stringResource(R.string.rear_photo_mode, stringResource(prefs.resolution.labelRes)), onClick = { dialog = SettingsDialog.PHOTO_RESOLUTION })
+                SettingsItem(Icons.Outlined.Photo, stringResource(R.string.file_format), stringResource(R.string.rear_photo_mode, stringResource(prefs.saveMode.labelRes)), onClick = { dialog = SettingsDialog.FILE_FORMAT })
+                SettingsItem(Icons.Outlined.HdrAuto, stringResource(R.string.ultra_hdr), if (photoColor.ultraHdr) stringResource(R.string.ultra_hdr_note) else stringResource(R.string.ultra_hdr_unavailable), prefs.ultraHdr && photoColor.ultraHdr, enabled = photoColor.ultraHdr, onCheckedChange = { toggle(SettingToggle.ULTRA_HDR, it) })
+                SettingsItem(Icons.Outlined.ColorLens, stringResource(R.string.rich_color), if (photoColor.richColor) stringResource(R.string.rich_color_note) else stringResource(R.string.rich_color_unavailable), prefs.richColor && photoColor.richColor, enabled = photoColor.richColor, onCheckedChange = { toggle(SettingToggle.RICH_COLOR, it) })
+                SettingsItem(Icons.Outlined.MotionPhotosOn, stringResource(R.string.motion_photo), stringResource(R.string.motion_photo_note), prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO, it) })
+                SettingsItem(Icons.Outlined.Mic, stringResource(R.string.motion_photo_sound), stringResource(R.string.motion_photo_sound_note), prefs.motionPhoto && prefs.motionPhotoSound && microphoneAllowed, enabled = prefs.motionPhoto, onCheckedChange = { toggle(SettingToggle.MOTION_PHOTO_SOUND, it) })
+                SettingsItem(Icons.Outlined.NightsStay, stringResource(R.string.low_light), stringResource(R.string.low_light_note), prefs.lowLightSuggestion, onCheckedChange = { toggle(SettingToggle.LOW_LIGHT, it) })
                 // Only on phones that can: a rear camera with a light and autofocus.
-                if (focusLightOffered) SettingsItem(Icons.Outlined.CenterFocusStrong, "Focus light", "${prefs.focusLight.label}. In the dark, the rear light helps when you tap or long-press to focus, and goes off before the photo. Photo and Portrait.", onClick = { dialog = SettingsDialog.FOCUS_LIGHT })
-                SettingsItem(Icons.Outlined.Portrait, "Keep original portraits", "Also save Portrait photos without the background blur", prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
-                SettingsItem(Icons.Outlined.Layers, "Editable blur", if (prefs.limits.portraitDepth == FeatureLevel.OFF) "Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly." else "Portrait photos also carry the photo without blur and a depth map, so the blur can be changed or removed later, for example in Google Photos (Edit > Tools > Blur). Portrait files get about twice as big.", prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
-                SettingsItem(Icons.Outlined.AutoAwesome, "Zoom Enhance", if (zoomEnhanceOffered) "Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera." else "Not offered: this phone did not pass the setup's test of AI upscaling (Advanced > Run setup again tests it once more).", prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
-                SettingsItem(Icons.Outlined.Tune, "Zoom Enhance detail", zoomDetailDescription(prefs.zoomEnhanceDetail, autoDetail), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DETAIL })
-                SettingsItem(Icons.Outlined.Grain, "Zoom Enhance noise reduction", zoomDenoiseDescription(prefs.zoomEnhanceDenoise), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DENOISE })
+                if (focusLightOffered) SettingsItem(Icons.Outlined.CenterFocusStrong, stringResource(R.string.focus_light), stringResource(R.string.focus_light_note, stringResource(prefs.focusLight.labelRes)), onClick = { dialog = SettingsDialog.FOCUS_LIGHT })
+                SettingsItem(Icons.Outlined.Portrait, stringResource(R.string.keep_originals), stringResource(R.string.keep_originals_note), prefs.portraitKeepOriginal, onCheckedChange = { toggle(SettingToggle.PORTRAIT_ORIGINAL, it) })
+                SettingsItem(Icons.Outlined.Layers, stringResource(R.string.editable_blur), if (prefs.limits.portraitDepth == FeatureLevel.OFF) stringResource(R.string.editable_blur_unavailable) else stringResource(R.string.editable_blur_note), prefs.portraitSaveDepthActive, enabled = prefs.limits.portraitDepth != FeatureLevel.OFF, onCheckedChange = { toggle(SettingToggle.PORTRAIT_DEPTH, it) })
+                SettingsItem(Icons.Outlined.AutoAwesome, stringResource(R.string.zoom_enhance), if (zoomEnhanceOffered) stringResource(R.string.zoom_enhance_description) else stringResource(R.string.zoom_enhance_not_offered), prefs.zoomEnhanceActive, enabled = zoomEnhanceOffered, onCheckedChange = { toggle(SettingToggle.ZOOM_ENHANCE, it) })
+                SettingsItem(Icons.Outlined.Tune, stringResource(R.string.zoom_enhance_detail), zoomDetailDescription(prefs.zoomEnhanceDetail, autoDetail), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DETAIL })
+                SettingsItem(Icons.Outlined.Grain, stringResource(R.string.zoom_enhance_denoise), zoomDenoiseDescription(prefs.zoomEnhanceDenoise), enabled = prefs.zoomEnhanceActive, onClick = { dialog = SettingsDialog.ZOOM_DENOISE })
             }
         }
         item {
-            SettingsGroup("Video") {
-                SettingsItem(Icons.Outlined.HighQuality, "Resolution", if (frontRecords == videoResolution) videoResolution.value else "${videoResolution.value}. The front camera records ${frontRecords.value}.", onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
-                SettingsItem(Icons.Outlined.Speed, "Frame rate", if (offers60) shownRate.label else "${shownRate.label}. 60 fps isn't offered at ${videoResolution.value} by this phone's cameras.", onClick = { dialog = SettingsDialog.FRAME_RATE })
-                SettingsItem(Icons.Outlined.Vibration, "Stabilization", prefs.videoStabilization.label, onClick = { dialog = SettingsDialog.STABILIZATION })
+            SettingsGroup(stringResource(R.string.mode_video)) {
+                SettingsItem(Icons.Outlined.HighQuality, stringResource(R.string.resolution), if (frontRecords == videoResolution) videoResolution.value else stringResource(R.string.video_resolution_front, videoResolution.value, frontRecords.value), onClick = { dialog = SettingsDialog.VIDEO_RESOLUTION })
+                SettingsItem(Icons.Outlined.Speed, stringResource(R.string.frame_rate), if (offers60) stringResource(shownRate.labelRes) else stringResource(R.string.frame_rate_no_60, stringResource(shownRate.labelRes), videoResolution.value), onClick = { dialog = SettingsDialog.FRAME_RATE })
+                SettingsItem(Icons.Outlined.Vibration, stringResource(R.string.stabilization), stringResource(prefs.videoStabilization.labelRes), onClick = { dialog = SettingsDialog.STABILIZATION })
                 CalibrationRow()
                 // Debuggable builds only, once a video was recorded.
                 val clipData = remember(prefs.videoStabilization) { AppStabilizerShare.files(context) }
                 if (clipData.isNotEmpty()) {
-                    SettingsItem(Icons.Outlined.BugReport, "Share stabilization test data", "How the phone moved and what its camera reported in the last ${clipData.size} videos and calibrations. No location, picture or sound.", onClick = { AppStabilizerShare.share(context) })
+                    SettingsItem(Icons.Outlined.BugReport, stringResource(R.string.share_stabilization_data), stringResource(R.string.share_stabilization_data_note, clipData.size), onClick = { AppStabilizerShare.share(context) })
                 }
-                SettingsItem(Icons.Outlined.HdrAuto, "HDR video", "Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.", prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
-                SettingsItem(Icons.Outlined.VideoFile, "Video format", prefs.videoCodec.label, onClick = { dialog = SettingsDialog.VIDEO_CODEC })
-                if (opusEncoderAvailable) SettingsItem(Icons.Outlined.AudioFile, "Audio format", prefs.audioCodec.label, onClick = { dialog = SettingsDialog.AUDIO_CODEC })
-                SettingsItem(Icons.Outlined.MicExternalOn, "Microphone", MicPolicy.status(prefs.microphone, rememberConnectedMics()), onClick = { dialog = SettingsDialog.MICROPHONE })
+                SettingsItem(Icons.Outlined.HdrAuto, stringResource(R.string.hdr_video), stringResource(R.string.hdr_video_note), prefs.hdrVideo, onCheckedChange = { toggle(SettingToggle.HDR_VIDEO, it) })
+                SettingsItem(Icons.Outlined.VideoFile, stringResource(R.string.video_format), stringResource(prefs.videoCodec.labelRes), onClick = { dialog = SettingsDialog.VIDEO_CODEC })
+                if (opusEncoderAvailable) SettingsItem(Icons.Outlined.AudioFile, stringResource(R.string.audio_format), stringResource(prefs.audioCodec.labelRes), onClick = { dialog = SettingsDialog.AUDIO_CODEC })
+                SettingsItem(Icons.Outlined.MicExternalOn, stringResource(R.string.microphone), micStatusText(prefs.microphone, rememberConnectedMics()).text(), onClick = { dialog = SettingsDialog.MICROPHONE })
                 MicLevelItem(prefs.micLevelDb, actions.onMicLevel)
-                SettingsItem(Icons.Outlined.SettingsVoice, "Audio zoom", "Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can't steer the microphones yet.", prefs.audioZoom, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
-                SettingsItem(Icons.Outlined.Brightness4, "Optimize FPS", "At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).", prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
+                SettingsItem(Icons.Outlined.SettingsVoice, stringResource(R.string.audio_zoom), stringResource(R.string.audio_zoom_note), prefs.audioZoom, onCheckedChange = { toggle(SettingToggle.AUDIO_ZOOM, it) })
+                SettingsItem(Icons.Outlined.Brightness4, stringResource(R.string.optimize_fps), stringResource(R.string.optimize_fps_note), prefs.optimizeFps, onCheckedChange = { toggle(SettingToggle.OPTIMIZE_FPS, it) })
             }
         }
         item {
-            SettingsGroup("Appearance") {
-                SettingsItem(Icons.Outlined.Palette, "App icon", appIcon.label, onClick = { dialog = SettingsDialog.APP_ICON })
+            SettingsGroup(stringResource(R.string.group_appearance)) {
+                SettingsItem(Icons.Outlined.Palette, stringResource(R.string.app_icon), stringResource(appIcon.labelRes), onClick = { dialog = SettingsDialog.APP_ICON })
             }
         }
         item {
-            SettingsGroup("Advanced") {
-                SettingsItem(Icons.Outlined.FlashlightOn, "Timer light", "Flash the rear light during the timer countdown", prefs.timerLight, onCheckedChange = { toggle(SettingToggle.TIMER_LIGHT, it) })
-                SettingsItem(Icons.Outlined.ScubaDiving, "Underwater", "Restore the reds and greens water takes out, in the viewfinder, photos and video. For a phone in a waterproof case or housing. On cameras that can't adjust their own colors, photos are corrected after saving and the viewfinder shows an approximation; video stays as shot there.", prefs.underwater, onCheckedChange = { toggle(SettingToggle.UNDERWATER, it) })
+            SettingsGroup(stringResource(R.string.group_advanced)) {
+                SettingsItem(Icons.Outlined.FlashlightOn, stringResource(R.string.timer_light), stringResource(R.string.timer_light_note), prefs.timerLight, onCheckedChange = { toggle(SettingToggle.TIMER_LIGHT, it) })
+                SettingsItem(Icons.Outlined.ScubaDiving, stringResource(R.string.underwater), stringResource(R.string.underwater_note), prefs.underwater, onCheckedChange = { toggle(SettingToggle.UNDERWATER, it) })
                 SettingsItem(
-                    Icons.Outlined.Notifications, "What's new notifications",
+                    Icons.Outlined.Notifications, stringResource(R.string.whats_new_notifications),
                     if (prefs.whatsNewNotifications && !notificationsAllowed) {
-                        "Notifications are off for this app in Android. Turn this on to allow them."
+                        stringResource(R.string.whats_new_notifications_blocked)
                     } else {
-                        "After an update, one quiet notification lists what changed. No sound, no popup."
+                        stringResource(R.string.whats_new_notifications_note)
                     },
                     prefs.whatsNewNotifications && notificationsAllowed,
                     onCheckedChange = { toggle(SettingToggle.WHATS_NEW, it) },
                 )
-                SettingsItem(Icons.Outlined.RestartAlt, "Run setup again", "Permissions, the power button shortcut and the test of what this phone can do", onClick = actions.onRunSetup)
+                SettingsItem(Icons.Outlined.RestartAlt, stringResource(R.string.run_setup), stringResource(R.string.run_setup_note), onClick = actions.onRunSetup)
                 if (BuildConfig.DEBUG) {
-                    SettingsItem(Icons.Outlined.BugReport, "Save Night test data", "Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 80 MB) in Download/Aspicio. After the photo it takes about 12 test pictures with other focus and noise settings: keep the phone still until \"Processing\" shows. No location.", prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
+                    SettingsItem(Icons.Outlined.BugReport, stringResource(R.string.night_test_data), stringResource(R.string.night_test_data_note), prefs.nightTestData, onCheckedChange = { toggle(SettingToggle.NIGHT_TEST_DATA, it) })
                 }
             }
         }
@@ -558,12 +569,12 @@ fun SettingsList(
         item { SupportCard(onClick = { actions.onOpenUrl(AppLinks.DONATE) }) }
         item { AppInfoCard(versionName, appIcon) }
         item {
-            SettingsGroup("About") {
-                SettingsItem(Icons.Outlined.Code, "Source code", "github.com/fearmikey/Aspicio-Camera", external = true, onClick = { actions.onOpenUrl(AppLinks.SOURCE_CODE) })
-                SettingsItem(Icons.Outlined.NewReleases, "What's new", "What changed in version $versionName", onClick = actions.onOpenWhatsNew)
-                SettingsItem(Icons.Outlined.BugReport, "Report an issue", "Bugs and feature requests on GitHub", external = true, onClick = { actions.onOpenUrl(AppLinks.ISSUES) })
-                SettingsItem(Icons.Outlined.Gavel, "License", "GNU General Public License v3.0 or later", onClick = { dialog = SettingsDialog.LICENSE })
-                SettingsItem(Icons.Outlined.Description, "Open-source licenses", "OpenCV, AndroidX and Kotlin (Apache-2.0)", onClick = { dialog = SettingsDialog.OPEN_SOURCE_LICENSES })
+            SettingsGroup(stringResource(R.string.group_about)) {
+                SettingsItem(Icons.Outlined.Code, stringResource(R.string.source_code), "github.com/fearmikey/Aspicio-Camera", external = true, onClick = { actions.onOpenUrl(AppLinks.SOURCE_CODE) })
+                SettingsItem(Icons.Outlined.NewReleases, stringResource(R.string.whats_new), stringResource(R.string.whats_new_note, versionName), onClick = actions.onOpenWhatsNew)
+                SettingsItem(Icons.Outlined.BugReport, stringResource(R.string.report_issue), stringResource(R.string.report_issue_note), external = true, onClick = { actions.onOpenUrl(AppLinks.ISSUES) })
+                SettingsItem(Icons.Outlined.Gavel, stringResource(R.string.license), stringResource(R.string.license_note), onClick = { dialog = SettingsDialog.LICENSE })
+                SettingsItem(Icons.Outlined.Description, stringResource(R.string.open_source_licenses), stringResource(R.string.open_source_licenses_note), onClick = { dialog = SettingsDialog.OPEN_SOURCE_LICENSES })
             }
         }
     }
@@ -586,25 +597,35 @@ private fun CalibrationRow() {
     if (!offered || !CalibrationOffer.fastEnough(context, speed)) return
     val done = remember(changes) { CalibrationOffer.done(context) }
     SettingsItem(
-        Icons.Outlined.ScreenRotationAlt, "Calibrate stabilization",
-        done?.let { "$it. Tap to measure again." } ?: "Once, about 15 seconds: helps Standard keep videos steadier when you pan or zoom in far",
+        Icons.Outlined.ScreenRotationAlt, stringResource(R.string.calibrate_stabilization),
+        if (done) calibratedText(context) else stringResource(R.string.calibrate_note),
         onClick = { StabilizerCalibrationActivity.open(context) },
     )
 }
 
-/** A Zoom Enhance detail level for its setting row and dialog; Auto names the level it picks here. */
-private fun zoomDetailDescription(detail: ZoomEnhanceDetail, autoDetail: ZoomEnhanceDetail): String = when (detail) {
-    ZoomEnhanceDetail.AUTO -> "Auto (${autoDetail.label} on this phone)"
-    ZoomEnhanceDetail.FAST -> "Fast"
-    ZoomEnhanceDetail.BALANCED -> "Balanced"
-    ZoomEnhanceDetail.MAX -> "Max detail (slowest)"
+/** Debuggable builds also show what was measured. */
+@Composable
+private fun calibratedText(context: android.content.Context): String {
+    val lateMs = GyroDelays.guidedMs(context)
+    return if (lateMs != null && ClipTrace.enabled(context)) stringResource(R.string.calibrate_done_value, Decimal(lateMs).format(numberLocale(currentResources())))
+    else stringResource(R.string.calibrate_done)
 }
 
+/** A Zoom Enhance detail level for its setting row and dialog; Auto names the level it picks here. */
+@Composable
+private fun zoomDetailDescription(detail: ZoomEnhanceDetail, autoDetail: ZoomEnhanceDetail): String = when (detail) {
+    ZoomEnhanceDetail.AUTO -> stringResource(R.string.detail_auto_here, stringResource(autoDetail.labelRes))
+    ZoomEnhanceDetail.FAST -> stringResource(R.string.detail_fast)
+    ZoomEnhanceDetail.BALANCED -> stringResource(R.string.detail_balanced)
+    ZoomEnhanceDetail.MAX -> stringResource(R.string.detail_max_slowest)
+}
+
+@Composable
 private fun zoomDenoiseDescription(denoise: ZoomEnhanceDenoise): String = when (denoise) {
-    ZoomEnhanceDenoise.AUTO -> "Auto (more in low light)"
-    ZoomEnhanceDenoise.LOW -> "Low (keeps grain and fine texture)"
-    ZoomEnhanceDenoise.MEDIUM -> "Medium"
-    ZoomEnhanceDenoise.HIGH -> "High (smoothest)"
+    ZoomEnhanceDenoise.AUTO -> stringResource(R.string.denoise_auto)
+    ZoomEnhanceDenoise.LOW -> stringResource(R.string.denoise_low)
+    ZoomEnhanceDenoise.MEDIUM -> stringResource(R.string.denoise_medium)
+    ZoomEnhanceDenoise.HIGH -> stringResource(R.string.denoise_high)
 }
 
 /** A titled section: header text above a rounded card holding the rows. */
@@ -699,7 +720,7 @@ fun SettingsItem(
             )
             external -> Icon(
                 Icons.AutoMirrored.Outlined.OpenInNew,
-                contentDescription = "Opens in browser",
+                contentDescription = stringResource(R.string.opens_in_browser),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
@@ -735,16 +756,16 @@ private fun MicLevelItem(db: Int, onChange: (Int) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 SettingsItem(
-                    Icons.Outlined.GraphicEq, "Mic level: ${MicLevel.label(shown)}",
-                    "How loud videos are recorded. Not on extra lenses that are separate cameras." +
-                        (MicLevel.hint(shown)?.let { " $it" } ?: ""),
+                    Icons.Outlined.GraphicEq, stringResource(R.string.mic_level_value, decibelText(shown).text()),
+                    stringResource(R.string.mic_level_note) +
+                        (micLevelHint(shown)?.let { " $it" } ?: ""),
                 )
             }
             if (shown != MicLevel.DEFAULT_DB) {
                 TextButton(onClick = {
                     shown = MicLevel.DEFAULT_DB
                     onChange(MicLevel.DEFAULT_DB)
-                }) { Text("Reset") }
+                }) { Text(stringResource(R.string.reset)) }
             }
         }
         MicLevelSlider(shown, onMove = { shown = it }, onDone = { onChange(shown) }, modifier = Modifier.padding(start = 56.dp))
@@ -772,13 +793,13 @@ private fun AppInfoCard(versionName: String, appIcon: AppIcon) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Version $versionName",
+                text = stringResource(R.string.version, versionName),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Free & open source. No ads, no analytics, no network access. All processing happens on your device using OpenCV and the Android camera APIs.",
+                text = stringResource(R.string.app_promise),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -791,7 +812,7 @@ private fun AppInfoCard(versionName: String, appIcon: AppIcon) {
 @Composable
 private fun SupportCard(onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        SettingsHeader("Support")
+        SettingsHeader(stringResource(R.string.group_support))
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(24.dp),
@@ -806,14 +827,14 @@ private fun SupportCard(onClick: () -> Unit) {
                 Icon(Icons.Outlined.LocalCafe, contentDescription = null, modifier = Modifier.size(28.dp))
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Buy me a coffee", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.donate), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Enjoying the app? A small tip keeps it free, ad-free and in active development.",
+                        stringResource(R.string.donate_note),
                         style = MaterialTheme.typography.bodySmall,
                         lineHeight = 16.sp,
                     )
                 }
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "Opens in browser", modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = stringResource(R.string.opens_in_browser), modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -824,21 +845,15 @@ private fun LicenseDialog(onViewFull: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Gavel, contentDescription = null) },
-        title = { Text("GNU GPL v3.0 or later") },
+        title = { Text(stringResource(R.string.license_title)) },
         text = {
             Text(
-                text = "Copyright (C) 2026 the Aspicio Camera contributors.\n\n" +
-                    "This program is free software: you can redistribute it and/or modify it under the terms of the " +
-                    "GNU General Public License as published by the Free Software Foundation, either version 3 of the " +
-                    "License, or (at your option) any later version.\n\n" +
-                    "This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without " +
-                    "even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU " +
-                    "General Public License for more details.",
+                text = stringResource(R.string.license_notice),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
-        confirmButton = { TextButton(onClick = onViewFull) { Text("Full license") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onViewFull) { Text(stringResource(R.string.license_full)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }
 
@@ -847,10 +862,10 @@ private fun OpenSourceLicensesDialog(onViewApache: () -> Unit, onDismiss: () -> 
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Outlined.Description, contentDescription = null) },
-        title = { Text("Open-source licenses") },
+        title = { Text(stringResource(R.string.open_source_licenses)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("This app is built with these free software libraries:", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.open_source_licenses_intro), style = MaterialTheme.typography.bodyMedium)
                 ThirdPartyLicenses.forEach { (name, license) ->
                     Column(modifier = Modifier.padding(top = 12.dp)) {
                         Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -859,8 +874,8 @@ private fun OpenSourceLicensesDialog(onViewApache: () -> Unit, onDismiss: () -> 
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onViewApache) { Text("Apache 2.0 text") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onViewApache) { Text(stringResource(R.string.license_apache_text)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
     )
 }
 
@@ -869,11 +884,11 @@ fun <T> ChoiceDialog(
     title: String,
     options: List<T>,
     selected: T,
-    label: (T) -> String,
+    label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
     /** Optional second line under each option's label. */
-    description: ((T) -> String)? = null,
+    description: (@Composable (T) -> String)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -905,7 +920,7 @@ fun <T> ChoiceDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

@@ -50,12 +50,12 @@ class BackgroundSaveService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Finishing photos", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, applicationContext.getString(R.string.notification_channel_finishing), NotificationManager.IMPORTANCE_LOW)
             )
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("Finishing photo")
+            .setContentTitle(applicationContext.getString(R.string.notification_finishing))
             .setOngoing(true)
             .setSilent(true)
             .build()

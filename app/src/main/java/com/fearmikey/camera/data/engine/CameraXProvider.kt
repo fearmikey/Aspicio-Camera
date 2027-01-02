@@ -39,12 +39,13 @@ import com.fearmikey.camera.data.engine.processing.ImageTags
 import com.fearmikey.camera.data.engine.processing.PortraitNetworks
 import com.fearmikey.camera.data.engine.processing.PanoramaFrameAnalyzer
 import com.fearmikey.camera.data.engine.processing.PanoramaSession
-import com.fearmikey.camera.data.engine.processing.PanoramaTooShortException
 import com.fearmikey.camera.data.engine.processing.PortraitSegmenter
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.data.engine.processing.ZoomEnhancer
 import com.fearmikey.camera.data.engine.processing.readAssetDirect
 import com.fearmikey.camera.data.repository.MediaSaver
+import com.fearmikey.camera.domain.model.CaptureProblem
+import com.fearmikey.camera.domain.model.CaptureProblemException
 import com.fearmikey.camera.domain.model.DetectedDocument
 import com.fearmikey.camera.domain.model.CameraHardwareCapabilities
 import com.fearmikey.camera.domain.model.CameraFacings
@@ -77,7 +78,6 @@ import com.fearmikey.camera.domain.model.NightExposure
 import com.fearmikey.camera.domain.model.NightFocus
 import com.fearmikey.camera.domain.model.FocusMemory
 import com.fearmikey.camera.domain.model.NightViewfinder
-import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.ViewfinderExposure
 import com.fearmikey.camera.domain.model.LensStops
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -867,7 +867,7 @@ class CameraXProvider(
                 }
                 // The encoder lists the format for this size, but CameraX refuses it: the camera's own codecs.
                 if (bound == null && (opus || videoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264) && videoCapture != null) {
-                    Log.w(TAG, "Video format: bind with ${videoCodec.label}${if (opus) " and Opus" else ""} failed, using the camera's default codecs")
+                    Log.w(TAG, "Video format: bind with ${videoCodec.name}${if (opus) " and Opus" else ""} failed, using the camera's default codecs")
                     videoCapture?.let { useCases.remove(it) }
                     videoCodec = com.fearmikey.camera.domain.model.VideoCodec.H264
                     opus = false
@@ -2120,7 +2120,7 @@ class CameraXProvider(
             mainExecutor.execute { applyProConfigLive() } // release AE/AWB lock
             scope.launch(Dispatchers.Default) {
                 try {
-                    val bitmap = session.stitch() ?: throw PanoramaTooShortException()
+                    val bitmap = session.stitch() ?: throw CaptureProblemException(CaptureProblem.PANORAMA_TOO_SHORT)
                     session.close()
                     val uri = try {
                         mediaSaver.saveJpeg(bitmap, MediaKind.PANORAMA, "PANO", location)
@@ -2245,7 +2245,7 @@ class CameraXProvider(
                         } else if (recordEvent.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
                             // Nobody stopped it: tell whoever started it that it is over.
                             activeRecording = null
-                            onError(VideoSizeLimitException())
+                            onError(CaptureProblemException(CaptureProblem.VIDEO_SIZE_LIMIT))
                         }
                     } else {
                         activeRecording = null
@@ -2254,9 +2254,9 @@ class CameraXProvider(
                             val ms = SystemClock.elapsedRealtime() - startedAt
                             val frames = deliveredFrames - framesBefore
                             Log.w(TAG, "Recording: nothing saved after $ms ms, $frames camera frames")
-                            Exception(com.fearmikey.camera.domain.model.EmptyRecording.message(ms, frames), cause)
+                            CaptureProblemException(com.fearmikey.camera.domain.model.EmptyRecording.problem(ms, frames), cause = cause)
                         } else {
-                            cause as? Exception ?: Exception("Recording failed (${recordEvent.error})", cause)
+                            cause as? Exception ?: CaptureProblemException(CaptureProblem.RECORDING_FAILED, recordEvent.error, cause = cause)
                         }
                         // Report once: to whoever stopped the recording, else to the starter.
                         if (stopError != null) stopError(error) else onError(error)
@@ -2280,7 +2280,7 @@ class CameraXProvider(
             boundVideoHlg -> "HLG 10-bit, HEVC"
             boundVideoCodec != com.fearmikey.camera.domain.model.VideoCodec.H264 -> "SDR, $boundVideoCodec: ${videoCodecFor(currentPrefs).reason}"
             videoCodecFor(currentPrefs).codec != com.fearmikey.camera.domain.model.VideoCodec.H264 ->
-                "SDR, camera's default codec (${videoCodecFor(currentPrefs).codec.label} was refused)"
+                "SDR, camera's default codec (${videoCodecFor(currentPrefs).codec.name} was refused)"
             else -> "SDR, camera's default codec: ${videoCodecFor(currentPrefs).reason}"
         }
         val zoom = if (currentPrefs.audioZoom) {

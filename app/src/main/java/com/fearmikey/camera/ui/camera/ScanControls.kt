@@ -46,15 +46,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.data.engine.analysis.DocumentFrame
 import com.fearmikey.camera.domain.model.DocumentQuad
 import com.fearmikey.camera.domain.model.ScanFilter
+import com.fearmikey.camera.ui.util.labelRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -119,7 +122,7 @@ fun DocumentOverlay(
         }
         // At the top of the viewfinder (as Panorama's hint): the zoom row sits at the bottom.
         ScanHint(
-            text = if (noDocumentHint && showHint) "Point at a document" else null,
+            text = if (noDocumentHint && showHint) stringResource(R.string.scan_point_at_document) else null,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
         )
     }
@@ -180,7 +183,7 @@ fun ScanReviewScreen(
     ) {
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             Text(
-                if (adjusting) "Drag the corners to the page edges" else "Page Scan",
+                if (adjusting) stringResource(R.string.scan_drag_corners) else stringResource(R.string.mode_page_scan),
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -202,16 +205,16 @@ fun ScanReviewScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (review.fromMultiShot) {
-                    ReviewAction(Icons.AutoMirrored.Filled.ArrowBack, "Back", enabled = !review.saving, onClick = onRetake)
+                    ReviewAction(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), enabled = !review.saving, onClick = onRetake)
                 } else {
-                    ReviewAction(Icons.Default.Close, "Retake", enabled = !review.saving, onClick = onRetake)
+                    ReviewAction(Icons.Default.Close, stringResource(R.string.scan_retake), enabled = !review.saving, onClick = onRetake)
                 }
                 if (adjusting) {
-                    ReviewAction(Icons.Default.Refresh, "Reset", enabled = true, onClick = onResetCorners)
-                    ReviewPrimary(Icons.Default.Check, "Done", busy = false, onClick = onDoneAdjusting)
+                    ReviewAction(Icons.Default.Refresh, stringResource(R.string.reset), enabled = true, onClick = onResetCorners)
+                    ReviewPrimary(Icons.Default.Check, stringResource(R.string.done), busy = false, onClick = onDoneAdjusting)
                 } else {
-                    ReviewAction(Icons.Default.Crop, "Adjust", enabled = !review.saving, onClick = onAdjust)
-                    ReviewPrimary(Icons.Default.Check, "Save", busy = review.saving, onClick = onSave)
+                    ReviewAction(Icons.Default.Crop, stringResource(R.string.scan_adjust), enabled = !review.saving, onClick = onAdjust)
+                    ReviewPrimary(Icons.Default.Check, stringResource(R.string.save), busy = review.saving, onClick = onSave)
                 }
             }
         }
@@ -227,7 +230,7 @@ private fun PagePreview(preview: Bitmap?) {
     val image = remember(preview) { preview.asImageBitmap() }
     Image(
         bitmap = image,
-        contentDescription = "Scanned page",
+        contentDescription = stringResource(R.string.scan_page),
         contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxSize(),
     )
@@ -246,7 +249,7 @@ private fun FilterRow(selected: ScanFilter, enabled: Boolean, onFilter: (ScanFil
             val isSelected = filter == selected
             val bg by animateColorAsState(if (isSelected) CameraHighlight else Color.White.copy(alpha = 0.12f), tween(160), label = "scanFilterBg")
             Text(
-                filter.label,
+                stringResource(filter.labelRes),
                 color = if (isSelected) OnCameraHighlight else Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,

@@ -61,11 +61,13 @@ object WhatsNewNotifier {
 
     @SuppressLint("MissingPermission") // checked by canPost() right before
     private fun post(context: Context): Boolean = runCatching {
+        val app = context.applicationContext
+        val fallback = app.getString(R.string.whats_new_fallback)
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "What's new", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "What changed, once after each update"
+                NotificationChannel(CHANNEL_ID, app.getString(R.string.whats_new), NotificationManager.IMPORTANCE_LOW).apply {
+                    description = app.getString(R.string.whats_new_channel_description)
                 }
             )
         }
@@ -78,9 +80,9 @@ object WhatsNewNotifier {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(WhatsNew.title(BuildConfig.VERSION_NAME))
-            .setContentText(WhatsNew.summary(notes))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(notes ?: WhatsNew.FALLBACK_BODY))
+            .setContentTitle(app.getString(R.string.whats_new_title, BuildConfig.VERSION_NAME))
+            .setContentText(WhatsNew.summary(notes) ?: fallback)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notes ?: fallback))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setContentIntent(open)

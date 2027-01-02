@@ -6,10 +6,14 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.MicLevel
+import com.fearmikey.camera.ui.util.decibelText
+import com.fearmikey.camera.ui.util.text
 import kotlin.math.roundToInt
 
 /** The "Mic level" slider of the quick settings and the full settings, in steps of 1 dB. */
@@ -23,6 +27,8 @@ internal fun MicLevelSlider(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val label = stringResource(R.string.mic_level)
+    val value = decibelText(db).text()
     Slider(
         value = db.toFloat(),
         onValueChange = { onMove(MicLevel.clamp(it.roundToInt())) },
@@ -39,8 +45,12 @@ internal fun MicLevelSlider(
             disabledInactiveTickColor = Color.Transparent,
         ),
         modifier = modifier.semantics {
-            contentDescription = "Mic level"
-            stateDescription = MicLevel.label(db)
+            contentDescription = label
+            stateDescription = value
         },
     )
 }
+
+/** What to know about a boost, shown by the slider; null when there is nothing to say. */
+@Composable
+internal fun micLevelHint(db: Int): String? = if (db > 0) stringResource(R.string.mic_level_boost_hint) else null

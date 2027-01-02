@@ -46,17 +46,10 @@ object WhatsNew {
         }
     }
 
-    /** The notification's title. */
-    fun title(versionName: String): String = "What's new in Aspicio Camera $versionName"
-
-    /** Shown when this version has no changelog file (see [NOTES_ASSET]). */
-    const val FALLBACK_BODY = "Tap to see what changed"
-
     /** The release notes as shipped ([NOTES_ASSET]'s text), or null when missing or blank. */
     fun notes(raw: String?): String? = raw?.trim()?.replace("\r\n", "\n")?.takeIf { it.isNotEmpty() }
 
-    /** The collapsed notification's one line: the first note without its bullet. */
-    fun summary(notes: String?): String =
+    /** The collapsed notification's one line: the first note without its bullet; null without notes. */
+    fun summary(notes: String?): String? =
         notes?.lineSequence()?.map { it.trim().trimStart('•', '-', '*').trim() }?.firstOrNull { it.isNotEmpty() }
-            ?: FALLBACK_BODY
 }
