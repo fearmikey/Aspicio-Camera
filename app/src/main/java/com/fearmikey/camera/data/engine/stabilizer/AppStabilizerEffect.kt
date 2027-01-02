@@ -20,6 +20,7 @@ import com.fearmikey.camera.domain.stabilizer.LoadGovernor
 import com.fearmikey.camera.domain.stabilizer.PanPipeline
 import com.fearmikey.camera.domain.stabilizer.PanStabilizer
 import com.fearmikey.camera.domain.stabilizer.PictureAxes
+import com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier
 import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -54,6 +55,8 @@ internal class AppStabilizerProcessor(
     private val gyro = GyroTrack()
     @Volatile private var gyroLate = GyroDelays.lateNanos(context) ?: 0L
     private val stabilizer = PanStabilizer(gyro, lookAhead)
+    /** The live picture's own, lighter steadying, from the same gyro and camera data. */
+    val viewfinder = ViewfinderSteadier(gyro)
     private val slots = AppStabilizerBudget.slots(lookAhead)
     private val pipeline = PanPipeline(stabilizer, slots, Frames())
     private val source = GyroSource(context) { t, x, y, z ->
@@ -140,6 +143,7 @@ internal class AppStabilizerProcessor(
             null
         } ?: return
         stabilizer.addView(view)
+        viewfinder.view(view, streamLong)
         pipeline.governor.camera(view.startNanos)
         trace?.frame(view)
         attempt?.view(view)

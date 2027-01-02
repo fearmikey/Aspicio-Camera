@@ -625,6 +625,7 @@ fun CameraScreen(
                 zoomLevel = { viewModel.pinchZoomBase },
                 viewfinderCrop = viewModel.viewfinderCrop,
                 recordingCrop = viewModel.recordingCrop,
+                steadyViewfinder = viewModel::steadyViewfinder,
                 isFrontCamera = uiState.isFrontCamera,
                 gridMode = uiState.userPreferences.gridMode,
                 showLeveler = uiState.userPreferences.showLeveler,
@@ -1296,6 +1297,8 @@ fun CameraPreview(
     viewfinderCrop: StateFlow<Float> = NoViewfinderCrop,
     /** Closer still, to show what the app's stabilizer records (CaptureEngine.recordingCrop, 1 = no difference). */
     recordingCrop: StateFlow<Float> = NoViewfinderCrop,
+    /** Where a frame goes inside [recordingCrop]'s margin to shake less (CaptureEngine.steadyViewfinder). */
+    steadyViewfinder: (Long, Boolean, Double, Double, com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier.Shift) -> Boolean = { _, _, _, _, _ -> false },
     isFrontCamera: Boolean,
     gridMode: com.fearmikey.camera.domain.model.GridMode,
     showLeveler: Boolean,
@@ -1595,12 +1598,13 @@ fun CameraPreview(
                                 // Past the camera's maximum zoom the view shows only its center.
                                 val crop = cropState.value
                                 view.meteringPointFactory.createPoint(
-                                    com.fearmikey.camera.domain.model.ExtendedZoom.visibleToFrame(nx, crop) * view.width,
-                                    com.fearmikey.camera.domain.model.ExtendedZoom.visibleToFrame(ny, crop) * view.height,
+                                    com.fearmikey.camera.domain.model.ExtendedZoom.visibleToFrame(nx, crop) * view.width - view.translationX,
+                                    com.fearmikey.camera.domain.model.ExtendedZoom.visibleToFrame(ny, crop) * view.height - view.translationY,
                                     size / crop,
                                 )
                             } else null
                         }
+                        com.fearmikey.camera.ui.camera.ViewfinderSteadying(this, { shownVideoCrop.value }, steadyViewfinder).start()
                         onPreviewViewReady(this)
                     }
                 },

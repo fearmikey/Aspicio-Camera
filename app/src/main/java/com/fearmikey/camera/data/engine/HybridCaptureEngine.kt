@@ -342,6 +342,10 @@ class HybridCaptureEngine(
 
     override fun deliveredFrames(): Long = cameraXProvider.deliveredFrames()
     override val recordingCrop get() = cameraXProvider.recordingCrop
+    override fun steadyViewfinder(
+        nanos: Long, next: Boolean, roomRight: Double, roomDown: Double,
+        out: com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier.Shift,
+    ) = cameraXProvider.steadyViewfinder(nanos, next, roomRight, roomDown, out)
     override val wideVideoViewfinder get() = cameraXProvider.wideVideoViewfinder
 
     override val soundWarning get() = cameraXProvider.soundWarning
