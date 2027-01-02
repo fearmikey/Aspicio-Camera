@@ -593,6 +593,77 @@ ShotMatch matchShot(const cv::Mat& map, const cv::Mat& shot) {
     return best;
 }
 
+namespace {
+
+/**
+ * Which of two lined-up RGBA pictures of the same print has haze over it: 1 = [a], -1 = [b], 0 =
+ * neither, or the signs don't agree. Haze lifts the darkest parts, both against the other picture
+ * and against the paper around them. Uneven haze over a plain area passes only one of the two tests.
+ * Blank paper shows none of it and goes with the print near by. [proven] gets how far each place has
+ * such print itself, 0..1.
+ */
+cv::Mat hazeBetween(const cv::Mat& a, const cv::Mat& b, const cv::Mat& valid, cv::Mat& proven) {
+    cv::Mat x, y, w;
+    cv::cvtColor(b, x, cv::COLOR_RGBA2GRAY);
+    cv::cvtColor(a, y, cv::COLOR_RGBA2GRAY);
+    x.convertTo(x, CV_32F);
+    y.convertTo(y, CV_32F);
+    valid.convertTo(w, CV_32F, 1 / 255.0);
+    const auto around = [&](const cv::Mat& m, double sigma) {
+        cv::Mat r;
+        cv::GaussianBlur(m.mul(w), r, {}, sigma);
+        return r;
+    };
+    const cv::Mat one = cv::Mat::ones(x.size(), CV_32F), n = around(one, 5);
+    const cv::Mat mx = around(x, 5), my = around(y, 5), xx = around(x.mul(x), 5), yy = around(y.mul(y), 5), xy = around(x.mul(y), 5);
+    // The light of the two, from so far around that a reflection hardly counts.
+    const cv::Mat farX = around(x, 60), farY = around(y, 60);
+    const auto extreme = [](const cv::Mat& m, bool dark) {
+        cv::Mat r;
+        cv::GaussianBlur(m, r, {}, 0.8);
+        const cv::Mat disc = cv::getStructuringElement(cv::MORPH_ELLIPSE, {11, 11});
+        if (dark) cv::erode(r, r, disc); else cv::dilate(r, r, disc);
+        cv::GaussianBlur(r, r, {}, 2);
+        return r;
+    };
+    const cv::Mat darkX = extreme(x, true), darkY = extreme(y, true), paperX = extreme(x, false), paperY = extreme(y, false);
+    cv::Mat haze = cv::Mat::zeros(x.size(), CV_32F), told = haze.clone();
+    for (int r = 0; r < haze.rows; ++r) {
+        for (int c = 0; c < haze.cols; ++c) {
+            const float k = n.at<float>(r, c);
+            if (k < 0.3f || valid.at<uchar>(r, c) == 0) continue;
+            const float ax = mx.at<float>(r, c) / k, ay = my.at<float>(r, c) / k;
+            const float vx = xx.at<float>(r, c) / k - ax * ax, vy = yy.at<float>(r, c) / k - ay * ay;
+            const float cov = xy.at<float>(r, c) / k - ax * ay;
+            // Print on both, and the same print.
+            if (vx < 60 || vy < 60 || cov < 0.7f * std::sqrt(vx * vy)) continue;
+            const float light = farY.at<float>(r, c) / std::max(1.f, farX.at<float>(r, c));
+            const float lifted = darkY.at<float>(r, c) - light * darkX.at<float>(r, c);
+            const float paler = 200 * (darkY.at<float>(r, c) / std::max(1.f, paperY.at<float>(r, c)) - darkX.at<float>(r, c) / std::max(1.f, paperX.at<float>(r, c)));
+            told.at<float>(r, c) = 1;
+            if (lifted * paler <= 0) continue;
+            const float amount = std::min(std::abs(lifted), std::abs(paler));
+            haze.at<float>(r, c) = std::clamp((amount - 14) / 12, 0.f, 1.f) * (lifted > 0 ? 1.f : -1.f);
+        }
+    }
+    cv::Mat near, nearTold, wide, wideTold;
+    cv::GaussianBlur(haze, near, {}, 2);
+    cv::GaussianBlur(told, nearTold, {}, 2);
+    cv::GaussianBlur(haze, wide, {}, 10);
+    cv::GaussianBlur(told, wideTold, {}, 10);
+    for (int r = 0; r < haze.rows; ++r) {
+        for (int c = 0; c < haze.cols; ++c) {
+            const float t = nearTold.at<float>(r, c), f = wideTold.at<float>(r, c);
+            const float own = t > 1e-3f ? near.at<float>(r, c) / t : 0, other = f > 0.02f ? wide.at<float>(r, c) / f : 0;
+            haze.at<float>(r, c) = own * std::min(1.f, t) + other * (1 - std::min(1.f, t));
+        }
+    }
+    proven = nearTold;
+    return haze;
+}
+
+}  // namespace
+
 Mosaic::Mosaic(const cv::Mat& map, cv::Mat& canvas) {
     cv::resize(map, canvas, canvas.size(), 0, 0, canvas.cols > map.cols ? cv::INTER_CUBIC : cv::INTER_AREA);
     best_ = cv::Mat((canvas.rows + COARSE - 1) / COARSE + 1, (canvas.cols + COARSE - 1) / COARSE + 1, CV_32F, cv::Scalar(MAP_SCORE));
@@ -647,6 +718,11 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
         }
         cv::remap(tiny, shotLight, at, cv::noArray(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
     }
+    // A lamp mirrored in glossy paper lies over the print like haze: ink turns gray, paper hardly
+    // changes. Above 0 where the map has more of it, below where the close-up has. Always against the
+    // map, never the page merged so far, whose parts come from different photos.
+    cv::Mat proven;
+    const cv::Mat hazy = hazeBetween(mapLight, shotLight, inside, proven);
     // Places that differ (a finger in the close-up) say nothing about the light.
     const cv::Mat cells(GRID_ROWS, GRID_COLS, CV_8U, const_cast<unsigned char*>(match.cells.data()));
     cv::Mat dropped;
@@ -657,6 +733,7 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
         cv::Mat a, b, weight;
         mapLight.convertTo(a, CV_32F);
         shotLight.convertTo(b, CV_32F);
+        inside.setTo(0, cv::abs(hazy) > 0.5);  // says nothing about the light either
         inside.convertTo(weight, CV_32F, 1 / 255.0);
         a.setTo(cv::Scalar::all(0), inside == 0);
         b.setTo(cv::Scalar::all(0), inside == 0);
@@ -703,14 +780,26 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
         cv::GaussianBlur(unlike, unlike, {}, 2);
         unlike = (unlike - 14) / 10;
         cv::min(cv::max(unlike, 0), 1, unlike);
+        // Haze on the map: of course it differs, and the close-up is the better one.
+        cv::Mat share = 1 - 2 * hazy;
+        cv::min(cv::max(share, 0), 1, share);
+        unlike = unlike.mul(share);
+        cv::max(unlike, -hazy, unlike);
     }
 
-    // Score on the coarse grid: closer shots win, and of two alike the one whose edge is farther.
-    cv::Mat drop;
+    // Score on the coarse grid: one without the haze the map has wins, then closer shots, and of two
+    // alike the one whose edge is farther.
+    cv::Mat drop, clearer;
+    cv::resize(hazy, clearer, best_.size(), 0, 0, cv::INTER_LINEAR);
     {
         cv::Mat excluded = cells != COVERED, soft;
         excluded.convertTo(soft, CV_32F, 1 / 255.0);
         cv::resize(soft, drop, best_.size(), 0, 0, cv::INTER_LINEAR);
+        // A place that only differs by the haze on the map is no finger: the print is the same.
+        cv::Mat same = (hazy > 0.5) & (proven > 0.5), clear;
+        same.convertTo(soft, CV_32F, 1 / 255.0);
+        cv::resize(soft, clear, best_.size(), 0, 0, cv::INTER_LINEAR);
+        drop = drop.mul(1 - clear);
         cv::resize(unlike, soft, best_.size(), 0, 0, cv::INTER_LINEAR);
         cv::max(drop, soft, drop);
     }
@@ -722,6 +811,7 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
     for (int y = 0; y < score.rows; ++y) {
         float* s = score.ptr<float>(y);
         const float* d = drop.ptr<float>(y);
+        const float* h = clearer.ptr<float>(y);
         for (int x = 0; x < score.cols; ++x) {
             const cv::Point2f o = offsets.at<cv::Point2f>(y, x);
             const cv::Point2d p = apply(fromCanvas, {x * COARSE + o.x * sx, y * COARSE + o.y * sy});
@@ -729,7 +819,7 @@ void Mosaic::add(const cv::Mat& map, cv::Mat& canvas, const cv::Mat& shotFull, c
             const double border = std::min({p.x, p.y, shot.cols - 1 - p.x, shot.rows - 1 - p.y}) / halfShort - edge;
             const double ramp = std::min(1.0, border / 0.1);  // negative outside
             // Outside it stays negative, left out or not: there are only smeared edge pixels.
-            const double wanted = ramp > 0 ? 1 - 2 * d[x] : 1;
+            const double wanted = ramp > 0 ? (1 - 2 * d[x]) * (1 + 4 * std::max(0.f, h[x])) : 1;
             s[x] = static_cast<float>(ramp * match.magnification * (0.7 + 0.3 * std::max(0.0, border)) * wanted);
         }
     }

@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -60,7 +61,8 @@ struct View {
     bool finger = false;   // in the picture
     double color = 1;      // saturation: each zoom and exposure gets its own colors from a phone
     double lift = 1;       // how much of the folds' height: a leaflet moves when it is touched
-    double glare = 0;      // glossy paper: a bright reflection near the middle of the photo
+    double glare = 0;      // glossy paper: a bright reflection near the middle of the photo ...
+    double lampX = -1, lampY = -1;  // ... or at this place of the page, mm
 };
 
 struct Paper {
@@ -188,12 +190,25 @@ cv::Mat photograph(const Paper& lying, const View& view, cv::RNG& rng) {
                 const float gray = 0.3f * p[x][0] + 0.59f * p[x][1] + 0.11f * p[x][2];
                 for (int c = 0; c < 3; ++c) p[x][c] = std::max(0.f, gray + float(view.color) * (p[x][c] - gray));
             }
-            const double shine = view.glare * std::exp(-((u - 0.1) * (u - 0.1) + v * v) / 0.03);
+            const double shine = view.lampX >= 0 ? 0 : view.glare * std::exp(-((u - 0.1) * (u - 0.1) + v * v) / 0.03);
             p[x] = {float(p[x][0] * light * 1.03 + shine), float(p[x][1] * light + shine), float(p[x][2] * light * 0.93 + shine)};
         }
     }
     rng.fill(noise, cv::RNG::NORMAL, 0, 0.012);
     f += noise;
+    if (view.lampX >= 0) {
+        // A lamp in grainy gloss: speckled light on top of the print, black ink turns gray.
+        const cv::Point2d at = camera.project({view.lampX, view.lampY}, paper);
+        const double wide = 14 * FOCAL / view.distance;
+        cv::Mat grain(size, CV_32F);
+        rng.fill(grain, cv::RNG::NORMAL, 0, 1);
+        cv::GaussianBlur(grain, grain, {}, 1.5);
+        for (int y = 0; y < size.height; ++y) for (int x = 0; x < size.width; ++x) {
+            const double dx = (x - at.x) / (1.6 * wide), dy = (y - at.y) / wide;
+            const double shine = view.glare * std::exp(-(dx * dx + dy * dy) / 2) * std::max(0.3, 1 + 1.0 * grain.at<float>(y, x));
+            f.at<cv::Vec3f>(y, x) += cv::Vec3f::all(float(shine));
+        }
+    }
     f.convertTo(photo, CV_8U, 255);
     cv::cvtColor(photo, photo, cv::COLOR_RGB2RGBA);
     return photo;
@@ -270,6 +285,7 @@ void run(const Scene& scene, const std::string& out, int& failures) {
     std::printf("%s\n", scene.name.c_str());
     cv::RNG rng(7);
     const Camera camera(scene.whole);
+    if (const char* seed = std::getenv("SCAN_SEED")) rng = cv::RNG(std::atoi(seed));
     const cv::Mat map = photograph(scene.paper, scene.whole, rng);
     std::vector<scan::ShotMatch> matches;
     std::vector<cv::Mat> shots;
@@ -377,6 +393,12 @@ void run(const Scene& scene, const std::string& out, int& failures) {
     cv::GaussianBlur(b, b, {}, 3);
     cv::Mat difference;
     cv::absdiff(a, b, difference);
+    // Under the lamp the merged page is meant to differ from the first photo.
+    const bool lamp = scene.whole.lampX >= 0;
+    if (lamp) {
+        const cv::Point2d at = camera.project({scene.whole.lampX, scene.whole.lampY}, scene.paper);
+        cv::ellipse(difference, cv::Point2d(at.x * 384 / map.cols, at.y * 512 / map.rows), {80, 70}, 0, 0, 360, 0, cv::FILLED);
+    }
     std::vector<double> steps(difference.begin<uchar>(), difference.end<uchar>());
     check(percentile(steps, 0.99) <= 10, "light: 99 % of the merged picture within (of 255)", percentile(steps, 0.99), failures);
     // Color: a picture or a colored bar must not change where the shots meet. Finer than the light,
@@ -390,10 +412,23 @@ void run(const Scene& scene, const std::string& out, int& failures) {
         cv::GaussianBlur(x, x, {}, 3);
         cv::GaussianBlur(y, y, {}, 3);
         cv::absdiff(x, y, d);
+        if (lamp) cv::ellipse(d, cv::Point2d(scene.whole.lampX * perMm / 4, scene.whole.lampY * perMm / 4), cv::Size(cvRound(55 * perMm / 4), cvRound(45 * perMm / 4)), 0, 0, 360, cv::Scalar::all(0), cv::FILLED);
         d = d.reshape(1);
         std::vector<double> off(d.begin<uchar>(), d.end<uchar>());
         check(percentile(off, 0.99) <= 8 * scene.colors, "color: 99 % of the page within (of 255)", percentile(off, 0.99), failures);
         check(percentile(off, 0.999) <= 16 * scene.colors, "color: 99.9 % of the page within (of 255)", percentile(off, 0.999), failures);
+    }
+    // Ink that a reflection turned gray in one photo but not in the others.
+    if (scene.whole.lampX >= 0) {
+        const auto grayInk = [&](const cv::Mat& photo) {
+            const cv::Mat page = straighten(photo, scene.paper, camera);
+            cv::Mat solid;
+            cv::erode(truth < 60, solid, cv::getStructuringElement(cv::MORPH_RECT, {5, 5}));
+            const cv::Rect near = cv::Rect(cvRound((scene.whole.lampX - 25) * perMm), 0, cvRound(50 * perMm), cvRound((scene.whole.lampY + 20) * perMm)) & cv::Rect(0, 0, truth.cols, truth.rows);
+            return double(cv::countNonZero((page(near) > 75) & solid(near))) / std::max(1, cv::countNonZero(solid(near))) * 100;
+        };
+        std::printf("  %-58s %8.1f\n", "ink turned gray by the lamp in the first photo (%)", grayInk(map));
+        check(grayInk(canvas) < 3, "ink still gray in the merged page (%)", grayInk(canvas), failures);
     }
     std::printf("  match %.0f ms per close-up, merge %.0f ms for %zu into %.0f MP\n", matchMs / scene.closeUps.size(), mergeMs, shots.size(), canvas.total() / 1e6);
 
@@ -473,6 +508,15 @@ int main(int argc, char** argv) {
     {
         const Paper leaflet{readPpm(pages + "leaflet.ppm"), 0, {18, 0, 0, 22}, true};
         const double tall = leaflet.tall();
+        // The phone's second test: a lamp on the middle heading in the first photo, elsewhere in the
+        // close-ups, and in one of them on the same heading again.
+        Scene lamp{"leaflet, lamp on a heading", {leaflet.image, 0, {12, 0, 2, 16}, true}, {105, tall / 2, 265, 4, -3, 1}, {{50, tall * 0.55, 175, 3, 5, 1}, {165, tall * 0.55, 165, -4, 3, -2}, {55, tall * 0.4, 170, 5, -4, 2}, {150, tall * 0.35, 170, -3, -6, 1}}, 5.0};
+        lamp.colors = 1.5;
+        lamp.soft = true;  // the lamp's grain is somewhere in every close-up
+        lamp.whole.glare = 0.45; lamp.whole.lampX = 104; lamp.whole.lampY = 11;
+        const cv::Point2d lamps[] = {{104, 11}, {165, 60}, {30, 80}, {150, 120}};
+        for (int i = 0; i < 4; ++i) { lamp.closeUps[i].glare = 0.45; lamp.closeUps[i].lampX = lamps[i].x; lamp.closeUps[i].lampY = lamps[i].y; }
+        scenes.push_back(lamp);
         Scene s{"leaflet, steep and moving", leaflet, {105, tall / 2, 265, 4, -3, 1}, tour({10, 5, 190, tall - 10}, 3, 2, 150, rng), 6.0, 0, 1, true};
         int i = 0;
         for (View& v : s.closeUps) { v.lift = 0.75 + 0.1 * (i % 4); v.blur = i % 2 ? 1.1 : 0.8; v.color = i++ % 2 ? 1.25 : 0.85; }
