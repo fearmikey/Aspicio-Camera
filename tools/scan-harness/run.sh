@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds the Scan mode host harness and runs its synthetic document photos (see synthetic.cpp):
 # the run fails if the outline, the flattening or the looks regress. The pictures land in out/
-# (PNG when python3 with Pillow is there, else PPM).
+# (PNG when python3 with Pillow is there, else PPM). Then the multi-shot mode (mosaic.cpp), whose
+# pages are drawn with Pillow: skipped without it. Takes a few minutes.
 #
-# Needs cmake, a C++17 compiler and OpenCV 4 with core and imgproc (Debian/Ubuntu: libopencv-dev,
+# Needs cmake, a C++17 compiler and OpenCV 4 with core, imgproc, features2d and calib3d (Debian/Ubuntu: libopencv-dev,
 # or OpenCV_DIR pointing at a build).
 set -euo pipefail
 
@@ -14,6 +15,13 @@ mkdir -p "$here/out"
 
 status=0
 "$here/build/scan_synthetic" "$here/out/synthetic" || status=1
+
+mkdir -p "$here/out/pages"
+if python3 "$here/make_pages.py" "$here/out/pages"; then
+    "$here/build/scan_mosaic" "$here/out/pages" "$here/out/multishot" || status=1
+else
+    echo "multi-shot skipped: no pages (python3 with Pillow needed)"
+fi
 
 python3 - "$here/out" <<'EOF' 2> /dev/null || true
 import glob, os, sys

@@ -9,6 +9,7 @@ import androidx.camera.core.Preview
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import android.content.ContentResolver
 import android.net.Uri
@@ -63,6 +64,8 @@ class CameraViewModel(
     secureSession: Boolean = false,
     /** The first-launch setup's device check; null = none (the setup then has nothing to test). */
     private val deviceChecker: DeviceChecker? = null,
+    /** Page Scan's multi-shot mode; null = not offered. */
+    private val multiShotScanner: com.fearmikey.camera.data.engine.processing.MultiShotScanner? = null,
 ) : ViewModel(), SensorEventListener {
 
     private val _uiState = MutableStateFlow(CameraUiState())
@@ -221,6 +224,7 @@ class CameraViewModel(
         captureEngine.setOnSensorFacesListener { faces -> _sensorFaces.value = faces }
         captureEngine.setOnDocumentListener { frame -> _documentFrame.value = frame }
         captureEngine.setOnRawSkippedListener { showMessage("The camera gave no RAW here. Saved as JPEG only", 5000) }
+        viewModelScope.launch(Dispatchers.IO) { multiShotScanner?.clearOld() }
         captureEngine.setOnCaptureHandedOffListener {
             // The frame is captured and its photo is finished in the background (Portrait): the
             // shutter is free again, and the thumbnail shows that something is still coming.
@@ -803,6 +807,7 @@ class CameraViewModel(
         when {
             state.astroSession != null -> stopAstroSession()
             state.timerCountdown != null -> cancelTimer()
+            state.multiShot != null -> cancelMultiShot()
             state.isProMode -> setProModeEnabled(false)
             state.isRecording -> stopVideo()
             state.isPanoramaCapturing -> stopPanoramaCapture()
@@ -823,6 +828,7 @@ class CameraViewModel(
         // A slow capture has taken the camera from CameraX; a mode change would rebind under it.
         if (state.isRecording || state.isPanoramaCapturing || state.isSlowCapture || state.astroSession != null) return
         if (state.captureType == type && state.currentMode == nextMode) return
+        if (state.multiShot != null) return cancelMultiShot { switchCaptureType(type, nextMode) }
         if (nextMode in CameraModes.photo) lastPhotoMode = nextMode
         _uiState.update {
             it.copy(
@@ -846,6 +852,7 @@ class CameraViewModel(
         ) return
         val previous = _uiState.value.currentMode
         if (mode == previous) return
+        if (_uiState.value.multiShot != null) return cancelMultiShot { setMode(mode) }
         if (mode in CameraModes.photo) lastPhotoMode = mode
         _uiState.update { it.copy(currentMode = mode, lowLightSuggested = false, scannedCodes = emptyList()) }
         _panoramaProgress.value = null
@@ -953,7 +960,7 @@ class CameraViewModel(
             return
         }
         val state = _uiState.value
-        if (state.isProcessing) return
+        if (state.isProcessing || state.multiShot?.askDiscard == true) return
 
         // No timer where it makes no sense (Panorama: the same tap also stops a sweep).
         val timerMode = state.userPreferences.timer
@@ -1171,33 +1178,15 @@ class CameraViewModel(
     private fun captureScan() {
         // The volume key still reaches here while the review is open: one scan at a time.
         if (_uiState.value.scanReview != null) return
+        if (_uiState.value.scanShots == ScanShots.MULTI) return captureMultiShot()
         _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
         val shutterSound = ShutterSound(captureEngine::playShutterSound)
         captureEngine.captureDocument(
             onTaken = shutterSound::onTaken,
             onCaptured = { photo, document ->
                 shutterSound.onSuccess()
-                val corners = document?.corners
-                val certain = document?.certain == true
-                val filter = _uiState.value.userPreferences.scanFilter
-                _uiState.update {
-                    it.copy(
-                        isProcessing = false,
-                        capturePipeline = null,
-                        scanReview = ScanReview(
-                            source = photo,
-                            corners = corners ?: DocumentQuad.DEFAULT,
-                            detectedCorners = corners,
-                            filter = filter,
-                            step = if (certain) ScanStep.RESULT else ScanStep.ADJUST,
-                        ),
-                    )
-                }
-                when {
-                    certain -> renderScanPreview()
-                    corners != null -> showMessage("Not sure about the page. Check the corners", 3500)
-                    else -> showMessage("No document found. Drag the corners into place", 3500)
-                }
+                _uiState.update { it.copy(isProcessing = false, capturePipeline = null) }
+                reviewScan(photo, document?.corners, document?.certain == true)
             },
             onError = { error ->
                 android.util.Log.e("CameraViewModel", "Scan capture failed", error)
@@ -1205,6 +1194,171 @@ class CameraViewModel(
                 showMessage("Capture failed")
             },
         )
+    }
+
+    /** Opens the review of [photo] with the outline found on it. */
+    private fun reviewScan(photo: android.graphics.Bitmap, corners: FloatArray?, certain: Boolean, fromMultiShot: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                scanReview = ScanReview(
+                    source = photo,
+                    corners = corners ?: DocumentQuad.DEFAULT,
+                    detectedCorners = corners,
+                    filter = it.userPreferences.scanFilter,
+                    step = if (certain) ScanStep.RESULT else ScanStep.ADJUST,
+                    fromMultiShot = fromMultiShot,
+                ),
+            )
+        }
+        when {
+            certain -> renderScanPreview()
+            corners != null -> showMessage("Not sure about the page. Check the corners", 3500)
+            else -> showMessage("No document found. Drag the corners into place", 3500)
+        }
+    }
+
+    // Multi-shot: the photo of the page first, then close-ups matched to it. The shutter stays
+    // busy until a close-up is placed, so the shots come in one at a time.
+
+    /** What to do once the user agrees to discard the shots (a mode change); null = just discard. */
+    private var afterDiscard: (() -> Unit)? = null
+
+    fun setScanShots(shots: ScanShots) {
+        val state = _uiState.value
+        if (state.multiShot != null || state.isProcessing || state.timerCountdown != null) return
+        if (shots == ScanShots.MULTI && multiShotScanner?.isSupported != true) {
+            showMessage("This phone doesn't have enough memory for Multi-shot")
+            return
+        }
+        _uiState.update { it.copy(scanShots = shots) }
+    }
+
+    private fun captureMultiShot() {
+        val scanner = multiShotScanner ?: return
+        if (_uiState.value.multiShot?.session?.isFull == true) {
+            showMessage("That's the most shots one scan can have. Tap Done")
+            return
+        }
+        _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN) }
+        val shutterSound = ShutterSound(captureEngine::playShutterSound)
+        captureEngine.captureDocument(
+            onTaken = shutterSound::onTaken,
+            onCaptured = { photo, document ->
+                shutterSound.onSuccess()
+                viewModelScope.launch {
+                    val current = _uiState.value.multiShot
+                    if (current != null) _uiState.update { it.copy(multiShot = current.copy(hint = "Placing the close-up...")) }
+                    val next = withContext(Dispatchers.Default) {
+                        if (current == null) startMultiShot(scanner, photo, document) else addCloseUp(scanner, current, photo)
+                    }
+                    // The first shot doesn't hold the mode: the user may have left Page Scan meanwhile.
+                    val left = _uiState.value.currentMode != CameraMode.SCAN
+                    if (next == null) showMessage("Not enough memory for this scan")
+                    _uiState.update { it.copy(isProcessing = false, capturePipeline = null, multiShot = next.takeUnless { left }) }
+                }
+            },
+            onError = { error ->
+                android.util.Log.e("CameraViewModel", "Multi-shot capture failed", error)
+                _uiState.update { it.copy(isProcessing = false, capturePipeline = null) }
+                showMessage(if (_uiState.value.multiShot == null) "Capture failed" else "Capture failed. Your other shots are kept")
+            },
+        )
+    }
+
+    private fun startMultiShot(
+        scanner: com.fearmikey.camera.data.engine.processing.MultiShotScanner,
+        photo: android.graphics.Bitmap,
+        document: com.fearmikey.camera.domain.model.DetectedDocument?,
+    ): MultiShotUiState? {
+        scanner.clear()
+        val scale = MULTI_SHOT_THUMBNAIL_SIDE / maxOf(photo.width, photo.height)
+        val thumbnail = try {
+            photo.scale((photo.width * scale).toInt().coerceAtLeast(1), (photo.height * scale).toInt().coerceAtLeast(1))
+        } catch (e: OutOfMemoryError) {
+            android.util.Log.w("CameraViewModel", "No memory for a multi-shot scan", e)
+            return null
+        }
+        return MultiShotUiState(
+            session = MultiShotSession(photo), corners = document?.corners, certain = document?.certain == true,
+            thumbnail = thumbnail, hint = "Now move closer and photograph each part",
+        )
+    }
+
+    /** The scan with [photo] added, or the same one with a hint about what was wrong with it. */
+    private fun addCloseUp(
+        scanner: com.fearmikey.camera.data.engine.processing.MultiShotScanner, current: MultiShotUiState, photo: android.graphics.Bitmap,
+    ): MultiShotUiState {
+        val match = scanner.match(current.session.page, photo)
+        val verdict = match?.verdict ?: ShotVerdict.FAILED
+        val kept = if (match != null && verdict == ShotVerdict.MATCHED) scanner.keep(photo) else null
+        photo.recycle()
+        if (match == null || verdict != ShotVerdict.MATCHED) return current.copy(hint = verdict.hint.orEmpty())
+        if (kept == null) return current.copy(hint = ShotVerdict.FAILED.hint.orEmpty())
+        return current.copy(session = current.session.offer(kept, match), hint = "Added. Take the next part, or tap Done")
+    }
+
+    /** Takes back the last shot; the photo of the page is the last to go. */
+    fun undoMultiShot() {
+        val state = _uiState.value
+        val current = state.multiShot ?: return
+        if (state.isProcessing) return
+        val last = current.session.closeUps.lastOrNull()
+        val session = current.session.undo()
+        if (session == null) return endMultiShot()
+        last?.photo?.delete()
+        _uiState.update { it.copy(multiShot = current.copy(session = session, hint = "Last shot removed")) }
+    }
+
+    /** Asks before the shots are thrown away; [then] runs once they are. */
+    fun cancelMultiShot(then: (() -> Unit)? = null) {
+        if (_uiState.value.isProcessing || _uiState.value.scanReview != null) return
+        // A countdown would take a shot behind the question.
+        cancelTimer()
+        afterDiscard = then
+        _uiState.update { it.copy(multiShot = it.multiShot?.copy(askDiscard = true)) }
+    }
+
+    fun answerDiscard(discard: Boolean) {
+        val then = afterDiscard
+        afterDiscard = null
+        if (discard) {
+            endMultiShot()
+            then?.invoke()
+        } else {
+            _uiState.update { it.copy(multiShot = it.multiShot?.copy(askDiscard = false)) }
+        }
+    }
+
+    private fun endMultiShot() {
+        _uiState.update { it.copy(multiShot = null) }
+        viewModelScope.launch(Dispatchers.IO) { if (_uiState.value.multiShot == null) multiShotScanner?.clear() }
+    }
+
+    /**
+     * Merges the close-ups and opens the review. Without any, or when merging fails, the review
+     * shows the photo of the page, like a single scan. The shots stay until the scan is saved.
+     */
+    fun finishMultiShot() {
+        val state = _uiState.value
+        val scan = state.multiShot ?: return
+        val scanner = multiShotScanner ?: return
+        if (state.isProcessing || state.scanReview != null) return
+        cancelTimer()
+        val session = scan.session
+        if (session.closeUps.isEmpty()) return reviewScan(session.page, scan.corners, scan.certain, fromMultiShot = true)
+        _uiState.update { it.copy(isProcessing = true, capturePipeline = CapturePipeline.SCAN, multiShot = scan.copy(merged = 0)) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                scanner.merge(session) { done -> _uiState.update { it.copy(multiShot = it.multiShot?.copy(merged = done)) } }
+            }
+            _uiState.update { it.copy(isProcessing = false, capturePipeline = null, multiShot = it.multiShot?.copy(merged = null)) }
+            reviewScan(result?.picture ?: session.page, scan.corners, scan.certain, fromMultiShot = true)
+            if (result == null) {
+                showMessage("Couldn't merge the shots. This is the first photo", 4500)
+            } else if (result.used < session.closeUps.size) {
+                showMessage("${session.closeUps.size - result.used} of ${session.closeUps.size} close-ups couldn't be merged", 4500)
+            }
+        }
     }
 
     /** Corner drag in the review (already checked to be a valid outline). */
@@ -1239,7 +1393,7 @@ class CameraViewModel(
         renderScanPreview()
     }
 
-    /** Discards the photo (nothing was saved) and returns to the viewfinder. */
+    /** Discards the photo (nothing was saved) and returns to the viewfinder; a multi-shot scan goes on there. */
     fun closeScan() {
         scanPreviewJob?.cancel()
         _uiState.update { it.copy(scanReview = null) }
@@ -1265,6 +1419,7 @@ class CameraViewModel(
                 onSuccess = { uri ->
                     page.recycle()
                     _uiState.update { it.copy(scanReview = null, lastCapturedUri = uri.toUri()) }
+                    if (review.fromMultiShot) endMultiShot()
                     showMessage("Scan saved")
                     viewModelScope.launch {
                         delay(500.milliseconds)
@@ -2071,6 +2226,8 @@ class CameraViewModel(
     private companion object {
         /** Scan review previews: screen-sized, fast to flatten. */
         const val SCAN_PREVIEW_PIXELS = 2_500_000L
+        /** Longer side of the multi-shot coverage map's picture, pixels. */
+        const val MULTI_SHOT_THUMBNAIL_SIDE = 480f
         /** Beyond this elevation the phone counts as pointing up/down: no horizon or orientation change. */
         const val FLAT_ANGLE_DEG = 60f
         /** Roll must pass 45 + 10 degrees before the UI orientation flips. */

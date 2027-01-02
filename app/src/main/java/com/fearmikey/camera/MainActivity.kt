@@ -245,6 +245,7 @@ open class MainActivity : ComponentActivity() {
         viewModel = CameraViewModel(
             hybridCaptureEngine, mediaRepository, userPreferencesRepository, secureSession = isSecureCamera,
             deviceChecker = DeviceChecker(this, processor),
+            multiShotScanner = com.fearmikey.camera.data.engine.processing.MultiShotScanner(applicationContext),
         )
 
         val sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -698,7 +699,7 @@ fun CameraScreen(
                     ) {
                         com.fearmikey.camera.ui.camera.NightCaptureReticle(viewModel.captureMotion)
                     }
-                    if (uiState.currentMode == CameraMode.SCAN && !uiState.isProcessing && uiState.scanReview == null) {
+                    if (uiState.currentMode == CameraMode.SCAN && !uiState.isProcessing && uiState.scanReview == null && uiState.multiShot == null) {
                         com.fearmikey.camera.ui.camera.DocumentOverlay(
                             frameFlow = viewModel.documentFrame,
                             previewView = previewView,
@@ -1010,6 +1011,17 @@ fun CameraScreen(
                             onDismiss = { viewModel.dismissScannedCodes() },
                         )
                     }
+                    if (uiState.currentMode == CameraMode.SCAN) {
+                        com.fearmikey.camera.ui.camera.MultiShotControls(
+                            shots = uiState.scanShots,
+                            scan = uiState.multiShot,
+                            enabled = !uiState.isProcessing && uiState.timerCountdown == null,
+                            onShots = { viewModel.setScanShots(it) },
+                            onCancel = { viewModel.cancelMultiShot() },
+                            onUndo = { viewModel.undoMultiShot() },
+                            onDone = { viewModel.finishMultiShot() },
+                        )
+                    }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
@@ -1194,6 +1206,16 @@ fun CameraScreen(
                         }
                     }
                 }
+            }
+
+            uiState.multiShot?.let { scan ->
+                com.fearmikey.camera.ui.camera.MultiShotOverlay(
+                    scan = scan,
+                    onDiscard = { viewModel.answerDiscard(it) },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = systemBarsPadding.calculateTopPadding() + com.fearmikey.camera.ui.camera.TopBarHeight + 8.dp, start = 12.dp),
+                )
             }
 
             // Scan mode's review of the shot just taken (flattened page, looks, corners, Save).

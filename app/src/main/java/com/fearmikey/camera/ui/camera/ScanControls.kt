@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
@@ -140,7 +141,8 @@ private fun ScanHint(text: String?, modifier: Modifier = Modifier) {
 /**
  * The review after a Scan-mode shot. RESULT: the flattened page, its looks, Adjust and Save.
  * ADJUST: the photo with the outline's corners to drag. Back returns to the page from the
- * editor, otherwise discards the shot (nothing has been saved).
+ * editor, otherwise discards the shot (nothing has been saved); a multi-shot scan goes back to
+ * its shots, which are all still there.
  */
 @Composable
 fun ScanReviewScreen(
@@ -199,7 +201,11 @@ fun ScanReviewScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ReviewAction(Icons.Default.Close, "Retake", enabled = !review.saving, onClick = onRetake)
+                if (review.fromMultiShot) {
+                    ReviewAction(Icons.AutoMirrored.Filled.ArrowBack, "Back", enabled = !review.saving, onClick = onRetake)
+                } else {
+                    ReviewAction(Icons.Default.Close, "Retake", enabled = !review.saving, onClick = onRetake)
+                }
                 if (adjusting) {
                     ReviewAction(Icons.Default.Refresh, "Reset", enabled = true, onClick = onResetCorners)
                     ReviewPrimary(Icons.Default.Check, "Done", busy = false, onClick = onDoneAdjusting)
