@@ -22,14 +22,8 @@ data class SaveFolder private constructor(val parent: SaveParent, val name: Stri
     /** Neither of the two folders offered by name. */
     val isCustom: Boolean get() = this !in presets
 
-    /** Why a folder name can't be used; [message] is shown under the text field. */
-    enum class NameProblem(val message: String) {
-        EMPTY("Enter a folder name"),
-        SLASH("One folder only, without / or \\"),
-        DOT("The name can't start or end with a dot"),
-        CHARACTER("These can't be used: \" * : < > ? |"),
-        TOO_LONG("Use $MAX_NAME_LENGTH characters or fewer"),
-    }
+    /** Why a folder name can't be used. */
+    enum class NameProblem { EMPTY, SLASH, DOT, CHARACTER, TOO_LONG }
 
     companion object {
         /** Android's file systems take 255 bytes; this many characters fit in any script. */
@@ -94,21 +88,19 @@ enum class MediaKind(val key: String) {
     LONG_EXPOSURE("long_exposure"),
     SCAN("scan");
 
-    /** The mode's name in the camera. */
-    val label: String
-        get() = CameraModes.label(
-            when (this) {
-                PHOTO -> CameraMode.PHOTO
-                PORTRAIT -> CameraMode.PORTRAIT
-                NIGHT -> CameraMode.NIGHT_SIGHT
-                SLOW_MOTION -> CameraMode.SLOW_MO
-                TIME_LAPSE -> CameraMode.TIME_LAPSE
-                VIDEO -> CameraMode.VIDEO
-                PANORAMA -> CameraMode.PANORAMA
-                LONG_EXPOSURE -> CameraMode.LONG_EXPOSURE
-                SCAN -> CameraMode.SCAN
-            }
-        )
+    /** The mode the kind is named after. */
+    val mode: CameraMode
+        get() = when (this) {
+            PHOTO -> CameraMode.PHOTO
+            PORTRAIT -> CameraMode.PORTRAIT
+            NIGHT -> CameraMode.NIGHT_SIGHT
+            SLOW_MOTION -> CameraMode.SLOW_MO
+            TIME_LAPSE -> CameraMode.TIME_LAPSE
+            VIDEO -> CameraMode.VIDEO
+            PANORAMA -> CameraMode.PANORAMA
+            LONG_EXPOSURE -> CameraMode.LONG_EXPOSURE
+            SCAN -> CameraMode.SCAN
+        }
 
     companion object {
         /** Kinds that can have a folder of their own; plain photos always go to the main one. */

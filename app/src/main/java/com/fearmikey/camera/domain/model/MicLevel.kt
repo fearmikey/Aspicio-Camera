@@ -16,25 +16,15 @@ object MicLevel {
     const val DEFAULT_DB = 0
 
     fun clamp(db: Int): Int = db.coerceIn(MIN_DB, MAX_DB)
-
-    fun label(db: Int): String = when {
-        db > 0 -> "+$db dB"
-        db < 0 -> "\u2212${-db} dB"
-        else -> "0 dB"
-    }
-
-    /** What to know about a boost, shown by the slider; null when there is nothing to say. */
-    fun hint(db: Int): String? =
-        if (db > 0) "Also raises background noise. Loud sounds are held back so they don't distort." else null
 }
 
 /** Shown next to the recording time while the sound is too loud. */
-enum class SoundWarning(val message: String?) {
-    NONE(null),
+enum class SoundWarning {
+    NONE,
     /** The boost makes the limiter work hard all the time: a lower Mic level helps. */
-    LEVEL_TOO_HIGH("Mic level too high"),
+    LEVEL_TOO_HIGH,
     /** The microphone's signal is cut off before the app gets it: no setting repairs that. */
-    INPUT_CLIPPED("Sound too loud for the mic"),
+    INPUT_CLIPPED,
 }
 
 /**

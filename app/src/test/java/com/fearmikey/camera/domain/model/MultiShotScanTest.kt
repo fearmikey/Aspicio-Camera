@@ -2,7 +2,6 @@ package com.fearmikey.camera.domain.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,7 +33,6 @@ class MultiShotScanTest {
         val scan = empty.offer("a", match(ShotVerdict.MATCHED))
         for (verdict in ShotVerdict.entries - ShotVerdict.MATCHED) {
             assertSame(verdict.name, scan, scan.offer("b", match(verdict)))
-            assertNotNull("${verdict.name} tells what to do", verdict.hint)
         }
     }
 

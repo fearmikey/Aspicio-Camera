@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -38,8 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.ScanShots
 import com.fearmikey.camera.domain.model.ShotMatch
+import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.text
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -60,7 +65,7 @@ fun MultiShotControls(
     onDone: () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val hint = scan?.hint ?: if (shots == ScanShots.MULTI) "First, photograph the whole page" else null
+        val hint = scan?.hint?.text() ?: if (shots == ScanShots.MULTI) stringResource(R.string.scan_first_page) else null
         if (hint != null) {
             Text(
                 hint,
@@ -85,7 +90,7 @@ fun MultiShotControls(
                     val selected = choice == shots
                     val background by animateColorAsState(if (selected) CameraHighlight else Color.Transparent, tween(160), label = "scanShots")
                     Text(
-                        choice.label,
+                        stringResource(choice.labelRes),
                         color = if (selected) OnCameraHighlight else Color.White,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -97,9 +102,9 @@ fun MultiShotControls(
                     )
                 }
             } else {
-                ScanButton(Icons.Default.Close, "Cancel", enabled, onClick = onCancel)
-                ScanButton(Icons.AutoMirrored.Filled.Undo, "Undo", enabled, onClick = onUndo)
-                ScanButton(Icons.Default.Check, "Done", enabled, primary = true, onClick = onDone)
+                ScanButton(Icons.Default.Close, stringResource(R.string.cancel), enabled, onClick = onCancel)
+                ScanButton(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo), enabled, onClick = onUndo)
+                ScanButton(Icons.Default.Check, stringResource(R.string.done), enabled, primary = true, onClick = onDone)
             }
         }
     }
@@ -150,16 +155,16 @@ fun MultiShotOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
             CircularProgressIndicator(color = CameraAccent)
-            Text("Merging close-up ${(scan.merged + 1).coerceAtMost(total)} of $total", color = Color.White)
+            Text(stringResource(R.string.scan_merging, (scan.merged + 1).coerceAtMost(total), total), color = Color.White)
         }
     }
     if (scan.askDiscard) {
         AlertDialog(
             onDismissRequest = { onDiscard(false) },
-            title = { Text("Discard this scan?") },
-            text = { Text(if (total == 0) "The photo of the page will be lost." else "The photo of the page and ${if (total == 1) "1 close-up" else "$total close-ups"} will be lost.") },
-            confirmButton = { TextButton(onClick = { onDiscard(true) }) { Text("Discard") } },
-            dismissButton = { TextButton(onClick = { onDiscard(false) }) { Text("Keep") } },
+            title = { Text(stringResource(R.string.scan_discard_title)) },
+            text = { Text(if (total == 0) stringResource(R.string.scan_discard_page) else pluralStringResource(R.plurals.scan_discard_close_ups, total, total)) },
+            confirmButton = { TextButton(onClick = { onDiscard(true) }) { Text(stringResource(R.string.scan_discard)) } },
+            dismissButton = { TextButton(onClick = { onDiscard(false) }) { Text(stringResource(R.string.scan_keep)) } },
         )
     }
 }
@@ -170,9 +175,10 @@ private fun CoverageMap(scan: MultiShotUiState, modifier: Modifier) {
     val image = remember(scan.thumbnail) { scan.thumbnail.asImageBitmap() }
     val covered = remember(scan.session) { scan.session.coverage() }
     val count = scan.session.closeUps.size
-    val label = if (count == 1) "1 close-up" else "$count close-ups"
+    val label = pluralStringResource(R.plurals.scan_close_ups, count, count)
     val accent = CameraAccent
-    Column(modifier.semantics(mergeDescendants = true) { contentDescription = "Parts of the page covered so far" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    val description = stringResource(R.string.scan_coverage)
+    Column(modifier.semantics(mergeDescendants = true) { contentDescription = description }, horizontalAlignment = Alignment.CenterHorizontally) {
         val shape = RoundedCornerShape(8.dp)
         Canvas(
             Modifier

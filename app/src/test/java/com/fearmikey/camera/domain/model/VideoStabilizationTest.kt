@@ -124,7 +124,6 @@ class VideoStabilizationTest {
     fun aStoredSmoothPanIsStandardNow() {
         assertEquals(VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", null))
         assertEquals("the old switch doesn't count", VideoStabilization.STANDARD, VideoStabilization.fromStored("SMOOTH_PAN", false))
-        assertEquals(listOf("Off", "Standard", "Strong"), VideoStabilization.entries.map { it.label })
     }
 
     @Test

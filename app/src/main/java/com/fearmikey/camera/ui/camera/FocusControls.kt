@@ -29,11 +29,13 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.isOutOfBounds
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fearmikey.camera.R
 
 /**
  * Taps on the viewfinder.
@@ -116,7 +118,7 @@ fun FocusLockChip(onRelease: () -> Unit, modifier: Modifier = Modifier) {
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClickLabel = "Unlock focus and exposure",
+                onClickLabel = stringResource(R.string.unlock_focus),
                 role = Role.Button,
                 onClick = onRelease,
             ),
@@ -130,7 +132,7 @@ fun FocusLockChip(onRelease: () -> Unit, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Default.Lock, contentDescription = null, tint = CameraAccent, modifier = Modifier.size(14.dp))
-            Text("AE/AF lock", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(stringResource(R.string.ae_af_lock), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }

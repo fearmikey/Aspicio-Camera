@@ -1,13 +1,8 @@
 package com.fearmikey.camera.domain.model
 
 /** Symbologies the on-device decoder (OpenCV objdetect) can report. */
-enum class CodeFormat(val label: String) {
-    QR_CODE("QR code"),
-    EAN_13("EAN-13"),
-    EAN_8("EAN-8"),
-    UPC_A("UPC-A"),
-    UPC_E("UPC-E"),
-    BARCODE("Barcode");
+enum class CodeFormat {
+    QR_CODE, EAN_13, EAN_8, UPC_A, UPC_E, BARCODE;
 
     /** Retail product numbers (GTIN family). */
     val isProduct: Boolean get() = this == EAN_13 || this == EAN_8 || this == UPC_A || this == UPC_E

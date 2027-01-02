@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.fearmikey.camera.R
 import com.fearmikey.camera.data.engine.RecordingPreviewTarget
 import com.fearmikey.camera.domain.model.SlowMotion
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
@@ -232,6 +234,7 @@ fun SlowMotionSpeedControl(
         ) {
             rates.sortedDescending().forEach { fps ->
                 val selected = fps == active
+                val description = stringResource(R.string.slow_motion_speed_description, SlowMotion.speedLabel(fps), fps)
                 val background by animateColorAsState(if (selected) CameraHighlight else Color.Transparent, label = "slowMoRate")
                 val textColor by animateColorAsState(if (selected) OnCameraHighlight else Color.White, label = "slowMoRateText")
                 Row(
@@ -246,7 +249,7 @@ fun SlowMotionSpeedControl(
                                 onSelect(fps)
                             }
                         }
-                        .semantics { contentDescription = "${SlowMotion.speedLabel(fps)} speed, $fps frames per second" }
+                        .semantics { contentDescription = description }
                         .padding(horizontal = 16.dp),
                 ) {
                     if (selected) {

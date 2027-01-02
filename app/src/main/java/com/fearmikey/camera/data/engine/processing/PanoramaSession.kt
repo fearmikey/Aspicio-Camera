@@ -6,9 +6,6 @@ import com.fearmikey.camera.domain.model.PanoramaHint
 import com.fearmikey.camera.domain.model.PanoramaProgress
 import kotlin.math.abs
 
-/** The sweep was too short (fewer than two overlapping keyframes) to stitch. */
-class PanoramaTooShortException : Exception("Pan further to capture a panorama")
-
 /**
  * One panorama sweep backed by a native PanoramaEngine.
  *

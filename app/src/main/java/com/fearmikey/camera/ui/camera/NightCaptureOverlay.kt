@@ -42,6 +42,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -49,9 +51,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.fearmikey.camera.BuildConfig
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.CapturePhase
 import com.fearmikey.camera.domain.model.CaptureStage
 import com.fearmikey.camera.domain.model.NightCountdownClock
+import com.fearmikey.camera.ui.util.Decimal
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.numberLocale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.ceil
@@ -75,10 +81,10 @@ fun NightCaptureStatusPill(
     Surface(color = ControlBackground, shape = RoundedCornerShape(10.dp), modifier = modifier) {
         AnimatedContent(
             targetState = when {
-                BuildConfig.DEBUG && testSeries -> "Keep still a few seconds longer:\ntaking the test pictures"
-                processing -> "Processing…"
-                offAim -> "Move back"
-                else -> "Hold still"
+                BuildConfig.DEBUG && testSeries -> stringResource(R.string.night_test_pictures)
+                processing -> stringResource(R.string.night_processing)
+                offAim -> stringResource(R.string.night_move_back)
+                else -> stringResource(R.string.night_hold_still)
             },
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             label = "nightStatus",
@@ -253,10 +259,11 @@ fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: 
         exit = fadeOut(tween(NightCountdownClock.FINISH_MS.toInt())),
         modifier = modifier,
     ) {
+        val description = pluralStringResource(R.plurals.night_seconds_left, seconds, seconds)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.clearAndSetSemantics { contentDescription = "$seconds seconds left" },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = description },
         ) {
             Box(
                 modifier = Modifier
@@ -264,7 +271,7 @@ fun NightCaptureDial(countdown: NightCountdown, stage: CaptureStage?, modifier: 
                     .padding(horizontal = 13.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = "${seconds}s",
+                    text = stringResource(R.string.unit_seconds, Decimal(seconds.toDouble(), digits = 0).format(numberLocale(currentResources()))),
                     color = OnCameraHighlight,
                     style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 )

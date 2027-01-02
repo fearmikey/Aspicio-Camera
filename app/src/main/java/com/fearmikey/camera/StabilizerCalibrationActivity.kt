@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -61,6 +62,9 @@ import com.fearmikey.camera.data.engine.stabilizer.ClipTrace
 import com.fearmikey.camera.data.engine.stabilizer.GuidedCalibration
 import com.fearmikey.camera.domain.stabilizer.GuidedDelay
 import com.fearmikey.camera.ui.theme.CameraAppTheme
+import com.fearmikey.camera.ui.util.Decimal
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.numberLocale
 import kotlinx.coroutines.delay
 
 /**
@@ -137,16 +141,17 @@ class StabilizerCalibrationActivity : ComponentActivity() {
 }
 
 /** What to do about what is in the way. */
+@Composable
 internal fun calibrationHint(hint: GuidedDelay.Hint): String? = when (hint) {
     GuidedDelay.Hint.NONE -> null
-    GuidedDelay.Hint.DARK -> "It's too dark here. Find better light."
-    GuidedDelay.Hint.DETAIL -> "There's too little detail. Point at something with more texture, like a bookshelf or a tree."
-    GuidedDelay.Hint.MOVE_MORE -> "Tilt the phone a little more."
-    GuidedDelay.Hint.MOVE_SLOWER -> "A little slower."
-    GuidedDelay.Hint.UP_AND_DOWN -> "Tilt it up and down, too."
-    GuidedDelay.Hint.SIDE_TO_SIDE -> "Tilt it from side to side, too."
-    GuidedDelay.Hint.OTHERS_MOVE -> "The picture doesn't follow the phone. Point at something farther away, with nothing moving in front of it."
-    GuidedDelay.Hint.TOO_CLOSE -> "That's too close. Point at something farther away."
+    GuidedDelay.Hint.DARK -> stringResource(R.string.calibration_hint_dark)
+    GuidedDelay.Hint.DETAIL -> stringResource(R.string.calibration_hint_detail)
+    GuidedDelay.Hint.MOVE_MORE -> stringResource(R.string.calibration_hint_move_more)
+    GuidedDelay.Hint.MOVE_SLOWER -> stringResource(R.string.calibration_hint_slower)
+    GuidedDelay.Hint.UP_AND_DOWN -> stringResource(R.string.calibration_hint_up_down)
+    GuidedDelay.Hint.SIDE_TO_SIDE -> stringResource(R.string.calibration_hint_side)
+    GuidedDelay.Hint.OTHERS_MOVE -> stringResource(R.string.calibration_hint_others_move)
+    GuidedDelay.Hint.TOO_CLOSE -> stringResource(R.string.calibration_hint_close)
 }
 
 /** Title, text and buttons of a state. */
@@ -163,47 +168,49 @@ internal fun CalibrationScreen(
     onReopen: () -> Unit,
     viewfinder: @Composable (Modifier) -> Unit,
 ) {
+    val numbers = numberLocale(currentResources())
+    val viewfinderLabel = stringResource(R.string.viewfinder)
     val words = when (state) {
         is GuidedCalibration.State.Ready -> Words(
-            "Point and tilt",
-            "Point at something detailed and well lit, across the room or outside. Tap Start, then gently tilt the phone up and down and side to side. It takes about 15 seconds.",
-            "Start", onStart, primaryOn = state.open, secondary = "Not now" to onBack,
+            stringResource(R.string.calibration_ready),
+            stringResource(R.string.calibration_ready_text),
+            stringResource(R.string.start), onStart, primaryOn = state.open, secondary = stringResource(R.string.not_now) to onBack,
         )
         is GuidedCalibration.State.Measuring -> Words(
-            "Keep tilting gently",
-            calibrationHint(state.hint) ?: "Up and down, then side to side, about once a second.",
-            "Cancel", onCancel,
+            stringResource(R.string.calibration_measuring),
+            calibrationHint(state.hint) ?: stringResource(R.string.calibration_measuring_text),
+            stringResource(R.string.cancel), onCancel,
         )
         is GuidedCalibration.State.Done -> Words(
-            "Done",
-            "Standard stabilization can now keep videos steadier when you pan or zoom in far." +
-                if (showValue) "\n\nTest build: the motion sensor is %.1f ms late (%s).".format(state.lateMs, state.each.joinToString { "%.1f".format(it) }) else "",
-            "Close", onBack, secondary = "Measure again" to onStart,
+            stringResource(R.string.done),
+            stringResource(R.string.calibration_finished) +
+                if (showValue) "\n\n" + stringResource(R.string.calibration_done_value, Decimal(state.lateMs).format(numbers), state.each.joinToString { Decimal(it).format(numbers) }) else "",
+            stringResource(R.string.close), onBack, secondary = stringResource(R.string.calibration_again) to onStart,
         )
         is GuidedCalibration.State.Failed -> Words(
-            "Couldn't measure",
-            (calibrationHint(state.hint)?.plus(" ") ?: "") + "Nothing has changed: videos are stabilized as before.",
-            "Try again", onStart, secondary = "Close" to onBack,
+            stringResource(R.string.calibration_failed),
+            (calibrationHint(state.hint)?.plus(" ") ?: "") + stringResource(R.string.calibration_unchanged),
+            stringResource(R.string.try_again), onStart, secondary = stringResource(R.string.close) to onBack,
         )
         GuidedCalibration.State.NoCamera -> Words(
-            "The camera isn't available",
-            "Another app may be using it. Nothing has changed: videos are stabilized as before.",
-            "Try again", onReopen, secondary = "Close" to onBack,
+            stringResource(R.string.calibration_no_camera),
+            stringResource(R.string.calibration_no_camera_text),
+            stringResource(R.string.try_again), onReopen, secondary = stringResource(R.string.close) to onBack,
         )
     }
     val progress = (state as? GuidedCalibration.State.Measuring)?.progress
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Calibrate stabilization", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                title = { Text(stringResource(R.string.calibrate_stabilization), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back)) } },
             )
         },
     ) { padding ->
         val frame = Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black)
         if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             Row(Modifier.padding(padding).fillMaxSize().padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Box(Modifier.weight(1f).fillMaxHeight().then(frame)) { viewfinder(Modifier.fillMaxSize().semantics { contentDescription = "Viewfinder" }) }
+                Box(Modifier.weight(1f).fillMaxHeight().then(frame)) { viewfinder(Modifier.fillMaxSize().semantics { contentDescription = viewfinderLabel }) }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     Explanation(words, progress, Modifier.weight(1f))
                     Buttons(words)
@@ -212,7 +219,7 @@ internal fun CalibrationScreen(
         } else {
             Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
                 // With a large font the text needs the room more than the viewfinder does.
-                Box(Modifier.weight(1f).fillMaxWidth().then(frame)) { viewfinder(Modifier.fillMaxSize().semantics { contentDescription = "Viewfinder" }) }
+                Box(Modifier.weight(1f).fillMaxWidth().then(frame)) { viewfinder(Modifier.fillMaxSize().semantics { contentDescription = viewfinderLabel }) }
                 Spacer(Modifier.height(16.dp))
                 Explanation(words, progress, if (LocalConfiguration.current.fontScale > 1.3f) Modifier.weight(1.2f) else Modifier.heightIn(min = 176.dp))
                 Buttons(words)
@@ -225,7 +232,8 @@ internal fun CalibrationScreen(
 private fun Explanation(words: Words, progress: Float?, modifier: Modifier) {
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         if (progress != null) {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Progress" })
+            val progressLabel = stringResource(R.string.calibration_progress)
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = progressLabel })
             Spacer(Modifier.height(16.dp))
         }
         // Read out when it changes: nobody can look at the text while tilting the phone.

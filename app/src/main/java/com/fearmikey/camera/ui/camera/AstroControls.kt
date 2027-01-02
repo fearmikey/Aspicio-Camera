@@ -39,17 +39,29 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.AstroCapabilities
 import com.fearmikey.camera.domain.model.AstroConfig
 import com.fearmikey.camera.domain.model.AstroPhase
 import com.fearmikey.camera.domain.model.AstroSessionState
 import com.fearmikey.camera.domain.model.AstroStops
+import com.fearmikey.camera.ui.util.Decimal
+import com.fearmikey.camera.ui.util.astroFocusText
+import com.fearmikey.camera.ui.util.astroFramesText
+import com.fearmikey.camera.ui.util.astroGapText
+import com.fearmikey.camera.ui.util.astroShutterText
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.durationText
+import com.fearmikey.camera.ui.util.numberLocale
+import com.fearmikey.camera.ui.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -95,16 +107,16 @@ fun AstroPanel(
             val chip = @Composable { tool: AstroTool, text: String ->
                 AstroChip(text, selected = tool == selected) { onSelect(if (tool == selected) null else tool) }
             }
-            chip(AstroTool.ISO, "ISO ${config.iso}")
-            chip(AstroTool.SHUTTER, AstroStops.formatShutter(config.shutterNs))
-            chip(AstroTool.WHITE_BALANCE, config.kelvin?.let { "${it}K" } ?: "Auto WB")
+            chip(AstroTool.ISO, stringResource(R.string.iso_value, config.iso))
+            chip(AstroTool.SHUTTER, astroShutterText(config.shutterNs).text())
+            chip(AstroTool.WHITE_BALANCE, config.kelvin?.let { "${it}K" } ?: stringResource(R.string.auto_wb))
             if ((capabilities?.maxFocusDiopters ?: 1f) > 0f) {
-                chip(AstroTool.FOCUS, "Focus ${AstroStops.formatFocus(config.focusDiopters)}")
+                chip(AstroTool.FOCUS, stringResource(R.string.focus_value, astroFocusText(config.focusDiopters).text()))
             }
-            chip(AstroTool.FRAMES, if (config.frames <= 0) "∞ frames" else "${config.frames} frames")
-            chip(AstroTool.GAP, AstroStops.formatGap(config.gapMs))
+            chip(AstroTool.FRAMES, if (config.frames <= 0) stringResource(R.string.astro_frames_endless) else astroFramesText(config.frames).text())
+            chip(AstroTool.GAP, astroGapText(config.gapMs).text())
             if (capabilities?.raw != false) {
-                AstroChip(if (config.saveRaw) "RAW + JPEG" else "JPEG", selected = false, checked = config.saveRaw) {
+                AstroChip(if (config.saveRaw) stringResource(R.string.format_raw_jpeg) else stringResource(R.string.format_jpeg), selected = false, checked = config.saveRaw) {
                     onConfigChange(config.copy(saveRaw = !config.saveRaw))
                 }
             }
@@ -138,11 +150,12 @@ private fun AstroDial(
     caps: AstroCapabilities,
     onConfigChange: (AstroConfig) -> Unit,
 ) {
+    val resources = currentResources()
     when (tool) {
         AstroTool.ISO -> StopDial(
             stops = AstroStops.isoStops(caps.isoRange),
             current = config.iso,
-            format = { "ISO $it" },
+            format = { resources.getString(R.string.iso_value, it) },
             label = { if (it in setOf(100, 400, 1600, 6400)) "$it" else null },
             icon = { DialIcon(Icons.Default.Iso) },
             onValue = { onConfigChange(config.copy(iso = it)) },
@@ -150,15 +163,15 @@ private fun AstroDial(
         AstroTool.SHUTTER -> StopDial(
             stops = AstroStops.shutterStops(caps.exposureRangeNs.first..caps.maxShutterNs),
             current = config.shutterNs,
-            format = AstroStops::formatShutter,
-            label = { ns -> AstroStops.formatShutter(ns).takeIf { ns / 1_000_000_000L in setOf(1L, 10L, 30L, 60L) && ns % 1_000_000_000L == 0L } },
+            format = { astroShutterText(it).resolve(resources) },
+            label = { ns -> astroShutterText(ns).resolve(resources).takeIf { ns / 1_000_000_000L in setOf(1L, 10L, 30L, 60L) && ns % 1_000_000_000L == 0L } },
             icon = { DialIcon(Icons.Default.ShutterSpeed) },
             onValue = { onConfigChange(config.copy(shutterNs = it)) },
         )
         AstroTool.WHITE_BALANCE -> StopDial(
             stops = AstroStops.kelvins,
             current = config.kelvin ?: 4000,
-            format = { if (config.kelvin == null) "Auto WB" else "${it}K" },
+            format = { if (config.kelvin == null) resources.getString(R.string.auto_wb) else "${it}K" },
             label = { if (it % 1000 == 0) "$it" else null },
             icon = { AutoButton(selected = config.kelvin == null) { onConfigChange(config.copy(kelvin = null)) } },
             trailingIcon = { DialIcon(Icons.Default.Thermostat) },
@@ -169,7 +182,7 @@ private fun AstroDial(
             // Stars only need the last few diopters: 1 m to infinity, finely.
             val max = caps.maxFocusDiopters.coerceAtMost(FOCUS_DIAL_MAX_DIOPTERS)
             ProDial(
-                valueText = "Focus ${AstroStops.formatFocus(config.focusDiopters)}",
+                valueText = stringResource(R.string.focus_value, astroFocusText(config.focusDiopters).text()),
                 position = (config.focusDiopters / max).coerceIn(0f, 1f),
                 tickCount = 41,
                 isMajor = { it % 10 == 0 },
@@ -183,7 +196,7 @@ private fun AstroDial(
         AstroTool.FRAMES -> StopDial(
             stops = AstroStops.frames,
             current = config.frames,
-            format = AstroStops::formatFrames,
+            format = { astroFramesText(it).resolve(resources) },
             label = { if (it == 0) "∞" else if (it in setOf(10, 100, 500)) "$it" else null },
             icon = { DialIcon(Icons.Default.Repeat) },
             onValue = { onConfigChange(config.copy(frames = it)) },
@@ -193,8 +206,8 @@ private fun AstroDial(
         AstroTool.GAP -> StopDial(
             stops = AstroStops.gapsMs,
             current = config.gapMs,
-            format = AstroStops::formatGap,
-            label = { if (it == 0L) "0" else if (it in setOf(5_000L, 30_000L)) "${it / 1000}s" else null },
+            format = { astroGapText(it).resolve(resources) },
+            label = { if (it == 0L) "0" else if (it in setOf(5_000L, 30_000L)) astroShutterText(it * 1_000_000L).resolve(resources) else null },
             icon = { DialIcon(Icons.Default.Timer) },
             onValue = { onConfigChange(config.copy(gapMs = it)) },
             indexOf = { stops, v -> stops.indices.minBy { kotlin.math.abs(stops[it] - v) } },
@@ -236,13 +249,14 @@ private fun <T : Number> StopDial(
 
 @Composable
 private fun InfinityButton(selected: Boolean, onClick: () -> Unit) {
+    val resources = currentResources()
     Box(
         Modifier
             .size(30.dp)
             .clip(CircleShape)
             .background(if (selected) CameraAccent else Color.Transparent)
             .border(1.5.dp, if (selected) CameraAccent else Color.White.copy(alpha = 0.8f), CircleShape)
-            .semantics { contentDescription = "Focus at infinity" }
+            .semantics { contentDescription = resources.getString(R.string.focus_at_infinity) }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -295,6 +309,7 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
         }
     }
 
+    val stopLabel = stringResource(R.string.astro_stop_session)
     val config = session.config
     val shutterMs = (config.shutterNs / 1_000_000L).coerceAtLeast(1L)
     val exposedMs = (now - session.exposureStartedAtElapsedMs).coerceAtLeast(0L)
@@ -303,15 +318,15 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
         else -> 0f
     }
     val status = when (session.phase) {
-        AstroPhase.STARTING -> "Opening the camera"
-        AstroPhase.STOPPING -> "Stopping, saving the last frames"
+        AstroPhase.STARTING -> stringResource(R.string.astro_opening_camera)
+        AstroPhase.STOPPING -> stringResource(R.string.astro_stopping)
         AstroPhase.WAITING -> {
             val left = session.waitUntilElapsedMs - now
-            if (left > 300) "Next frame in ${((left + 999) / 1000)}s" else "Saving"
+            if (left > 300) stringResource(R.string.astro_next_frame, stringResource(R.string.unit_seconds, "${(left + 999) / 1000}")) else stringResource(R.string.astro_saving)
         }
         AstroPhase.EXPOSING -> {
             val left = shutterMs - exposedMs
-            if (left > 0) "Exposing, ${AstroStops.formatDuration(left + 999)} left" else "Reading out"
+            if (left > 0) stringResource(R.string.astro_exposing, durationText(left + 999).text()) else stringResource(R.string.astro_reading_out)
         }
     }
 
@@ -336,7 +351,7 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Astro", color = NightRed, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.mode_astro), color = NightRed, style = MaterialTheme.typography.titleMedium)
             Text(
                 session.folder ?: "",
                 color = NightRedDim,
@@ -367,7 +382,7 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
                         style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
                     )
                     Text(
-                        if (config.frames > 0) "of ${config.frames} saved" else "frames saved",
+                        if (config.frames > 0) stringResource(R.string.astro_of_saved, config.frames) else pluralStringResource(R.plurals.astro_frames_saved, session.framesSaved),
                         color = NightRedDim,
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -377,35 +392,37 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
             Text(status, color = NightRed, style = MaterialTheme.typography.titleSmall)
 
             Spacer(Modifier.weight(1f))
-            val settings = buildString {
-                append("ISO ${config.iso}")
-                append("   ${AstroStops.formatShutter(config.shutterNs)}   ")
-                append(config.kelvin?.let { "${it}K" } ?: "Auto WB")
-                append("   Focus ${AstroStops.formatFocus(config.focusDiopters)}")
-                if (config.gapMs > 0) append("   ${AstroStops.formatGap(config.gapMs)}")
-            }
+            val settings = listOfNotNull(
+                stringResource(R.string.iso_value, config.iso),
+                astroShutterText(config.shutterNs).text(),
+                config.kelvin?.let { "${it}K" } ?: stringResource(R.string.auto_wb),
+                stringResource(R.string.focus_value, astroFocusText(config.focusDiopters).text()),
+                if (config.gapMs > 0) astroGapText(config.gapMs).text() else null,
+            ).joinToString("   ")
             Text(settings, color = NightRedDim, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
             session.lastExposureNs?.let { ns ->
                 // What the camera really did: shows at once whether a long exposure took.
                 // Flag a camera that overrode the ISO (long exposures) or the exposure.
                 val isoOff = session.lastIso?.let { kotlin.math.abs(it - config.iso) > config.iso * 0.15 } == true
-                val iso = session.lastIso?.let { " at ISO $it" + if (isoOff) " (camera's choice)" else "" } ?: ""
+                val exposure = astroShutterText(ns).text()
                 Text(
-                    "Last frame: ${AstroStops.formatShutter(ns)}$iso",
+                    session.lastIso?.let { iso ->
+                        if (isoOff) stringResource(R.string.astro_last_frame_iso_changed, exposure, iso) else stringResource(R.string.astro_last_frame_iso, exposure, iso)
+                    } ?: stringResource(R.string.astro_last_frame, exposure),
                     color = NightRedDim,
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
             Spacer(Modifier.height(6.dp))
-            val running = AstroStops.formatDuration(now - session.startedAtElapsedMs)
+            val running = durationText(now - session.startedAtElapsedMs).text()
             val left = config.plannedDurationMs?.let { planned ->
                 val remaining = planned - (now - session.startedAtElapsedMs)
-                if (remaining > 0) ", about ${AstroStops.formatDuration(remaining)} left" else null
-            } ?: ""
-            Text("Running $running$left", color = NightRedDim, style = MaterialTheme.typography.labelMedium)
+                if (remaining > 0) durationText(remaining).text() else null
+            }
+            Text(if (left != null) stringResource(R.string.astro_running_left, running, left) else stringResource(R.string.astro_running, running), color = NightRedDim, style = MaterialTheme.typography.labelMedium)
             freeBytes?.let {
                 Text(
-                    String.format(Locale.US, "%.1f GB free", it / 1e9),
+                    stringResource(R.string.astro_free_space, Decimal(it / 1e9).format(numberLocale(currentResources()))),
                     color = if (it < LOW_STORAGE_BYTES) NightRed else NightRedDim,
                     style = MaterialTheme.typography.labelMedium,
                 )
@@ -418,7 +435,7 @@ fun AstroSessionOverlay(session: AstroSessionState, onStop: () -> Unit, modifier
                     .size(76.dp)
                     .clip(CircleShape)
                     .border(3.dp, if (stopping) NightRedDim else NightRed, CircleShape)
-                    .semantics { contentDescription = "Stop Astro session" }
+                    .semantics { contentDescription = stopLabel }
                     .clickable(enabled = !stopping, onClick = onStop),
                 contentAlignment = Alignment.Center,
             ) {

@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -44,8 +46,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.CodeFormat
 import com.fearmikey.camera.domain.model.ScannedCode
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.exposureText
+import com.fearmikey.camera.ui.util.numberLocale
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -170,9 +176,8 @@ fun ExposureSlider(
         modifier = modifier.width(44.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        val ev = index * stepEv
         Text(
-            text = if (index == 0) "0" else String.format(Locale.US, "%+.1f", ev),
+            text = exposureText(index, stepEv, trimmed = false).format(numberLocale(currentResources())),
             color = if (index == 0) Color.White else CameraAccent,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -211,7 +216,7 @@ fun ExposureSlider(
             val fraction = (range.last - index) / steps
             Icon(
                 Icons.Default.WbSunny,
-                contentDescription = "Brightness",
+                contentDescription = stringResource(R.string.brightness),
                 tint = if (index == 0) Color.White else CameraAccent,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -238,23 +243,23 @@ fun PermissionRequiredScreen(onRequest: () -> Unit, modifier: Modifier = Modifie
     ) {
         Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(64.dp))
         Spacer(Modifier.height(24.dp))
-        Text("Camera access needed", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.camera_access_needed), color = Color.White, style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         Text(
-            "This app needs the camera to take photos and videos. Everything stays on your device.",
+            stringResource(R.string.camera_access_reason),
             color = Color.White.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(32.dp))
-        Button(onClick = onRequest) { Text("Allow camera") }
+        Button(onClick = onRequest) { Text(stringResource(R.string.allow_camera)) }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = {
             context.startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-        }) { Text("Open app settings", color = Color.White) }
+        }) { Text(stringResource(R.string.open_app_settings), color = Color.White) }
     }
 }
 
@@ -308,7 +313,7 @@ fun CameraTopBar(
                     lines = if (isFullResolution) listOf("MAX") else listOf("12", "MP"),
                     rotation = rotationProvider,
                     onClick = onResolutionClick,
-                    description = if (isFullResolution) "Full resolution" else "12 megapixel",
+                    description = if (isFullResolution) stringResource(R.string.resolution_full) else stringResource(R.string.resolution_12_megapixel),
                     enabled = chipsEnabled,
                 )
             }
@@ -317,7 +322,7 @@ fun CameraTopBar(
                     lines = listOf(videoResolutionLabel),
                     rotation = rotationProvider,
                     onClick = onVideoResolutionClick,
-                    description = "Video resolution $videoResolutionLabel",
+                    description = stringResource(R.string.video_resolution_value, videoResolutionLabel),
                     enabled = chipsEnabled,
                 )
             }
@@ -325,7 +330,7 @@ fun CameraTopBar(
                 IconButton(onClick = onFlashClick, modifier = Modifier.size(40.dp)) {
                     Icon(
                         flashIcon,
-                        contentDescription = "Flash $flashLabel",
+                        contentDescription = stringResource(R.string.flash_value, flashLabel),
                         tint = if (flashActive) CameraAccent else Color.White,
                         modifier = Modifier.size(24.dp).then(rotate)
                     )
@@ -341,7 +346,7 @@ fun CameraTopBar(
                     }
                     Icon(
                         timerIcon,
-                        contentDescription = "Timer $timerSeconds seconds",
+                        contentDescription = pluralStringResource(R.plurals.timer_seconds, timerSeconds, timerSeconds),
                         tint = Color.White,
                         modifier = Modifier.size(24.dp).then(rotate)
                     )
@@ -352,7 +357,7 @@ fun CameraTopBar(
                 IconButton(onClick = onTimerClick, enabled = chipsEnabled, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.LocalFlorist,
-                        contentDescription = "Macro focus on",
+                        contentDescription = stringResource(R.string.macro_focus_on),
                         tint = Color.White,
                         modifier = Modifier.size(24.dp).then(rotate)
                     )
@@ -366,7 +371,7 @@ fun CameraTopBar(
                 } else {
                     Icon(
                         Icons.Default.QrCodeScanner,
-                        contentDescription = "Scan code from image",
+                        contentDescription = stringResource(R.string.scan_code_from_image),
                         tint = Color.White,
                         modifier = Modifier.size(22.dp).then(rotate)
                     )
@@ -418,8 +423,8 @@ fun SuggestionChips(
         if (showNightSuggestion) {
             SuggestionChip(
                 icon = Icons.Default.NightsStay,
-                title = "It's dark here",
-                subtitle = "Tap to use Night mode",
+                title = stringResource(R.string.dark_here),
+                subtitle = stringResource(R.string.tap_for_night),
                 onClick = onNightClick,
                 onDismiss = onNightDismiss,
             )
@@ -446,12 +451,12 @@ fun CodeSuggestionChip(
     val subtitle: String
     if (codes.size == 1) {
         icon = CodeActions.icon(payload)
-        title = CodeActions.primaryLabel(payload)
-        subtitle = CodeActions.summary(payload).ifEmpty { CodeActions.title(payload) }
+        title = stringResource(CodeActions.primaryLabel(payload))
+        subtitle = CodeActions.summary(payload).ifEmpty { stringResource(CodeActions.title(payload)) }
     } else {
         icon = Icons.Default.QrCode2
-        title = "${codes.size} codes found"
-        subtitle = codes.joinToString(" · ") { CodeActions.title(it.payload) }
+        title = pluralStringResource(R.plurals.codes_found, codes.size, codes.size)
+        subtitle = codes.map { stringResource(CodeActions.title(it.payload)) }.joinToString(" · ")
     }
     Row(
         modifier = modifier
@@ -482,7 +487,7 @@ fun CodeSuggestionChip(
             )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color.Black.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss), tint = Color.Black.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -504,7 +509,7 @@ private fun SuggestionChip(icon: ImageVector, title: String, subtitle: String, o
             Text(subtitle, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1)
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color.White, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.dismiss), tint = Color.White, modifier = Modifier.size(18.dp))
         }
     }
 }

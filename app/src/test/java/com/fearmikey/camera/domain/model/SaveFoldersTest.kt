@@ -70,7 +70,7 @@ class SaveFoldersTest {
             listOf("photo", "portrait", "night", "slow_motion", "time_lapse", "video", "panorama", "long_exposure", "scan"),
             MediaKind.entries.map { it.key },
         )
-        assertTrue(MediaKind.entries.map { it.label }.toSet().size == MediaKind.entries.size)
+        assertTrue(MediaKind.entries.map { it.mode }.toSet().size == MediaKind.entries.size)
     }
 
     @Test

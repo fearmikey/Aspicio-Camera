@@ -23,7 +23,7 @@ object AppStabilizerShare {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         try {
-            context.startActivity(Intent.createChooser(send, "Share stabilization test data"))
+            context.startActivity(Intent.createChooser(send, context.getString(R.string.share_stabilization_data)))
         } catch (_: ActivityNotFoundException) {
         }
     }

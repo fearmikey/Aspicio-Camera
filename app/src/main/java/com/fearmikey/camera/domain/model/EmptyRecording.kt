@@ -6,6 +6,6 @@ object EmptyRecording {
     private const val LONG_ENOUGH_MS = 1_000L
 
     /** [recordedMs]: from start to stop. [frames]: how many the camera delivered meanwhile. */
-    fun message(recordedMs: Long, frames: Long): String =
-        if (frames == 0L && recordedMs >= LONG_ENOUGH_MS) "No video saved: the camera sent no picture" else "Video too short"
+    fun problem(recordedMs: Long, frames: Long): CaptureProblem =
+        if (frames == 0L && recordedMs >= LONG_ENOUGH_MS) CaptureProblem.VIDEO_EMPTY else CaptureProblem.VIDEO_TOO_SHORT
 }

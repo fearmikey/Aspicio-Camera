@@ -41,6 +41,8 @@ import com.fearmikey.camera.data.engine.processing.NightStacker
 import com.fearmikey.camera.data.engine.processing.isFullRange
 import com.fearmikey.camera.data.engine.processing.ZoomBurstMerger
 import com.fearmikey.camera.domain.model.CapturePhase
+import com.fearmikey.camera.domain.model.CaptureProblem
+import com.fearmikey.camera.domain.model.CaptureProblemException
 import com.fearmikey.camera.domain.model.CaptureStage
 import com.fearmikey.camera.data.repository.MediaSaver
 import com.fearmikey.camera.data.repository.NightTestData
@@ -81,7 +83,6 @@ import com.fearmikey.camera.domain.model.SceneLight
 import com.fearmikey.camera.domain.model.UserPreferences
 import com.fearmikey.camera.domain.model.VideoCodec
 import com.fearmikey.camera.domain.model.VideoEncodingPolicy
-import com.fearmikey.camera.domain.model.VideoSizeLimitException
 import com.fearmikey.camera.domain.model.VideoStabilizationPolicy
 import com.fearmikey.camera.domain.model.YuvRange
 import com.fearmikey.camera.domain.model.ZoomBurst
@@ -249,7 +250,7 @@ class Camera2Provider(
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     if (cameraDevice == camera) cameraDevice = null
-                    val e = Exception("Camera open error: $error")
+                    val e = CaptureProblemException(CaptureProblem.CAMERA_NOT_OPENED, error)
                     cameraLost?.invoke(e)
                     onError(e)
                 }
@@ -2542,11 +2543,11 @@ class Camera2Provider(
             val cameraId = if (timeLapse || lensVideo) findCameraId(currentCameraSelector) else findHighSpeedCamera()
             if (cameraId == null) {
                 onError(
-                    IllegalStateException(
+                    CaptureProblemException(
                         when {
-                            timeLapse -> "No camera found"
-                            isFrontCamera -> "Slow motion isn't available on the front camera"
-                            else -> "This device does not support high-speed video"
+                            timeLapse -> CaptureProblem.NO_CAMERA
+                            isFrontCamera -> CaptureProblem.SLOW_MOTION_FRONT
+                            else -> CaptureProblem.SLOW_MOTION_UNSUPPORTED
                         }
                     )
                 )
@@ -2595,7 +2596,7 @@ class Camera2Provider(
         }
         Log.i(TAG, "$prefix video format: ${codec.reason}, ${size.width}x${size.height} at $operatingFps fps" +
             if (currentPrefs.hdrVideo) " (HDR video is CameraX Video only: SDR)" else "")
-        val video = mediaSaver.openVideo(kind, prefix) ?: throw IllegalStateException("Unable to create video entry")
+        val video = mediaSaver.openVideo(kind, prefix) ?: throw CaptureProblemException(CaptureProblem.VIDEO_NOT_CREATED)
         slowMoUri = video.uri // a failure below deletes the entry (abortSlowMo)
         val pfd = video.file
         slowMoPfd = pfd
@@ -2700,7 +2701,7 @@ class Camera2Provider(
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
                 backgroundHandler?.post {
                     // Stopped by hand in the same moment: that has reported it.
-                    if (token == recordingToken) finishRecording({ onError(VideoSizeLimitException()) }, onError)
+                    if (token == recordingToken) finishRecording({ onError(CaptureProblemException(CaptureProblem.VIDEO_SIZE_LIMIT)) }, onError)
                 }
             }
         }
@@ -2825,7 +2826,7 @@ class Camera2Provider(
             Log.i(
                 TAG,
                 "Lens video on ${camera.id}: ${size.width}x${size.height} at $fpsRange, encoder ${video.encoderFps} fps, " +
-                    "${video.bitRate / 1_000_000} Mbps (wanted ${currentPrefs.videoFrameRate.label}), audio $withAudio",
+                    "${video.bitRate / 1_000_000} Mbps (wanted ${currentPrefs.videoFrameRate.name}), audio $withAudio",
             )
             video.note?.let { Log.i(TAG, "Lens video: $it") }
 
@@ -2867,7 +2868,7 @@ class Camera2Provider(
             val configs = highSpeedConfigs(camera.id, chars)
             val fps = SlowMotion.resolveFps(currentPrefs.slowMotionFps, SlowMotion.rates(configs))
             val config = fps?.let { SlowMotion.pick(configs, it) }
-                ?: throw IllegalStateException("This device does not support high-speed video")
+                ?: throw CaptureProblemException(CaptureProblem.SLOW_MOTION_UNSUPPORTED)
             val fpsRange = Range(config.fps, config.fps)
             val size = Size(config.width, config.height)
             Log.i(TAG, "Slow motion: ${size.width}x${size.height} at ${config.fps} fps")
@@ -2957,17 +2958,17 @@ class Camera2Provider(
 
         when {
             // Stopped before the camera was even open.
-            uri == null -> onError(Exception("Video too short"))
+            uri == null -> onError(CaptureProblemException(CaptureProblem.VIDEO_TOO_SHORT))
             ok -> {
                 // 0 rows or an exception: the entry went with the SD card it was on.
                 val published = runCatching {
                     context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 }.onFailure { Log.w(TAG, "Recording not published", it) }.getOrDefault(0)
-                if (published > 0) onSuccess(uri.toString()) else onError(Exception("The video could not be saved"))
+                if (published > 0) onSuccess(uri.toString()) else onError(CaptureProblemException(CaptureProblem.VIDEO_NOT_SAVED))
             }
             else -> {
                 deleteEntry(uri)
-                onError(Exception("Video too short"))
+                onError(CaptureProblemException(CaptureProblem.VIDEO_TOO_SHORT))
             }
         }
     }
@@ -3080,7 +3081,7 @@ class Camera2Provider(
         val handler = backgroundHandler
         val cameraId = findCameraId(currentCameraSelector)
         if (handler == null || cameraId == null) {
-            onEvent(com.fearmikey.camera.domain.model.AstroEvent.Finished(0, null, IllegalStateException("No camera found")))
+            onEvent(com.fearmikey.camera.domain.model.AstroEvent.Finished(0, null, CaptureProblemException(CaptureProblem.NO_CAMERA)))
             return
         }
         val session = try {

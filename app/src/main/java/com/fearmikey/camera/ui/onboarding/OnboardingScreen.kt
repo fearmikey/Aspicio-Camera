@@ -82,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.CameraFacts
 import com.fearmikey.camera.domain.model.CameraShortcut
 import com.fearmikey.camera.domain.model.DeviceReport
@@ -102,6 +104,7 @@ import com.fearmikey.camera.domain.model.ZoomEnhanceCheck
 import com.fearmikey.camera.domain.model.ZoomEnhanceProblem
 import com.fearmikey.camera.ui.camera.DeviceCheckUiState
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
+import com.fearmikey.camera.ui.util.labelRes
 import kotlin.math.roundToInt
 
 /** The setup's pages, in order. */
@@ -286,10 +289,11 @@ fun OnboardingScreen(
 /** Where the setup is: one dot per page, the current one wider. */
 @Composable
 private fun StepDots(step: OnboardingStep, steps: List<OnboardingStep> = OnboardingStep.entries) {
+    val description = stringResource(R.string.setup_step, steps.indexOf(step) + 1, steps.size)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Step ${steps.indexOf(step) + 1} of ${steps.size}" },
+            .semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         steps.forEach {
@@ -411,12 +415,11 @@ private fun RowButton(label: String, onClick: () -> Unit) {
 private fun WelcomePage(onStart: () -> Unit, onSkip: () -> Unit) {
     PageScaffold(
         icon = Icons.Outlined.CameraAlt,
-        title = "Welcome to Aspicio Camera",
-        body = "A private, open-source camera. Your photos and videos stay on your phone: the app has no internet access.\n\n" +
-            "A short setup gets it ready: permissions, the power button shortcut and a quick test of this phone.",
-        primaryLabel = "Get started",
+        title = stringResource(R.string.setup_welcome),
+        body = stringResource(R.string.setup_welcome_text),
+        primaryLabel = stringResource(R.string.setup_start),
         onPrimary = onStart,
-        secondaryLabel = "Skip setup",
+        secondaryLabel = stringResource(R.string.setup_skip),
         onSecondary = onSkip,
     )
 }
@@ -435,34 +438,34 @@ private fun PermissionsPage(
 ) {
     PageScaffold(
         icon = Icons.Outlined.Lock,
-        title = "Permissions",
-        body = "Only the camera is required. The rest is optional and can be changed later in Android's settings.",
+        title = stringResource(R.string.permissions),
+        body = stringResource(R.string.permissions_text),
         primaryLabel = when {
-            permissions.camera -> "Continue"
-            askNotifications && !permissions.notifications -> "Allow access"
-            else -> "Allow camera and microphone"
+            permissions.camera -> stringResource(R.string.continue_button)
+            askNotifications && !permissions.notifications -> stringResource(R.string.permissions_allow_access)
+            else -> stringResource(R.string.permissions_allow_camera_microphone)
         },
         onPrimary = if (permissions.camera) onContinue else onAllowRequired,
     ) {
         InfoCard {
-            InfoRow(Icons.Outlined.CameraAlt, "Camera", "Required to take photos and videos.") {
-                if (permissions.camera) DoneMark("Allowed") else RowButton("Allow", onAllowCamera)
+            InfoRow(Icons.Outlined.CameraAlt, stringResource(R.string.permission_camera), stringResource(R.string.permission_camera_text)) {
+                if (permissions.camera) DoneMark(stringResource(R.string.permission_allowed)) else RowButton(stringResource(R.string.permission_allow), onAllowCamera)
             }
-            InfoRow(Icons.Outlined.Mic, "Microphone", "Optional: sound for your videos. Without it they are silent.") {
-                if (permissions.microphone) DoneMark("Allowed") else RowButton("Allow", onAllowMicrophone)
+            InfoRow(Icons.Outlined.Mic, stringResource(R.string.microphone), stringResource(R.string.permission_microphone_text)) {
+                if (permissions.microphone) DoneMark(stringResource(R.string.permission_allowed)) else RowButton(stringResource(R.string.permission_allow), onAllowMicrophone)
             }
             InfoRow(
-                Icons.Outlined.LocationOn, "Location",
-                "Optional: saves where a photo or video was taken. Other apps may be able to see it.",
+                Icons.Outlined.LocationOn, stringResource(R.string.permission_location),
+                stringResource(R.string.permission_location_text),
             ) {
-                if (permissions.location && locationTagging) DoneMark("On") else RowButton("Turn on", onAllowLocation)
+                if (permissions.location && locationTagging) DoneMark(stringResource(R.string.option_on)) else RowButton(stringResource(R.string.permission_turn_on), onAllowLocation)
             }
             if (askNotifications) {
                 InfoRow(
-                    Icons.Outlined.Notifications, "Notifications",
-                    "Optional: after an update, one quiet notification (no sound, no popup) lists what's new.",
+                    Icons.Outlined.Notifications, stringResource(R.string.permission_notifications),
+                    stringResource(R.string.permission_notifications_text),
                 ) {
-                    if (permissions.notifications) DoneMark("Allowed") else RowButton("Allow", onAllowNotifications)
+                    if (permissions.notifications) DoneMark(stringResource(R.string.permission_allowed)) else RowButton(stringResource(R.string.permission_allow), onAllowNotifications)
                 }
             }
         }
@@ -479,33 +482,32 @@ private fun ShortcutPage(
 ) {
     PageScaffold(
         icon = Icons.Outlined.PowerSettingsNew,
-        title = "Open with the power button",
+        title = stringResource(R.string.shortcut_title),
         body = if (status.allSet) {
-            "Press the power button twice to open this camera, also from the lock screen."
+            stringResource(R.string.shortcut_text_set)
         } else {
-            "Press the power button twice to open the camera, also from the lock screen. Android asks which camera " +
-                "to open, once while the phone is unlocked and once for the lock screen: pick this app, then Always."
+            stringResource(R.string.shortcut_text)
         },
-        primaryLabel = "Continue",
+        primaryLabel = stringResource(R.string.continue_button),
         onPrimary = onContinue,
     ) {
         if (status.gestureOff) {
             InfoCard {
                 InfoRow(
-                    Icons.Outlined.ErrorOutline, "The double press is off",
-                    "Android's settings say pressing the power button twice does not open a camera.",
-                ) { RowButton("Settings", onOpenGestureSettings) }
+                    Icons.Outlined.ErrorOutline, stringResource(R.string.shortcut_off),
+                    stringResource(R.string.shortcut_off_text),
+                ) { RowButton(stringResource(R.string.settings), onOpenGestureSettings) }
             }
             Spacer(Modifier.height(12.dp))
         }
         InfoCard {
-            HandlerRow(Icons.Outlined.LockOpen, "Phone unlocked", status.unlocked, CameraShortcut.ACTION_STILL_IMAGE_CAMERA, onPick, onOpenApp)
-            HandlerRow(Icons.Outlined.Lock, "From the lock screen", status.locked, SecureLaunch.ACTION_STILL_IMAGE_CAMERA_SECURE, onPick, onOpenApp)
+            HandlerRow(Icons.Outlined.LockOpen, stringResource(R.string.shortcut_unlocked), status.unlocked, CameraShortcut.ACTION_STILL_IMAGE_CAMERA, onPick, onOpenApp)
+            HandlerRow(Icons.Outlined.Lock, stringResource(R.string.shortcut_locked), status.locked, SecureLaunch.ACTION_STILL_IMAGE_CAMERA_SECURE, onPick, onOpenApp)
         }
         val hints = buildList {
-            if (!status.allSet) add("In Android's list this app is called “Camera” or “Aspicio Camera” and has its own icon.")
+            if (!status.allSet) add(stringResource(R.string.shortcut_hint_name))
             if (status.unlocked.target == CameraShortcut.Target.OTHER_APP || status.locked.target == CameraShortcut.Target.OTHER_APP) {
-                add("Another camera is the default: open its app info, then “Open by default”, clear its defaults and come back here.")
+                add(stringResource(R.string.shortcut_hint_other))
             }
         }
         hints.forEach {
@@ -525,12 +527,12 @@ private fun HandlerRow(
     onOpenApp: (String) -> Unit,
 ) {
     when (handler.target) {
-        CameraShortcut.Target.THIS_APP -> InfoRow(icon, title, "Opens this app") { DoneMark("Set") }
-        CameraShortcut.Target.ASK -> InfoRow(icon, title, "Android will ask which camera to open") {
-            RowButton("Choose") { onPick(action) }
+        CameraShortcut.Target.THIS_APP -> InfoRow(icon, title, stringResource(R.string.shortcut_opens_this)) { DoneMark(stringResource(R.string.shortcut_set)) }
+        CameraShortcut.Target.ASK -> InfoRow(icon, title, stringResource(R.string.shortcut_will_ask)) {
+            RowButton(stringResource(R.string.shortcut_choose)) { onPick(action) }
         }
-        CameraShortcut.Target.OTHER_APP -> InfoRow(icon, title, "Opens ${handler.label ?: "another camera"}") {
-            handler.packageName?.let { other -> RowButton("Change") { onOpenApp(other) } }
+        CameraShortcut.Target.OTHER_APP -> InfoRow(icon, title, handler.label?.let { stringResource(R.string.shortcut_opens_other, it) } ?: stringResource(R.string.shortcut_opens_another)) {
+            handler.packageName?.let { other -> RowButton(stringResource(R.string.shortcut_change)) { onOpenApp(other) } }
         }
     }
 }
@@ -547,16 +549,16 @@ private fun DeviceCheckPage(
     val report = state.report
     PageScaffold(
         icon = Icons.Outlined.Memory,
-        title = "What this phone can do",
+        title = stringResource(R.string.check_title),
         body = if (report == null) {
-            "A quick test finds out what works well on this phone. It takes a moment."
+            stringResource(R.string.check_text)
         } else {
-            "The test is done. Here is what works on this phone."
+            stringResource(R.string.check_text_done)
         },
-        primaryLabel = if (state.running) "Testing…" else if (more) "Continue" else "Open the camera",
+        primaryLabel = if (state.running) stringResource(R.string.check_running) else if (more) stringResource(R.string.continue_button) else stringResource(R.string.setup_open_camera),
         onPrimary = onFinish,
         primaryEnabled = !state.running,
-        secondaryLabel = if (state.running) "Skip the test" else null,
+        secondaryLabel = if (state.running) stringResource(R.string.check_skip) else null,
         onSecondary = onFinish,
     ) {
         if (report == null) {
@@ -565,7 +567,7 @@ private fun DeviceCheckPage(
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(16.dp))
                     Text(
-                        state.step?.label ?: "Starting the test",
+                        stringResource(state.step?.labelRes ?: R.string.check_starting),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -577,23 +579,23 @@ private fun DeviceCheckPage(
                 // Only where this phone's memory makes a difference.
                 when (report.limits.hdr) {
                     FeatureLevel.FULL -> Unit
-                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.HdrOn, "HDR photos", "Saved at about 4 MP, to save memory")
-                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.HdrOn, "HDR photos", "Not available: needs more memory than this phone has")
+                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.HdrOn, stringResource(R.string.check_hdr), stringResource(R.string.check_hdr_light))
+                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.HdrOn, stringResource(R.string.check_hdr), stringResource(R.string.check_hdr_off))
                 }
                 when (report.limits.portraitDepth) {
                     FeatureLevel.FULL -> Unit
-                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.Portrait, "Portrait", "Photos blur more with distance; the viewfinder shows a simpler blur")
-                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.Portrait, "Portrait", "The background is blurred evenly, to save memory")
+                    FeatureLevel.LIGHT -> InfoRow(Icons.Outlined.Portrait, stringResource(R.string.mode_portrait), stringResource(R.string.check_portrait_light))
+                    FeatureLevel.OFF -> InfoRow(Icons.Outlined.Portrait, stringResource(R.string.mode_portrait), stringResource(R.string.check_portrait_off))
                 }
                 report.camera?.let { camera ->
                     InfoRow(
-                        Icons.Outlined.Tune, "Manual exposure",
-                        if (camera.manualExposure) "ISO and shutter speed can be set by hand" else "This camera only exposes automatically",
+                        Icons.Outlined.Tune, stringResource(R.string.check_manual),
+                        if (camera.manualExposure) stringResource(R.string.check_manual_yes) else stringResource(R.string.check_manual_no),
                     )
-                    InfoRow(Icons.Outlined.Photo, "RAW + JPEG", if (camera.raw) "Supported" else "Not supported by this camera")
+                    InfoRow(Icons.Outlined.Photo, stringResource(R.string.format_raw_jpeg), if (camera.raw) stringResource(R.string.check_supported) else stringResource(R.string.check_not_supported))
                     InfoRow(
-                        Icons.Outlined.SlowMotionVideo, "Slow motion",
-                        if (camera.slowMotionFps > 0) "Up to ${camera.slowMotionFps} fps" else "Not supported by this camera",
+                        Icons.Outlined.SlowMotionVideo, stringResource(R.string.mode_slow_motion),
+                        if (camera.slowMotionFps > 0) stringResource(R.string.check_slow_motion, camera.slowMotionFps) else stringResource(R.string.check_not_supported),
                     )
                 }
             }
@@ -606,15 +608,15 @@ private fun DeviceCheckPage(
 private fun CalibrationPage(done: Boolean, onCalibrate: () -> Unit, onFinish: () -> Unit) {
     PageScaffold(
         icon = if (done) Icons.Filled.CheckCircle else Icons.Outlined.ScreenRotationAlt,
-        title = "Steadier videos",
+        title = stringResource(R.string.calibration_title),
         body = if (done) {
-            "Stabilization is calibrated. You can repeat it in Settings > Video."
+            stringResource(R.string.calibration_done)
         } else {
-            "Optional: a calibration of about 15 seconds helps keep videos steady when you pan or zoom in far. You can also do it later in Settings > Video."
+            stringResource(R.string.calibration_text)
         },
-        primaryLabel = if (done) "Open the camera" else "Calibrate",
+        primaryLabel = if (done) stringResource(R.string.setup_open_camera) else stringResource(R.string.calibration_start),
         onPrimary = if (done) onFinish else onCalibrate,
-        secondaryLabel = if (done) null else "Not now",
+        secondaryLabel = if (done) null else stringResource(R.string.not_now),
         onSecondary = onFinish,
     )
 }
@@ -625,7 +627,7 @@ private fun ZoomEnhanceRow(check: ZoomEnhanceCheck, enabled: Boolean, onChange: 
     val available = check.support == FeatureSupport.AVAILABLE
     InfoRow(
         Icons.Outlined.AutoAwesome,
-        "Zoom Enhance",
+        stringResource(R.string.zoom_enhance),
         zoomEnhanceSummary(check),
         modifier = if (available) Modifier.toggleable(value = enabled, role = Role.Switch, onValueChange = onChange) else Modifier,
         trailing = if (available) {
@@ -634,18 +636,21 @@ private fun ZoomEnhanceRow(check: ZoomEnhanceCheck, enabled: Boolean, onChange: 
     )
 }
 
+@Composable
 private fun zoomEnhanceSummary(check: ZoomEnhanceCheck): String = when {
     check.support == FeatureSupport.AVAILABLE -> {
-        val where = when (check.backend) {
-            ZoomEnhanceBackend.GPU -> " on the graphics chip"
-            ZoomEnhanceBackend.NNAPI -> " on the AI accelerator"
-            else -> ""
+        val time = check.secondsPerPhoto?.let {
+            val works = when (check.backend) {
+                ZoomEnhanceBackend.GPU -> R.string.check_zoom_enhance_time_gpu
+                ZoomEnhanceBackend.NNAPI -> R.string.check_zoom_enhance_time_npu
+                else -> R.string.check_zoom_enhance_time
+            }
+            stringResource(works, it.roundToInt().coerceAtLeast(1))
         }
-        val time = check.secondsPerPhoto?.let { " Works here: up to about ${it.roundToInt().coerceAtLeast(1)} s per photo$where, in the background." }.orEmpty()
-        "Also saves an AI-upscaled copy of photos zoomed in far past a lens.$time"
+        listOfNotNull(stringResource(R.string.check_zoom_enhance), time).joinToString(" ")
     }
-    check.problem == ZoomEnhanceProblem.TOO_SLOW -> "AI upscaling of far zoom shots is too slow on this phone, so it is not offered."
-    else -> "AI upscaling of far zoom shots does not run on this phone, so it is not offered."
+    check.problem == ZoomEnhanceProblem.TOO_SLOW -> stringResource(R.string.check_zoom_enhance_slow)
+    else -> stringResource(R.string.check_zoom_enhance_failed)
 }
 
 // ---------------------------------------------------------------------

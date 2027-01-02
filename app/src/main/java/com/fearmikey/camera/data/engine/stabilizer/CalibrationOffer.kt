@@ -39,8 +39,5 @@ object CalibrationOffer {
     fun fastEnough(context: Context, speed: AppStabilizerBudget.Speed): Boolean =
         speed is AppStabilizerBudget.Speed.Enough || AppStabilizerCheck.forced(context)
 
-    /** For the setting's row: null = not done. The value itself only in debuggable builds. */
-    fun done(context: Context): String? = GyroDelays.guidedMs(context)?.let {
-        if (ClipTrace.enabled(context)) "Done, %.1f ms".format(java.util.Locale.getDefault(), it) else "Done"
-    }
+    fun done(context: Context): Boolean = GyroDelays.guidedMs(context) != null
 }

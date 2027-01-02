@@ -5,14 +5,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The look of a saved scan. [nativeMode] matches doc::Mode in ScanEngine.hpp (scan::Mode). */
-enum class ScanFilter(val label: String, val nativeMode: Int) {
+enum class ScanFilter(val nativeMode: Int) {
     /** Evenly white paper, true colors, deeper ink: the default "scanned" look. */
-    AUTO("Auto", 1),
-    GRAYSCALE("Grayscale", 2),
+    AUTO(1),
+    GRAYSCALE(2),
     /** Crisp ink on white, like a photocopy. */
-    BLACK_WHITE("B&W", 3),
+    BLACK_WHITE(3),
     /** Flattened only, colors and lighting as photographed. */
-    ORIGINAL("Original", 0),
+    ORIGINAL(0),
 }
 
 /**

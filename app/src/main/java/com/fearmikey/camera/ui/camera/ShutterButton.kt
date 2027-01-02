@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -72,8 +73,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.ShutterSlide
 import com.fearmikey.camera.domain.model.SoundWarning
+import com.fearmikey.camera.ui.util.messageRes
 import kotlinx.coroutines.launch
 
 /** Record red used by the video shutter and the recording indicator. */
@@ -209,21 +212,22 @@ fun ShutterButton(
         if (style.hasGlyphDisc && !isRecording) 1f else 0f, tween(160), label = "modeGlyph"
     )
 
+    val description = when {
+        isPanoramaCapturing -> stringResource(R.string.stop_panorama)
+        isRecording -> stringResource(R.string.stop_recording)
+        stopCapture -> stringResource(R.string.finish_photo_now)
+        timerRunning -> stringResource(R.string.cancel_timer)
+        style.records -> stringResource(R.string.start_recording)
+        style == ShutterStyle.PANORAMA -> stringResource(R.string.start_panorama)
+        else -> stringResource(R.string.take_photo)
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(ShutterSize)
             .semantics {
                 role = Role.Button
-                contentDescription = when {
-                    isPanoramaCapturing -> "Stop panorama"
-                    isRecording -> "Stop recording"
-                    stopCapture -> "Finish photo now"
-                    timerRunning -> "Cancel timer"
-                    style.records -> "Start recording"
-                    style == ShutterStyle.PANORAMA -> "Start panorama"
-                    else -> "Take photo"
-                }
+                contentDescription = description
                 onClick { latestCapture(); true }
             }
             .pointerInput(Unit) {
@@ -424,7 +428,7 @@ private suspend fun AwaitPointerEventScope.awaitRelease(down: PointerInputChange
 fun BurstCounterPill(count: Int, modifier: Modifier = Modifier) {
     Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(50), modifier = modifier) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.BurstMode, contentDescription = "Burst", tint = Color.White, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.BurstMode, contentDescription = stringResource(R.string.burst), tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
                 text = count.toString(),
@@ -460,7 +464,7 @@ fun RecordingTimerPill(duration: String, isPaused: Boolean, modifier: Modifier =
             horizontalArrangement = Arrangement.Center
         ) {
             if (isPaused) {
-                Icon(Icons.Default.Pause, contentDescription = "Paused", tint = Color.White, modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.Pause, contentDescription = stringResource(R.string.paused), tint = Color.White, modifier = Modifier.size(14.dp))
             } else {
                 Box(
                     Modifier
@@ -497,7 +501,7 @@ fun SoundWarningPill(warning: SoundWarning, modifier: Modifier = Modifier) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Warning, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(last.message.orEmpty(), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                Text(last.messageRes?.let { stringResource(it) }.orEmpty(), color = Color.White, style = MaterialTheme.typography.labelLarge)
             }
         }
     }

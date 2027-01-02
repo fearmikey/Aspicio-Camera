@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings, the settings sheet of the camera screen, save folders and What's new -->
+<resources>
+    <string name="folder_name_empty">Enter a folder name</string>
+    <string name="folder_name_slash">One folder only, without / or \\</string>
+    <string name="folder_name_dot">The name can\'t start or end with a dot</string>
+    <string name="folder_name_character">These can\'t be used: \" * : &lt; > ? |</string>
+    <plurals name="folder_name_too_long">
+        <item quantity="one">Use %1$d character or fewer</item>
+        <item quantity="other">Use %1$d characters or fewer</item>
+    </plurals>
+    <string name="mic_level_boost_hint">Also raises background noise. Loud sounds are held back so they don\'t distort.</string>
+    <string name="share_stabilization_data" translatable="false">Share stabilization test data</string>
+    <string name="back">Back</string>
+    <string name="whats_new_version">Aspicio Camera %1$s</string>
+    <string name="whats_new_no_notes">No release notes are included in this build.</string>
+    <string name="whats_new_full_changelog">Full changelog (opens in browser)</string>
+    <!-- The argument is a camera mode, e.g. Photo -->
+    <string name="sheet_title">%1$s settings</string>
+    <!-- The argument is a camera mode: Slow motion or Time lapse -->
+    <string name="sheet_no_sound">%1$s records without sound.</string>
+    <string name="all_settings">All settings</string>
+    <plurals name="seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="timer_option">
+        <item quantity="one">%1$d second timer</item>
+        <item quantity="other">%1$d second timer</item>
+    </plurals>
+    <string name="group_general">General</string>
+    <string name="sheet_more">More</string>
+    <string name="flash">Flash</string>
+    <string name="flash_auto_night_note">No flash, Night shot when it\'s dark</string>
+    <string name="flash_torch_note">The light stays on</string>
+    <string name="timer">Timer</string>
+    <string name="timer_off">Timer off</string>
+    <string name="macro_focus">Macro focus</string>
+    <string name="macro_note">Focuses very close</string>
+    <string name="macro_on">Macro on</string>
+    <string name="macro_off">Macro off</string>
+    <string name="ratio">Ratio</string>
+    <string name="ratio_4_3">Full image (4:3)</string>
+    <string name="ratio_16_9">Wide (16:9)</string>
+    <string name="ratio_full">Full screen</string>
+    <string name="ratio_1_1">Square (1:1)</string>
+    <string name="zoom_enhance">Zoom Enhance</string>
+    <string name="zoom_enhance_only_12mp">Only for 12 MP photos</string>
+    <string name="not_with_raw">Not used with RAW + JPEG</string>
+    <string name="not_with_hdr">Not used with HDR</string>
+    <string name="zoom_enhance_note">Adds an AI-enhanced copy of far zoom shots</string>
+    <string name="resolution">Resolution</string>
+    <string name="resolution_4k" translatable="false">4K (Ultra HD)</string>
+    <string name="resolution_1080p" translatable="false">1080p (Full HD)</string>
+    <string name="no_4k">This camera doesn\'t offer 4K</string>
+    <string name="frame_rate">Frame rate</string>
+    <string name="no_60fps">This camera doesn\'t offer 60 fps</string>
+    <string name="only_60fps_at">This camera offers 60 fps only at %1$s</string>
+    <string name="stabilization">Stabilization</string>
+    <string name="resolution_12mp_short" translatable="false">12MP</string>
+    <string name="file_format">File format</string>
+    <string name="format_jpeg_only">JPEG only</string>
+    <string name="hdr" translatable="false">HDR</string>
+    <string name="hdr_needs_memory">Needs more memory than this phone has</string>
+    <string name="not_with_torch">Not used while the torch is on</string>
+    <string name="not_with_flash">Not used while the flash is on</string>
+    <string name="hdr_4mp">4 MP photos, to save memory</string>
+    <string name="grid">Grid</string>
+    <string name="framing_hints">Framing hints</string>
+    <string name="framing_hints_note">Level in landscape and when shooting straight down</string>
+    <string name="save_location">Save location</string>
+    <string name="toggle_on">%1$s on</string>
+    <string name="toggle_off">%1$s off</string>
+    <string name="mic_level">Mic level</string>
+    <string name="mic_level_not_on_lens">Can\'t be changed on this lens, which is a separate camera</string>
+    <string name="app_icon">App icon</string>
+    <string name="app_icon_note">The new icon appears when you leave the app. Some launchers remove the app\'s home-screen shortcut when the icon changes: add it again from the app list.</string>
+    <plurals name="save_folder_own">
+        <item quantity="one">%1$s · %2$d type in its own folder</item>
+        <item quantity="other">%1$s · %2$d types in their own folders</item>
+    </plurals>
+    <string name="folder_saves_to">Saves to %1$s</string>
+    <string name="default_folder">Default folder</string>
+    <string name="default_folder_note">For photos, and for every type that has no folder of its own.</string>
+    <string name="kind_folder">%1$s folder</string>
+    <string name="save_folder">Save folder</string>
+    <string name="folders_photos">Photos and everything else</string>
+    <string name="folders_different">Use a different folder for</string>
+    <string name="folders_note">Changes apply to new photos and videos. The ones you already have are not moved. Astro always saves to DCIM/Astro.</string>
+    <string name="folder_now">Now %1$s</string>
+    <string name="new_folder">New folder</string>
+    <string name="new_folder_note">Choose a name of your own</string>
+    <string name="folder_name">Folder name</string>
+    <string name="folder_inside">Inside</string>
+    <string name="folder_use">Use this folder</string>
+    <string name="folder_note_night">For Night photos, also those Photo mode takes with Auto Night.</string>
+    <string name="folder_note_portrait">For portraits, with the originals if you keep them.</string>
+    <string name="folder_note_video">For videos. Photos taken while recording go to the default folder.</string>
+    <string name="folder_note_mode">For everything taken in %1$s.</string>
+    <string name="folder_note_camera">The usual folder for camera apps</string>
+    <string name="folder_note_aspicio">Apart from other camera apps</string>
+    <!-- The license notice stays in English: only the original text of the GPL counts -->
+    <string name="license_notice" translatable="false">Copyright (C) 2026 the Aspicio Camera contributors.\n\nThis program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.\n\nThis program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.</string>
+    <string name="calibrate_done">Done. Tap to measure again.</string>
+    <string name="calibrate_done_value" translatable="false">Done, %1$s ms. Tap to measure again.</string>
+    <string name="share_stabilization_data_note" translatable="false">How the phone moved and what its camera reported in the last %1$d videos and calibrations. No location, picture or sound.</string>
+    <string name="storage_available">%1$s available</string>
+    <string name="storage_unknown">Unknown</string>
+    <!-- The argument is the chosen resolution or file format -->
+    <string name="rear_photo_mode">%1$s · rear camera, Photo mode</string>
+    <string name="storage_saved_on_card">%1$s on the phone · Saved to %2$s on the SD card</string>
+    <string name="storage_no_card">%1$s · No SD card: saved to %2$s on the phone</string>
+    <string name="storage_card_full">%1$s · The SD card is full: saved to %2$s on the phone</string>
+    <string name="storage_card_read_only">%1$s · The SD card is read-only: saved to %2$s on the phone</string>
+    <string name="storage_saved">%1$s · Saved to %2$s</string>
+    <string name="volume_key_action">Volume key action</string>
+    <string name="photo_resolution">Photo resolution</string>
+    <string name="focus_light">Focus light</string>
+    <string name="video_resolution">Video resolution</string>
+    <string name="zoom_enhance_detail">Zoom Enhance detail</string>
+    <string name="zoom_enhance_denoise">Zoom Enhance noise reduction</string>
+    <string name="microphone">Microphone</string>
+    <string name="video_format">Video format</string>
+    <string name="audio_format">Audio format</string>
+    <string name="save_to">Save to</string>
+    <string name="save_location_note">Add GPS coordinates to photos and videos. Other apps may be able to view this information.</string>
+    <string name="camera_sounds">Camera sounds</string>
+    <string name="camera_sounds_note">Shutter, timer and recording sounds</string>
+    <string name="device_storage">Device storage</string>
+    <string name="save_to_note">%1$s · %2$s free on the SD card. If the card is missing, full or can\'t be written to, photos and videos go to the phone.</string>
+    <string name="scan_codes">Scan QR codes &amp; barcodes</string>
+    <string name="scan_codes_note">Outline codes in view and suggest an action (Photo mode). Also scan from an image. Decoded on-device.</string>
+    <string name="group_composition">Composition</string>
+    <string name="mirror_selfies">Keep selfies as seen</string>
+    <string name="mirror_selfies_note">Save selfies and front-camera videos mirrored, as they appear on screen</string>
+    <string name="group_fast_access">Fast access</string>
+    <string name="double_tap">Double-tap to switch camera</string>
+    <string name="double_tap_note">Double-tap the viewfinder to flip between front and back</string>
+    <string name="palm_timer_note">Hold up an open hand, palm toward the camera, for half a second to start a 3-second timer</string>
+    <string name="hdr_unavailable">Not available: merging HDR photos needs more memory than this phone has.</string>
+    <string name="hdr_note">Capture an exposure bracket and merge it for more detail in highlights and shadows (slower). Rear camera, not with the flash or RAW + JPEG.</string>
+    <string name="hdr_note_4mp">On this phone HDR photos are about 4 MP, to save memory.</string>
+    <string name="ultra_hdr" translatable="false">Ultra HDR</string>
+    <string name="ultra_hdr_note">Save Photo mode pictures with a gain map, so HDR screens show brighter highlights; other screens show the normal photo. HDR, Night, Portrait and RAW photos stay standard.</string>
+    <string name="ultra_hdr_unavailable">Not available: this camera doesn\'t offer Ultra HDR photos (needs Android 14 or newer).</string>
+    <string name="rich_color">Rich color</string>
+    <string name="rich_color_note">Save HDR, Night, Long exposure and RAW + JPEG photos in Display P3 for more vivid colors on wide-color screens. Regular photos stay sRGB.</string>
+    <string name="rich_color_unavailable">Not available: this camera doesn\'t offer Display P3 photos (needs Android 14 or newer).</string>
+    <string name="motion_photo">Motion photo</string>
+    <string name="motion_photo_note">Photo mode pictures also carry a clip of about 3 seconds from around the shutter, which gallery apps like Google Photos can play. Each file gets a few MB bigger, and the camera uses more battery. HDR, RAW + JPEG, Night, burst and Zoom Enhance photos are saved without a clip.</string>
+    <string name="motion_photo_sound">Record sound</string>
+    <string name="motion_photo_sound_note">For motion photos. The microphone then runs the whole time Photo mode is open.</string>
+    <string name="low_light">Low-light suggestions</string>
+    <string name="low_light_note">Offer Night mode when the scene is dark</string>
+    <string name="focus_light_note">%1$s. In the dark, the rear light helps when you tap or long-press to focus, and goes off before the photo. Photo and Portrait.</string>
+    <string name="keep_originals">Keep original portraits</string>
+    <string name="keep_originals_note">Also save Portrait photos without the background blur</string>
+    <string name="editable_blur">Editable blur</string>
+    <string name="editable_blur_unavailable">Not available: measuring depth needs more memory than this phone has. Portrait blurs the background evenly.</string>
+    <string name="editable_blur_note">Portrait photos also carry the photo without blur and a depth map, so the blur can be changed or removed later, for example in Google Photos (Edit > Tools > Blur). Portrait files get about twice as big.</string>
+    <string name="zoom_enhance_description">Also save an AI-upscaled copy of photos zoomed in far past a lens, where the camera only stretches a small crop of the sensor (e.g. 4x and up on the main camera). Made on the phone in the background; takes several seconds. 12 MP photos, rear camera.</string>
+    <string name="zoom_enhance_not_offered">Not offered: this phone did not pass the setup\'s test of AI upscaling (Advanced > Run setup again tests it once more).</string>
+    <string name="video_resolution_front">%1$s. The front camera records %2$s.</string>
+    <string name="frame_rate_no_60">%1$s. 60 fps isn\'t offered at %2$s by this phone\'s cameras.</string>
+    <string name="hdr_video">HDR video</string>
+    <string name="hdr_video_note">Record 10-bit HDR (HLG, saved as H.265) in Video mode when the camera supports it, for brighter highlights on HDR screens. Not in slow motion or time lapse.</string>
+    <string name="audio_zoom">Audio zoom</string>
+    <string name="audio_zoom_note">Focus the microphones on what you zoom into, on phones that support it. For now only on extra lenses that are separate cameras; regular Video mode can\'t steer the microphones yet.</string>
+    <string name="optimize_fps">Optimize FPS</string>
+    <string name="optimize_fps_note">At 60 fps, switch to 30 fps in low light for brighter, cleaner video, and back to 60 when there is light again (Video mode).</string>
+    <string name="group_appearance">Appearance</string>
+    <string name="group_advanced">Advanced</string>
+    <string name="timer_light">Timer light</string>
+    <string name="timer_light_note">Flash the rear light during the timer countdown</string>
+    <string name="underwater">Underwater</string>
+    <string name="underwater_note">Restore the reds and greens water takes out, in the viewfinder, photos and video. For a phone in a waterproof case or housing. On cameras that can\'t adjust their own colors, photos are corrected after saving and the viewfinder shows an approximation; video stays as shot there.</string>
+    <string name="whats_new_notifications">What\'s new notifications</string>
+    <string name="whats_new_notifications_blocked">Notifications are off for this app in Android. Turn this on to allow them.</string>
+    <string name="whats_new_notifications_note">After an update, one quiet notification lists what changed. No sound, no popup.</string>
+    <string name="run_setup">Run setup again</string>
+    <string name="run_setup_note">Permissions, the power button shortcut and the test of what this phone can do</string>
+    <string name="night_test_data" translatable="false">Save Night test data</string>
+    <string name="night_test_data_note" translatable="false">Test builds only. Each Night shot also saves its frames, camera data and the photo as a zip (up to about 80 MB) in Download/Aspicio. After the photo it takes about 12 test pictures with other focus and noise settings: keep the phone still until \"Processing\" shows. No location.</string>
+    <string name="group_about">About</string>
+    <string name="source_code">Source code</string>
+    <string name="whats_new_note">What changed in version %1$s</string>
+    <string name="report_issue">Report an issue</string>
+    <string name="report_issue_note">Bugs and feature requests on GitHub</string>
+    <string name="license">License</string>
+    <string name="license_note">GNU General Public License v3.0 or later</string>
+    <string name="open_source_licenses">Open-source licenses</string>
+    <string name="open_source_licenses_note">OpenCV, AndroidX and Kotlin (Apache-2.0)</string>
+    <string name="calibrate_stabilization">Calibrate stabilization</string>
+    <string name="calibrate_note">Once, about 15 seconds: helps Standard keep videos steadier when you pan or zoom in far</string>
+    <string name="detail_auto_here">Auto (%1$s on this phone)</string>
+    <string name="detail_max_slowest">Max detail (slowest)</string>
+    <string name="denoise_auto">Auto (more in low light)</string>
+    <string name="denoise_low">Low (keeps grain and fine texture)</string>
+    <string name="denoise_medium">Medium</string>
+    <string name="denoise_high">High (smoothest)</string>
+    <string name="opens_in_browser">Opens in browser</string>
+    <string name="mic_level_value">Mic level: %1$s</string>
+    <string name="mic_level_note">How loud videos are recorded. Not on extra lenses that are separate cameras.</string>
+    <string name="version">Version %1$s</string>
+    <string name="app_promise">Free &amp; open source. No ads, no analytics, no network access. All processing happens on your device using OpenCV and the Android camera APIs.</string>
+    <string name="group_support">Support</string>
+    <string name="donate">Buy me a coffee</string>
+    <string name="donate_note">Enjoying the app? A small tip keeps it free, ad-free and in active development.</string>
+    <string name="license_title">GNU GPL v3.0 or later</string>
+    <string name="license_full">Full license</string>
+    <string name="close">Close</string>
+    <string name="open_source_licenses_intro">This app is built with these free software libraries:</string>
+    <string name="license_apache_text">Apache 2.0 text</string>
+</resources>

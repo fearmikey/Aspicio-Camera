@@ -15,6 +15,7 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Description
@@ -26,31 +27,36 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.CodePayload
 
 /** Presentation and system intents for each [CodePayload] type. Nothing leaves the device unless the user picks an action. */
 object CodeActions {
 
-    fun title(payload: CodePayload): String = when (payload) {
-        is CodePayload.Url -> "Link"
-        is CodePayload.Wifi -> "Wi-Fi network"
-        is CodePayload.Contact -> "Contact"
-        is CodePayload.Event -> "Event"
-        is CodePayload.Email -> "Email"
-        is CodePayload.Sms -> "Text message"
-        is CodePayload.Phone -> "Phone number"
-        is CodePayload.Geo -> "Location"
-        is CodePayload.Product -> "Product code"
-        is CodePayload.Text -> "Text"
+    @StringRes
+    fun title(payload: CodePayload): Int = when (payload) {
+        is CodePayload.Url -> R.string.code_link
+        is CodePayload.Wifi -> R.string.code_wifi
+        is CodePayload.Contact -> R.string.code_contact
+        is CodePayload.Event -> R.string.code_event
+        is CodePayload.Email -> R.string.code_email
+        is CodePayload.Sms -> R.string.code_sms
+        is CodePayload.Phone -> R.string.code_phone
+        is CodePayload.Geo -> R.string.code_location
+        is CodePayload.Product -> R.string.code_product
+        is CodePayload.Text -> R.string.code_text
     }
 
     /** One-line summary for chips and sheet headers. */
+    @Composable
     fun summary(payload: CodePayload): String = when (payload) {
         is CodePayload.Url -> payload.host.ifEmpty { payload.url }
         is CodePayload.Wifi -> payload.ssid
         is CodePayload.Contact -> payload.name ?: payload.organization ?: payload.phones.firstOrNull() ?: payload.emails.firstOrNull().orEmpty()
-        is CodePayload.Event -> payload.summary ?: "Untitled event"
+        is CodePayload.Event -> payload.summary ?: stringResource(R.string.code_untitled_event)
         is CodePayload.Email -> payload.to
         is CodePayload.Sms -> payload.number
         is CodePayload.Phone -> payload.number
@@ -72,17 +78,18 @@ object CodeActions {
         is CodePayload.Text -> Icons.Default.Description
     }
 
-    fun primaryLabel(payload: CodePayload): String = when (payload) {
-        is CodePayload.Url -> "Open link"
-        is CodePayload.Wifi -> if (canSuggestWifi(payload)) "Join network" else "Open Wi-Fi settings"
-        is CodePayload.Contact -> "Add contact"
-        is CodePayload.Event -> "Add to calendar"
-        is CodePayload.Email -> "Write email"
-        is CodePayload.Sms -> "Write message"
-        is CodePayload.Phone -> "Call"
-        is CodePayload.Geo -> "Open map"
-        is CodePayload.Product -> "Search web"
-        is CodePayload.Text -> "Copy text"
+    @StringRes
+    fun primaryLabel(payload: CodePayload): Int = when (payload) {
+        is CodePayload.Url -> R.string.action_open_link
+        is CodePayload.Wifi -> if (canSuggestWifi(payload)) R.string.action_join_network else R.string.action_open_wifi_settings
+        is CodePayload.Contact -> R.string.action_add_contact
+        is CodePayload.Event -> R.string.action_add_to_calendar
+        is CodePayload.Email -> R.string.action_write_email
+        is CodePayload.Sms -> R.string.action_write_message
+        is CodePayload.Phone -> R.string.action_call
+        is CodePayload.Geo -> R.string.action_open_map
+        is CodePayload.Product -> R.string.action_search_web
+        is CodePayload.Text -> R.string.action_copy_text
     }
 
     fun runPrimary(context: Context, payload: CodePayload) {
@@ -117,12 +124,12 @@ object CodeActions {
         }
         if (!handled) {
             copy(context, payload.raw, showToast = false)
-            Toast.makeText(context, "No app can open this. Copied instead.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.code_no_app_copied), Toast.LENGTH_SHORT).show()
         }
     }
 
     /** Copies [text]. Android 13+ shows its own clipboard confirmation, so the toast is only for older versions. */
-    fun copy(context: Context, text: String, label: String = "Scanned code", sensitive: Boolean = false, showToast: Boolean = true) {
+    fun copy(context: Context, text: String, label: String = context.getString(R.string.code_clip_label), sensitive: Boolean = false, showToast: Boolean = true) {
         val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
         val clip = ClipData.newPlainText(label, text)
         if (sensitive) {
@@ -131,7 +138,7 @@ object CodeActions {
         }
         clipboard.setPrimaryClip(clip)
         if (showToast && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -174,10 +181,10 @@ object CodeActions {
             )
         ) return
 
-        wifi.password?.let { copy(context, it, label = "Wi-Fi password", sensitive = true, showToast = false) }
+        wifi.password?.let { copy(context, it, label = context.getString(R.string.wifi_password), sensitive = true, showToast = false) }
         if (!context.launch(Intent(Settings.Panel.ACTION_WIFI))) context.launch(Intent(Settings.ACTION_WIFI_SETTINGS))
         if (wifi.password != null) {
-            Toast.makeText(context, "Password copied. Choose \"${wifi.ssid}\" and paste it.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.wifi_password_copied, wifi.ssid), Toast.LENGTH_LONG).show()
         }
     }
 

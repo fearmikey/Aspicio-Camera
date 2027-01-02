@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.fearmikey.camera.R
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
 
 /** Explains the palm timer once, the first time the front camera opens with it on ([CameraUiState.showsPalmTimerIntro]). */
@@ -81,10 +83,10 @@ fun PalmTimerSheetContent(modifier: Modifier = Modifier) {
             .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Palm timer", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.palm_timer), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Hold up an open hand, palm toward the camera, to start a 3-second photo timer. Works with the front and rear cameras.",
+            stringResource(R.string.palm_timer_intro),
             style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
@@ -98,7 +100,7 @@ fun PalmTimerSheetContent(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(20.dp))
         Text(
-            "Works best in good light. You can turn it off in Settings > Fast access.",
+            stringResource(R.string.palm_timer_intro_note),
             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

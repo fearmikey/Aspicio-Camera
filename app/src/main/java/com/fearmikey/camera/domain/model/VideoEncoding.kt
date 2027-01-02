@@ -7,30 +7,16 @@ import kotlin.math.roundToInt
  * Video format (Settings > Video > Video format). Persisted by name in video_codec.
  * H.265 is the default; phones without encoder hardware for it record H.264 ([VideoEncodingPolicy.codecFor]).
  */
-enum class VideoCodec(val label: String, val description: String) {
-    H264("H.264", "Bigger files that play everywhere"),
-    HEVC(
-        "H.265 (HEVC)",
-        "About 40% smaller files at the same quality; some older players and editors can't open them. " +
-            "Phones without H.265 hardware record H.264 instead",
-    ),
+enum class VideoCodec {
+    H264,
+    HEVC,
 
     /** Shown only on phones with encoder hardware for it (VideoEncoders.offered). */
-    AV1(
-        "AV1",
-        "Open, royalty-free format with the smallest files; many older players and editors can't open it",
-    ),
+    AV1,
 }
 
 /** Audio format (Settings > Video > Audio format). Persisted by name in audio_codec. Files are MP4 either way. */
-enum class AudioCodec(val label: String, val description: String) {
-    AAC("AAC", "Plays everywhere"),
-    OPUS(
-        "Opus",
-        "Open, royalty-free format; some players and editors open the video without sound. " +
-            "Extra lenses that are separate cameras keep AAC",
-    ),
-}
+enum class AudioCodec { AAC, OPUS }
 
 /**
  * Encoder decisions for the recording paths, free of Android types (VideoEncodingTest):
@@ -67,7 +53,7 @@ object VideoEncodingPolicy {
         if (requested == VideoCodec.H264) return CodecChoice(VideoCodec.H264, "H.264 (as set)")
         if (available(requested)) return CodecChoice(requested, "${requested.name} (as set)")
         val codec = if (requested != VideoCodec.HEVC && available(VideoCodec.HEVC)) VideoCodec.HEVC else VideoCodec.H264
-        return CodecChoice(codec, "${requested.name} set, but no ${requested.name} encoder for this recording: ${codec.label}")
+        return CodecChoice(codec, "${requested.name} set, but no ${requested.name} encoder for this recording: ${codec.name}")
     }
 
     /** The bit rate for [codec], given the H.264 bit rate a path would use. */

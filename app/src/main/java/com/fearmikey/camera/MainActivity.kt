@@ -48,6 +48,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.text
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -446,7 +450,7 @@ fun MediaThumbnail(uri: android.net.Uri, modifier: Modifier = Modifier) {
     thumbnail?.let {
         Image(
             bitmap = it,
-            contentDescription = "Last captured media",
+            contentDescription = stringResource(R.string.last_captured_media),
             modifier = modifier,
             contentScale = ContentScale.Crop,
         )
@@ -468,7 +472,7 @@ private fun SetupScreen(viewModel: CameraViewModel) {
         value = withContext(Dispatchers.IO) { CalibrationOffer.possible(context) && CalibrationOffer.useful(context) }
         if (value) AppStabilizerCheck.request(context, delayMs = 500)
     }
-    val calibrated = remember(calibrations) { CalibrationOffer.done(context) != null }
+    val calibrated = remember(calibrations) { CalibrationOffer.done(context) }
     OnboardingScreen(
         calibrationOffered = calibrationUseful && CalibrationOffer.fastEnough(context, speed),
         calibrated = calibrated,
@@ -533,7 +537,7 @@ fun CameraScreen(
             try {
                 context.startActivity(intent)
             } catch (e: android.content.ActivityNotFoundException) {
-                android.widget.Toast.makeText(context, "No app found to open this", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, context.getString(R.string.no_app_to_open_this), android.widget.Toast.LENGTH_SHORT).show()
             }
         }
         val activity = context as? android.app.Activity
@@ -679,11 +683,11 @@ fun CameraScreen(
                             // Night without a live view falls back to CameraPreview's sharp frozen frame.
                             fallbackText = when {
                                 !camera2Video -> null
-                                timeLapse -> "Recording time lapse\nKeep the phone steady"
-                                lensVideo -> "Recording"
-                                else -> "Recording slow motion"
+                                timeLapse -> stringResource(R.string.recording_time_lapse)
+                                lensVideo -> stringResource(R.string.recording)
+                                else -> stringResource(R.string.recording_slow_motion)
                             },
-                            hint = if (timeLapse) "Keep the phone steady" else null,
+                            hint = if (timeLapse) stringResource(R.string.keep_phone_steady) else null,
                             onTarget = { viewModel.setRecordingPreview(it) },
                             modifier = Modifier.fillMaxSize(),
                             mirror = uiState.isFrontCamera,
@@ -772,8 +776,8 @@ fun CameraScreen(
                 isFullResolution = prefs.resolution == ResolutionMode.MP_50,
                 showFlash = lightMode != null,
                 flashLabel = when {
-                    caps.flashIsTorch -> if (lightMode == LightMode.FLASH) "torch on" else "torch off"
-                    else -> lightMode?.label ?: ""
+                    caps.flashIsTorch -> if (lightMode == LightMode.FLASH) stringResource(R.string.flash_torch_on) else stringResource(R.string.flash_torch_off)
+                    else -> lightMode?.let { stringResource(it.labelRes) } ?: ""
                 },
                 flashIcon = when (lightMode) {
                     LightMode.AUTO_NIGHT_SIGHT -> Icons.Default.NightsStay
@@ -1089,9 +1093,9 @@ fun CameraScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         val processingText = when (runningPipeline) {
-                            com.fearmikey.camera.domain.model.CapturePipeline.HDR -> "Merging HDR exposures..."
-                            com.fearmikey.camera.domain.model.CapturePipeline.LONG_EXPOSURE -> "Hold still... capturing long exposure"
-                            else -> "Processing..."
+                            com.fearmikey.camera.domain.model.CapturePipeline.HDR -> stringResource(R.string.processing_hdr)
+                            com.fearmikey.camera.domain.model.CapturePipeline.LONG_EXPOSURE -> stringResource(R.string.processing_long_exposure)
+                            else -> stringResource(R.string.processing)
                         }
                         Text(processingText, color = Color.White)
                     }
@@ -1249,7 +1253,7 @@ fun CameraScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            if (message.contains("...")) {
+                            if (message.busy) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
@@ -1258,7 +1262,7 @@ fun CameraScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                             }
                             Text(
-                                text = message,
+                                text = message.text.text(),
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelLarge
                             )
@@ -1732,7 +1736,7 @@ private fun ExtendedZoomHint(crop: State<Float>, modifier: Modifier = Modifier) 
     ) {
         Surface(color = Color.Black.copy(alpha = 0.55f), shape = CircleShape) {
             Text(
-                text = "Digital zoom: hold steady",
+                text = stringResource(R.string.digital_zoom_hold_steady),
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1993,7 +1997,7 @@ private fun ModeCarousel(
             key = { it.name }
         ) { mode ->
             val isSelected = mode == highlighted
-            val label = CameraModes.label(mode)
+            val label = stringResource(mode.labelRes)
             val highlight = CameraHighlight
             val pillColor by animateColorAsState(
                 if (isSelected) highlight else highlight.copy(alpha = 0f),
@@ -2074,7 +2078,7 @@ fun PhotoVideoToggle(
             ) {
                 Icon(
                     Icons.Default.CameraAlt,
-                    contentDescription = "Photo",
+                    contentDescription = stringResource(R.string.mode_photo),
                     tint = photoTint,
                     modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = glyphRotation }
                 )
@@ -2088,7 +2092,7 @@ fun PhotoVideoToggle(
             ) {
                 Icon(
                     Icons.Default.Videocam,
-                    contentDescription = "Video",
+                    contentDescription = stringResource(R.string.mode_video),
                     tint = videoTint,
                     modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = glyphRotation }
                 )
@@ -2378,7 +2382,7 @@ fun CameraControls(
                             androidx.compose.animation.Crossfade(isPaused, animationSpec = tween(150), label = "pauseIcon") { paused ->
                                 Icon(
                                     imageVector = if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                                    contentDescription = if (paused) "Resume" else "Pause",
+                                    contentDescription = if (paused) stringResource(R.string.resume) else stringResource(R.string.pause),
                                     tint = Color.White,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -2433,7 +2437,7 @@ fun CameraControls(
                 ) {
                     RotatableIcon(
                         imageVector = Icons.Default.NightsStay,
-                        contentDescription = "Night shot",
+                        contentDescription = stringResource(R.string.night_shot),
                         targetRotation = orientation,
                         tint = Color.Black.copy(alpha = 0.75f),
                         modifier = Modifier.size(30.dp),
@@ -2482,7 +2486,7 @@ fun CameraControls(
                         } else if (canFlipCamera) {
                             RotatableIcon(
                                 imageVector = Icons.Default.Cached,
-                                contentDescription = "Switch Camera",
+                                contentDescription = stringResource(R.string.switch_camera),
                                 targetRotation = orientation,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -2520,7 +2524,7 @@ fun CameraControls(
         ) {
             com.fearmikey.camera.ui.camera.RotatingIconButton(
                 icon = Icons.Default.Settings,
-                contentDescription = "Settings",
+                contentDescription = stringResource(R.string.settings),
                 rotation = orientation,
                 onClick = { if (canSwitch) onSettingsClick() },
                 modifier = Modifier.size(48.dp).alpha(if (isRecording) 0.38f else 1f),
@@ -2543,7 +2547,7 @@ fun CameraControls(
             // Dimmed (still tappable, the ViewModel explains why) where manual controls are ignored.
             com.fearmikey.camera.ui.camera.RotatingIconButton(
                 icon = Icons.Default.Tune,
-                contentDescription = if (manualControlsAvailable) "Manual controls" else "Manual controls (not available in this mode)",
+                contentDescription = if (manualControlsAvailable) stringResource(R.string.manual_controls) else stringResource(R.string.manual_controls_unavailable),
                 rotation = orientation,
                 onClick = { if (idle) onProControlsClick() },
                 tint = if (isProMode) com.fearmikey.camera.ui.camera.OnCameraAccent else Color.White,
@@ -2559,12 +2563,13 @@ fun CameraControls(
 /** Slow motion's bottom-right button: current speed with the slow-motion glyph (opens the Speed tool). */
 @Composable
 private fun SpeedPillButton(label: String, orientation: Int, onClick: () -> Unit) {
+    val resources = currentResources()
     Row(
         modifier = Modifier
             .height(48.dp)
             .clip(CircleShape)
             .background(com.fearmikey.camera.ui.camera.ControlBackground)
-            .semantics { contentDescription = "Slow motion speed $label"; role = Role.Button }
+            .semantics { contentDescription = resources.getString(R.string.slow_motion_speed_value, label); role = Role.Button }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

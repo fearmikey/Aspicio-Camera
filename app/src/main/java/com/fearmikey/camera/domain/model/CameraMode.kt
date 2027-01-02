@@ -23,19 +23,6 @@ object CameraModes {
     val photo = listOf(CameraMode.LONG_EXPOSURE, CameraMode.PORTRAIT, CameraMode.PHOTO, CameraMode.NIGHT_SIGHT, CameraMode.ASTRO, CameraMode.PANORAMA, CameraMode.SCAN)
     val video = listOf(CameraMode.SLOW_MO, CameraMode.VIDEO, CameraMode.TIME_LAPSE)
 
-    fun label(mode: CameraMode): String = when (mode) {
-        CameraMode.PHOTO -> "Photo"
-        CameraMode.VIDEO -> "Video"
-        CameraMode.NIGHT_SIGHT -> "Night"
-        CameraMode.SLOW_MO -> "Slow motion"
-        CameraMode.PORTRAIT -> "Portrait"
-        CameraMode.PANORAMA -> "Panorama"
-        CameraMode.SCAN -> "Page Scan"
-        CameraMode.LONG_EXPOSURE -> "Long exposure"
-        CameraMode.TIME_LAPSE -> "Time lapse"
-        CameraMode.ASTRO -> "Astro"
-    }
-
     /** Modes recorded with Camera2 + MediaRecorder (no live preview while recording). */
     fun isCamera2Video(mode: CameraMode) = mode == CameraMode.SLOW_MO || mode == CameraMode.TIME_LAPSE
 

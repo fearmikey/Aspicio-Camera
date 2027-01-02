@@ -4,23 +4,23 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** How Page Scan takes a page. Not stored: the app always starts with [SINGLE]. */
-enum class ScanShots(val label: String) {
+enum class ScanShots {
     /** One photo of the page. */
-    SINGLE("Single"),
+    SINGLE,
 
     /** The whole page first, then close-ups that are merged into it for more detail. */
-    MULTI("Multi-shot"),
+    MULTI,
 }
 
 /** What became of a close-up. [nativeCode] matches scan::Verdict in ScanMosaic.hpp. */
-enum class ShotVerdict(val nativeCode: Int, val hint: String?) {
-    MATCHED(0, null),
-    NO_MATCH(1, "Couldn't place that one. Get more text in view and hold steady"),
-    BLURRED(2, "That one is blurred. Hold steady and try again"),
-    TOO_FAR(3, "Move closer to the page"),
+enum class ShotVerdict(val nativeCode: Int) {
+    MATCHED(0),
+    NO_MATCH(1),
+    BLURRED(2),
+    TOO_FAR(3),
 
     /** Out of memory or storage; not from the native code. */
-    FAILED(-1, "Couldn't use that photo. The others are kept"),
+    FAILED(-1),
 }
 
 /**

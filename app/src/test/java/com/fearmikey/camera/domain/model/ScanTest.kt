@@ -67,7 +67,6 @@ class ScanTest {
     @Test
     fun scanIsItsOwnPhotoMode() {
         assertTrue(CameraMode.SCAN in CameraModes.photo)
-        assertEquals("Page Scan", CameraModes.label(CameraMode.SCAN))
         val caps = ModeCapabilities.forMode(CameraMode.SCAN, isFrontCamera = false, prefs = UserPreferences())
         // A CameraX still kept in memory for the review: no Camera2 hand-off, no full-screen overlay.
         assertEquals(CapturePipeline.SCAN, caps.pipeline)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared by several screens; units and buttons -->
+<resources>
+    <!-- Times on the camera screen: short forms of seconds, minutes and hours -->
+    <string name="unit_seconds">%1$ss</string>
+    <string name="unit_seconds_fraction">1/%1$ds</string>
+    <string name="unit_minutes">%1$dm</string>
+    <string name="unit_minutes_seconds">%1$dm %2$ds</string>
+    <string name="unit_duration_hours">%1$dh %2$02dm</string>
+    <string name="unit_duration_minutes">%1$dm %2$02ds</string>
+    <!-- Focus distance in meters -->
+    <string name="unit_meters">%1$sm</string>
+    <string name="unit_aperture" translatable="false">ƒ/%1$s</string>
+    <string name="unit_decibels">%1$d dB</string>
+    <string name="unit_decibels_plus">+%1$d dB</string>
+    <string name="unit_decibels_minus">−%1$d dB</string>
+    <string name="whats_new">What\'s new</string>
+</resources>
