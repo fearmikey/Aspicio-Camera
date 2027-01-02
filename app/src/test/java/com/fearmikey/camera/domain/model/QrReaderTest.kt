@@ -47,6 +47,33 @@ class QrReaderTest {
         assertEquals(setOf("one", "Gr\u00fc\u00dfe \u4f60\u597d"), codes.map { it.text }.toSet())
     }
 
+    /** Printed on a cup and seen from above: rows sag by [sag] of the code's size, or columns with [onItsSide]. */
+    private fun bent(text: String, sag: Float, onItsSide: Boolean = false): IntArray {
+        val size = 300
+        val flat = IntArray(size * size)
+        val code = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
+        for (y in 0 until size) for (x in 0 until size) flat[y * size + x] = if (code[x, y]) dark else light
+        return picture(0xFF808080.toInt()).also { out ->
+            for (y in 0 until size) for (x in 0 until size) {
+                val u = ((if (onItsSide) y else x) - size / 2f) / (size / 2f)
+                val shift = (sag * size * (1 - u * u)).toInt()
+                val fromX = if (onItsSide) x - shift else x
+                val fromY = if (onItsSide) y else y - shift
+                if (fromX in 0 until size && fromY in 0 until size) out[(150 + y) * width + 200 + x] = flat[fromY * size + fromX]
+            }
+        }
+    }
+
+    @Test
+    fun readsACodeOnACup() {
+        val text = "https://example.com/on-a-cup"
+        for (sag in listOf(0.04f, -0.04f)) for (onItsSide in listOf(false, true)) {
+            val code = QrReader.read(bent(text, sag, onItsSide), width, height).singleOrNull()
+            assertEquals("sag $sag, on its side: $onItsSide", text, code?.text)
+            assertEquals(8, code?.corners?.size)
+        }
+    }
+
     @Test
     fun findsNothingWhereThereIsNothing() {
         assertEquals(emptyList<ScannedCode>(), QrReader.read(picture(light), width, height))

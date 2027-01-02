@@ -827,7 +827,7 @@
     "PanoramaProgress + PanoramaHint": "app/src/main/java/com/fearmikey/camera/domain/model/PanoramaProgress.kt",
     "GestureOverlayState": "app/src/main/java/com/fearmikey/camera/ui/camera/CameraViewModel.kt",
     "ScanArea (the enlarged middle of the frame that CodeScanAnalyzer reads every other time; the analyzer decodes on its own thread and is closed on rebind; unit-tested in ScanAreaTest)": "domain/model/ScanArea.kt",
-    "QrReader (QR codes with ZXing, before OpenCV's detectors in CodeDecoder; product barcodes stay with OpenCV, which reads more of them and fewer wrong; unit-tested in QrReaderTest)": "domain/model/QrReader.kt",
+    "QrReader (QR codes with ZXing, before OpenCV's detectors in CodeDecoder; product barcodes stay with OpenCV, which reads more of them and fewer wrong; a code whose corner squares are found but that can't be read is sampled again along curved rows or columns, for codes on cups and bottles; unit-tested in QrReaderTest)": "domain/model/QrReader.kt",
     "BarcodeAgreement (CodeScanAnalyzer shows a product barcode only after two frames read the same number, three for 8 digits; unit-tested in BarcodeAgreementTest)": "domain/model/BarcodeAgreement.kt",
     "CameraFaceBoxes + CameraFaceHistory (camera faces -> the palm timer's FaceLocator-style head boxes, matched by sensor timestamp; unit-tested in CameraFaceBoxesTest)": "domain/model/CameraFaceBoxes.kt",
     "HandTracker (palm timer hand tracking between palm detector runs; unit-tested in HandTrackerTest)": "domain/model/HandTracking.kt",
