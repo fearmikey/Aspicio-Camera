@@ -22,6 +22,7 @@ import com.fearmikey.camera.domain.stabilizer.PanStabilizer
 import com.fearmikey.camera.domain.stabilizer.PictureAxes
 import com.fearmikey.camera.domain.stabilizer.ViewfinderSteadier
 import com.fearmikey.camera.domain.stabilizer.AppStabilizerBudget
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
@@ -202,7 +203,7 @@ internal class AppStabilizerProcessor(
                 val text = "Clip: ${s.frames} frames, ${s.unknown} without motion data, ${s.cut} held back at the crop limit, " +
                     "${pipeline.dropped + governor.missed} missed, ${s.direct} not stabilized (paused ${governor.giveUps} times, too slow: ${governor.fellBehind}), " +
                     "${s.estimated} without a matching result, ${s.optical} with optical stabilization on, focal length from ${s.sources}, lens ${s.lenses}, GL thread %.1f ms per frame (fetch %.1f, store %.1f, plan %.1f, draw %.1f; worst %.1f)".format(
-                        java.util.Locale.ROOT, s.allNanos / 1e6 / s.frames, s.latchNanos / 1e6 / s.frames, pipeline.storeNanos / 1e6 / s.frames,
+                        Locale.ROOT, s.allNanos / 1e6 / s.frames, s.latchNanos / 1e6 / s.frames, pipeline.storeNanos / 1e6 / s.frames,
                         pipeline.planNanos / 1e6 / s.frames, s.drawNanos / 1e6 / s.frames, s.worstNanos / 1e6,
                     )
                 Log.i(TAG, text)

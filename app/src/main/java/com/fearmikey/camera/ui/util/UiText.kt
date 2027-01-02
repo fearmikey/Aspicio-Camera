@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import java.text.DecimalFormatSymbols
 import java.util.Locale
 
 /**
@@ -71,9 +72,8 @@ private class ResourceText(private val resources: Resources) : TextSource {
     override fun plural(id: Int, quantity: Int, args: Array<Any>): String = resources.getQuantityString(id, quantity, *args)
 }
 
-/** What decimals are written in. The texts are English only, and so are the numbers in them. */
-@Suppress("UNUSED_PARAMETER")
-fun numberLocale(resources: Resources): Locale = Locale.US
+/** What numbers are written in: the language of the texts around them, like the %d in a string resource. */
+fun numberLocale(resources: Resources): Locale = resources.configuration.locales.get(0) ?: Locale.US
 
 /** The app's resources, for texts needed outside composition (semantics, dials, toasts). */
 @Composable
@@ -86,6 +86,19 @@ fun currentResources(): Resources {
 @Composable
 @ReadOnlyComposable
 fun UiText.text(): String = resolve(currentResources())
+
+/** A count on its own, in the digits of the app's language. */
+@Composable
+@ReadOnlyComposable
+fun numberText(count: Int): String = String.format(numberLocale(currentResources()), "%d", count)
+
+/** A clock time like "01:23" in the digits of the app's language. */
+@Composable
+@ReadOnlyComposable
+fun clockText(time: String): String {
+    val zero = DecimalFormatSymbols.getInstance(numberLocale(currentResources())).zeroDigit
+    return time.map { if (it in '0'..'9') zero + (it - '0') else it }.joinToString("")
+}
 
 /** What the camera screen's pill says. [busy]: something is being worked on, shown with a spinner. */
 @Immutable

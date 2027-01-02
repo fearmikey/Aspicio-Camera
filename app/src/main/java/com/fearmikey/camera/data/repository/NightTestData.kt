@@ -85,7 +85,7 @@ class NightTestData private constructor(private val context: Context, private va
             val from = SystemClock.elapsedRealtime()
             if (timestamps.isEmpty()) {
                 value("full_range", if (image.isFullRange()) 1 else 0)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) note("data space 0x%x".format(image.dataSpace))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) note("data space 0x%x".format(Locale.US, image.dataSpace))
             }
             val data = buffer ?: ByteArray(NightTestZip.i420Size(width, height)).also { buffer = it }
             val (y, u, v) = image.planes
@@ -115,10 +115,10 @@ class NightTestData private constructor(private val context: Context, private va
             val (y, u, v) = image.planes
             for ((name, crop) in seriesCrops) {
                 out.write(NightTestZip.packCrop(y.buffer, u.buffer, v.buffer, y.rowStride, u.rowStride, u.pixelStride, crop))
-                seriesEntries += "series_%02d_%s.i420d".format(index, name)
+                seriesEntries += "series_%02d_%s.i420d".format(Locale.US, index, name)
             }
             value(
-                "series.%02d".format(index),
+                "series.%02d".format(Locale.US, index),
                 "kind=${step.kind.name.lowercase()} label=${step.label} wanted_dpt=${step.focus} focus_dpt=${result[CaptureResult.LENS_FOCUS_DISTANCE]} arrived=$arrived " +
                     "lens_state=${result[CaptureResult.LENS_STATE]} af_state=${result[CaptureResult.CONTROL_AF_STATE]} noise_reduction=${result[CaptureResult.NOISE_REDUCTION_MODE]} " +
                     "edge=${result[CaptureResult.EDGE_MODE]} exposure_ns=${result[CaptureResult.SENSOR_EXPOSURE_TIME]} iso=${result[CaptureResult.SENSOR_SENSITIVITY]} took_ms=$tookMs",

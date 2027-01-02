@@ -15,4 +15,7 @@
     <string name="unit_decibels_plus">+%1$d dB</string>
     <string name="unit_decibels_minus">−%1$d dB</string>
     <string name="whats_new">What\'s new</string>
+    <!-- Language row in Settings and on the first page of setup, and its first choice -->
+    <string name="language">Language</string>
+    <string name="language_system">Follow system</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.fearmikey.camera
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.SensorManager
@@ -20,6 +21,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.Canvas
@@ -48,9 +51,15 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
+import com.fearmikey.camera.ui.util.AppLanguage
+import com.fearmikey.camera.ui.util.LeftToRight
 import com.fearmikey.camera.ui.util.currentResources
 import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.numberLocale
+import com.fearmikey.camera.ui.util.numberText
 import com.fearmikey.camera.ui.util.text
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
@@ -197,6 +206,8 @@ open class MainActivity : ComponentActivity() {
             viewModel.toggleLocationTagging()
         }
     }
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The camera UI is always dark, so keep light system-bar icons regardless of system theme.
@@ -600,6 +611,7 @@ fun CameraScreen(
     var viewfinderBottom by remember { mutableFloatStateOf(Float.NaN) }
     var controlsTop by remember { mutableFloatStateOf(Float.NaN) }
     val zoomGapPx = with(LocalDensity.current) { ZoomControlsGap.toPx() }
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     if (hasCameraPermission) {
         // Back first ends what is open or running (timer, manual controls, recording, sweep), then
@@ -754,7 +766,8 @@ fun CameraScreen(
                     val modes = if (state.captureType == CaptureType.PHOTO) CameraModes.photo else CameraModes.video
 
                     val currentIndex = modes.indexOf(state.currentMode)
-                    val nextIndex = if (direction > 0) {
+                    // The mode row is mirrored in a right-to-left language.
+                    val nextIndex = if ((direction > 0) != rightToLeft) {
                         (currentIndex - 1).coerceAtLeast(0)
                     } else {
                         (currentIndex + 1).coerceAtMost(modes.size - 1)
@@ -1204,7 +1217,7 @@ fun CameraScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = systemBarsPadding.calculateTopPadding() + 8.dp, start = 12.dp, end = 12.dp),
-                            contentAlignment = if (progress.direction > 0) Alignment.TopStart else Alignment.TopEnd
+                            contentAlignment = if (progress.direction > 0) AbsoluteAlignment.TopLeft else AbsoluteAlignment.TopRight
                         ) {
                             com.fearmikey.camera.ui.camera.PanoramaStrip(progress)
                         }
@@ -1687,8 +1700,10 @@ fun CameraPreview(
                     val chipY = if (below + chipHeight > previewHeight) ringY - 44.dp - chipHeight else below
                     FocusLockChip(
                         onRelease = onReleaseFocus,
+                        // A place in the picture: never mirrored.
                         modifier = Modifier
-                            .offset(
+                            .align(AbsoluteAlignment.TopLeft)
+                            .absoluteOffset(
                                 x = (ringX - chipWidth / 2).coerceIn(0.dp, (previewWidth - chipWidth).coerceAtLeast(0.dp)),
                                 y = chipY.coerceAtLeast(0.dp),
                             )
@@ -1705,7 +1720,7 @@ fun CameraPreview(
                         range = exposureRange,
                         stepEv = exposureStep,
                         onIndexChange = onExposureChange,
-                        modifier = Modifier.offset(x = sliderX, y = sliderY)
+                        modifier = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset(x = sliderX, y = sliderY)
                     )
                 }
             }
@@ -1779,7 +1794,7 @@ fun TimerCountdownOverlay(
         )
         
         Text(
-            text = countdown.toString(),
+            text = numberText(countdown),
             color = Color.White,
             style = MaterialTheme.typography.displayLarge.copy(
                 fontSize = 160.sp,
@@ -2132,6 +2147,7 @@ fun ZoomSwitcher(
         spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
         label = "zoomHighlight"
     )
+    LeftToRight {
     Surface(
         color = Color.Black.copy(alpha = 0.5f),
         shape = CircleShape,
@@ -2170,7 +2186,7 @@ fun ZoomSwitcher(
                         contentAlignment = Alignment.Center
                     ) {
                         // Only the highlighted preset carries the "x" ("1x", then "2", "5").
-                        val label = formatZoom((if (isSelected) currentZoom else zoom) * labelScale)
+                        val label = formatZoom((if (isSelected) currentZoom else zoom) * labelScale, numberLocale(currentResources()))
                         Text(
                             text = if (isSelected) label else label.removeSuffix("x"),
                             color = labelColor,
@@ -2187,6 +2203,7 @@ fun ZoomSwitcher(
                 }
             }
         }
+    }
     }
 }
 

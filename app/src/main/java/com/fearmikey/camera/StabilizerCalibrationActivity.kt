@@ -62,6 +62,7 @@ import com.fearmikey.camera.data.engine.stabilizer.ClipTrace
 import com.fearmikey.camera.data.engine.stabilizer.GuidedCalibration
 import com.fearmikey.camera.domain.stabilizer.GuidedDelay
 import com.fearmikey.camera.ui.theme.CameraAppTheme
+import com.fearmikey.camera.ui.util.AppLanguage
 import com.fearmikey.camera.ui.util.Decimal
 import com.fearmikey.camera.ui.util.currentResources
 import com.fearmikey.camera.ui.util.numberLocale
@@ -79,6 +80,8 @@ class StabilizerCalibrationActivity : ComponentActivity() {
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) calibration.open(this, viewfinder.surfaceProvider) else finish()
     }
+
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

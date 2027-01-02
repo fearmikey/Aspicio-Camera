@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fearmikey.camera.domain.model.LensRow
+import com.fearmikey.camera.ui.util.LeftToRight
+import com.fearmikey.camera.ui.util.currentResources
+import com.fearmikey.camera.ui.util.numberLocale
 
 /**
  * The zoom row on phones with rear lenses outside the default camera (issue #19): one pill per
@@ -60,6 +63,7 @@ fun LensZoomSwitcher(
         spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
         label = "lensZoomHighlight",
     )
+    LeftToRight {
     Surface(color = Color.Black.copy(alpha = 0.5f), shape = CircleShape, modifier = modifier) {
         Box(modifier = Modifier.padding(4.dp)) {
             if (highlightIndex >= 0) {
@@ -93,7 +97,7 @@ fun LensZoomSwitcher(
                         contentAlignment = Alignment.Center,
                     ) {
                         // Only the highlighted pill carries the "x" and the live value.
-                        val label = formatZoom(if (isSelected) LensRow.liveLabel(entry, currentZoom) else entry.label)
+                        val label = formatZoom(if (isSelected) LensRow.liveLabel(entry, currentZoom) else entry.label, numberLocale(currentResources()))
                         Text(
                             text = if (isSelected) label else label.removeSuffix("x"),
                             color = labelColor,
@@ -110,5 +114,6 @@ fun LensZoomSwitcher(
                 }
             }
         }
+    }
     }
 }

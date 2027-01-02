@@ -1,5 +1,6 @@
 package com.fearmikey.camera.ui.camera
 
+import com.fearmikey.camera.ui.util.clockText
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
@@ -77,6 +78,7 @@ import com.fearmikey.camera.R
 import com.fearmikey.camera.domain.model.ShutterSlide
 import com.fearmikey.camera.domain.model.SoundWarning
 import com.fearmikey.camera.ui.util.messageRes
+import com.fearmikey.camera.ui.util.numberText
 import kotlinx.coroutines.launch
 
 /** Record red used by the video shutter and the recording indicator. */
@@ -431,7 +433,7 @@ fun BurstCounterPill(count: Int, modifier: Modifier = Modifier) {
             Icon(Icons.Default.BurstMode, contentDescription = stringResource(R.string.burst), tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                text = count.toString(),
+                text = numberText(count),
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.SemiBold,
@@ -475,7 +477,7 @@ fun RecordingTimerPill(duration: String, isPaused: Boolean, modifier: Modifier =
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = duration,
+                text = clockText(duration),
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.SemiBold,

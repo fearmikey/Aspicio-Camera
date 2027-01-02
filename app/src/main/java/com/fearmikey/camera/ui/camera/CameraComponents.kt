@@ -52,6 +52,7 @@ import com.fearmikey.camera.domain.model.ScannedCode
 import com.fearmikey.camera.ui.util.currentResources
 import com.fearmikey.camera.ui.util.exposureText
 import com.fearmikey.camera.ui.util.numberLocale
+import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -514,13 +515,14 @@ private fun SuggestionChip(icon: ImageVector, title: String, subtitle: String, o
     }
 }
 
-/** Zoom label: ".6", "1x", "2.5x". */
-fun formatZoom(zoom: Float): String {
+/** Zoom label: ".6", "1x", "2.5x", with [locale]'s digits and decimal sign (",6", "2,5x"). */
+fun formatZoom(zoom: Float, locale: Locale): String {
     val rounded = (zoom * 10f).roundToInt() / 10f
+    val zero = DecimalFormatSymbols.getInstance(locale).zeroDigit.toString()
     return when {
-        rounded < 1f -> rounded.toString().removePrefix("0")
-        rounded == rounded.toInt().toFloat() -> "${rounded.toInt()}x"
-        else -> "${rounded}x"
+        rounded < 1f -> String.format(locale, "%.1f", rounded).removePrefix(zero)
+        rounded == rounded.toInt().toFloat() -> String.format(locale, "%dx", rounded.toInt())
+        else -> String.format(locale, "%.1fx", rounded)
     }
 }
 

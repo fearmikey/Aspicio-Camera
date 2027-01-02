@@ -39,6 +39,7 @@ import com.fearmikey.camera.ui.camera.TextBadge
 import com.fearmikey.camera.ui.theme.ViewfinderTheme
 import com.fearmikey.camera.ui.util.decibelText
 import com.fearmikey.camera.ui.util.labelRes
+import com.fearmikey.camera.ui.util.numberText
 import com.fearmikey.camera.ui.util.text
 
 /** Translucent near-black sheet: the viewfinder stays faintly visible behind it. */
@@ -308,7 +309,7 @@ fun PhotoSettings(
                         TimerMode.OFF -> OptionIcon(Icons.Default.TimerOff, tint)
                         TimerMode.SEC_3 -> OptionIcon(Icons.Default.Timer3, tint)
                         TimerMode.SEC_10 -> OptionIcon(Icons.Default.Timer10, tint)
-                        else -> Text("${mode.seconds}", color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        else -> Text(numberText(mode.seconds), color = tint, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
             )
@@ -413,7 +414,7 @@ fun VideoSettings(
             val shownRate = VideoStreamPolicy.shownFrameRate(userPreferences.videoFrameRate, offers60)
             SettingRowWithIcons(
                 label = stringResource(R.string.frame_rate),
-                value = shownRate.fps?.toString() ?: stringResource(R.string.option_auto),
+                value = shownRate.fps?.let { numberText(it) } ?: stringResource(R.string.option_auto),
                 caption = when {
                     offers60 -> null
                     fps60Resolutions.isNullOrEmpty() -> stringResource(R.string.no_60fps)
@@ -427,7 +428,7 @@ fun VideoSettings(
                     if (rate.fps == null) {
                         OptionIcon(Icons.Default.HdrAuto, tint)
                     } else {
-                        Text(rate.fps.toString(), color = tint, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                        Text(numberText(rate.fps), color = tint, fontWeight = FontWeight.Black, fontSize = 15.sp)
                     }
                 }
             )

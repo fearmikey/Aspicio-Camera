@@ -108,6 +108,6 @@ class HardcodedTextTest {
             "Max",
             // For the log.
             "the app was left",
-        )
+        ) + Language.entries.map { it.nativeName }
     }
 }

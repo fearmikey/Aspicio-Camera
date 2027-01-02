@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraMetadata
 import android.util.Log
 import com.fearmikey.camera.domain.model.LensRow
 import com.fearmikey.camera.domain.model.RearLens
+import java.util.Locale
 import kotlin.math.hypot
 
 /**
@@ -44,7 +45,7 @@ object LensCatalog {
             Log.i(
                 TAG,
                 "main $mainId (physical ${main.physicalIds}, min zoom $minZoom), listed $listed, " +
-                    "extra lenses " + lenses.joinToString { "${it.id}=%.2fx/%.0fMP".format(it.zoom, it.megapixels) },
+                    "extra lenses " + lenses.joinToString { "${it.id}=%.2fx/%.0fMP".format(Locale.US, it.zoom, it.megapixels) },
             )
         }
     } catch (e: Exception) {

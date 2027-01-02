@@ -8,6 +8,7 @@ import com.fearmikey.camera.domain.stabilizer.GyroDelay
 import com.fearmikey.camera.domain.stabilizer.GyroTrack
 import com.fearmikey.camera.domain.stabilizer.PictureAxes
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -115,7 +116,7 @@ internal class GyroDelayAttempt(
         val outcome = if (slow) GyroDelay.Outcome.Refused(GyroDelay.Reason.FEW_STEPS, "too slow: %.1f ms per frame".format(java.util.Locale.ROOT, spent / 1e6 / frames))
         else GyroDelay.estimate(steps) { nanos, out -> gyro.rotationAt(nanos, device).also { axes.toPicture(device, out) } }
         val cost = "%d frames, %d moves, %d steps, %.1f ms CPU per frame, %.0f ms to answer".format(
-            java.util.Locale.ROOT, frames, moved.size, steps.size, spent / 1e6 / frames.coerceAtLeast(1), (Debug.threadCpuTimeNanos() - begin) / 1e6)
+            Locale.ROOT, frames, moved.size, steps.size, spent / 1e6 / frames.coerceAtLeast(1), (Debug.threadCpuTimeNanos() - begin) / 1e6)
         done = true
         close()
         onDone(outcome, lenses.maxByOrNull { it.value }?.key, cost)

@@ -14,6 +14,7 @@ import androidx.camera.view.transform.OutputTransform
 import com.fearmikey.camera.data.engine.processing.FaceLocator
 import com.fearmikey.camera.data.engine.processing.NativeVisionBridge
 import com.fearmikey.camera.domain.model.PictureDrift
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -293,6 +294,7 @@ class PortraitFaceAnalyzer(
                         TAG,
                         if (last.extra != extra) "Focus not kept: the phone was turned"
                         else "Focus not kept: the picture moved %.2f long sides since".format(
+                Locale.US,
                             PictureDrift.distance(frameDrift, last.drift)
                         )
                     )
@@ -344,7 +346,7 @@ class PortraitFaceAnalyzer(
         val wasMoving = moving
         moving = speed > if (moving) MOTION_STOP else MOTION_START
         if (moving != wasMoving) {
-            Log.i(TAG, if (moving) "Picture moving (%.2f long sides/s)".format(speed) else "Picture still")
+            Log.i(TAG, if (moving) "Picture moving (%.2f long sides/s)".format(Locale.US, speed) else "Picture still")
         }
         // Where the picture is now: its shift as a whole, so shake back and forth cancels out.
         val dx = motionShift[0].toDouble()
@@ -430,6 +432,7 @@ class PortraitFaceAnalyzer(
                     TAG,
                     if (mapped.isEmpty()) "Faces: none"
                     else "Faces: ${mapped.size}, main at %.2f,%.2f-%.2f,%.2f".format(
+                Locale.US,
                         mapped[0].left, mapped[0].top, mapped[0].right, mapped[0].bottom
                     )
                 )
@@ -491,6 +494,7 @@ class PortraitFaceAnalyzer(
                 drifted -> logBlurState(
                     "hidden: the subject is stale, the picture drifted",
                     " (%.2f long sides since its frame of %d ms ago)".format(
+                Locale.US,
                         PictureDrift.distance(frameDrift, current.drift), (frameTimeNs - current.frameTimeNs) / 1_000_000
                     )
                 )
